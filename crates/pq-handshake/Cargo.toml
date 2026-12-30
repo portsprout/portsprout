@@ -1,0 +1,37 @@
+[package]
+name = "pq-handshake"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT"
+publish = false
+description = "Tailscale's hybrid X25519 and ML-KEM-768 WireGuard handshake, without alloc"
+
+# Not part of any parent workspace.
+[workspace]
+
+[features]
+# For a standalone C static library. Panics call the C function abort(). Leave
+# it off when another Rust static library contains this crate: that one has the
+# panic handler, and `use pq_handshake as _;` in it exports the C interface.
+panic-abort = []
+
+[dependencies]
+blake2 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"] }
+hkdf = { version = "=0.13.0", default-features = false }
+mlkem-native = { version = "=0.1.0", default-features = false, features = ["mlkem768", "keygen", "encapsulate", "decapsulate"] }
+x25519-dalek = { version = "=3.0.0", default-features = false, features = ["static_secrets", "zeroize"] }
+zeroize = { version = "=1.9.2", default-features = false }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(mlkem_native_serial_fips202)"] }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[profile.test]
+opt-level = 2

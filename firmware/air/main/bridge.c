@@ -129,8 +129,7 @@ void air_forget(void) {
     esp_restart();
 }
 
-// Updates. WireGuard authenticates the source address of every tunnel packet,
-// and only the reserved peer may write.
+// Updates. Only the reserved peer may write.
 static esp_ota_handle_t ota;
 static const esp_partition_t *ota_slot;
 bool air_ota_begin(uint32_t size) {

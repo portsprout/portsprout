@@ -14,6 +14,7 @@
 
 #define ADDR(a, b, c, d) ((uint32_t)(a) << 24 | (b) << 16 | (c) << 8 | (d))
 #define PORT 7777
+static const uint32_t NEIGHBOR = ADDR(192, 0, 2, 9);
 static const uint32_t BOARD = ADDR(100, 64, 0, 2), RESERVED = ADDR(100, 64, 0, 1),
                       OTHER = ADDR(100, 64, 0, 3);
 
@@ -78,6 +79,13 @@ static void start(void) {
     UNLOCK_TCPIP_CORE();
 }
 
+static void tunnel_link(bool up) {
+    LOCK_TCPIP_CORE();
+    if (up) netif_set_link_up(&tunnel.netif);
+    else netif_set_link_down(&tunnel.netif); // no peer has a session
+    UNLOCK_TCPIP_CORE();
+}
+
 static void segment(port_t *port, uint32_t from, uint16_t from_port, uint32_t seq, uint32_t ack,
                     uint8_t flags, const void *data, size_t len) {
     struct { struct ip_hdr ip; struct tcp_hdr tcp; uint8_t data[64]; } PACK_STRUCT_STRUCT s = {0};
@@ -138,6 +146,18 @@ static void test_the_tunnel_reaches_the_service(int listener) {
     air_reserve(RESERVED);
 }
 
+// Wi-Fi delivers packets for any address of the board. The packet filter only
+// sees the tunnel, and only the tunnel authenticates the source address.
+static void test_the_local_network_does_not(void) {
+    for (int up = 0; up < 2; up++) {
+        tunnel_link(up);
+        EXPECT(!connect_from(&wifi, NEIGHBOR));
+        EXPECT(!connect_from(&wifi, RESERVED));
+        EXPECT(!connect_from(&wifi, OTHER));
+    }
+    tunnel_link(true);
+}
+
 int main(void) {
     start();
     air_reserve(RESERVED);
@@ -147,6 +167,7 @@ int main(void) {
         return 1;
     }
     test_the_tunnel_reaches_the_service(listener);
+    test_the_local_network_does_not();
     close(listener);
     printf(failed ? "%d checks failed\n" : "passed\n", failed);
     fflush(stdout);

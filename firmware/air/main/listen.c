@@ -6,14 +6,19 @@ static uint32_t reserved_peer;
 
 void air_reserve(uint32_t peer) { reserved_peer = peer; }
 
+// Limited to MicroLink's interface. An address alone is not enough: lwIP takes
+// packets for any address of the board from any interface, so that the local
+// network would reach the service past the packet filter, with any source address.
 int air_listen(uint32_t ip, uint16_t port) {
     struct sockaddr_in local = {
         .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(ip)};
+    struct ifreq tunnel = {.ifr_name = "wg0"};
     struct timeval wait = {.tv_sec = 5};
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return -1;
-    if (bind(fd, (struct sockaddr *)&local, sizeof local) || listen(fd, 1) ||
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait)) {
+    if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, &tunnel, sizeof tunnel) ||
+        bind(fd, (struct sockaddr *)&local, sizeof local) ||
+        listen(fd, 1) || setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait)) {
         close(fd);
         return -1;
     }
@@ -22,6 +27,7 @@ int air_listen(uint32_t ip, uint16_t port) {
 
 int air_accept(int listener) { return accept(listener, NULL, NULL); }
 
+// WireGuard authenticates the source address of every tunnel packet.
 bool air_from_reserved_peer(int fd) {
     struct sockaddr_in from;
     socklen_t len = sizeof from;

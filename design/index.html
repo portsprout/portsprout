@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en" data-ps-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portsprout • Design kit</title>
+  <link rel="icon" href="avatar.svg">
+  <link rel="stylesheet" href="portsprout.css">
+  <link rel="stylesheet" href="guide.css">
+</head>
+<body class="ps">
+  <header class="wrap ps-row">
+    <a href="#top"><img id="wordmark" src="logo.svg" alt="Portsprout"></a>
+    <nav aria-label="Design kit">
+      <a href="#identity">Logo</a><a href="#palette">Colour</a><a href="#type">Type</a><a href="#ui">Components</a>
+      <button id="theme" type="button" class="ps-button ps-secondary" aria-pressed="false">Dark mode</button>
+    </nav>
+  </header>
+  <main class="wrap" id="top">
+    <div class="mast" data-ps-theme="dark">
+      <div class="hero">
+        <div><span class="ps-label lilac">Portsprout &nbsp; / &nbsp; Design kit 01</span>
+        <h1 class="ps-title">Small footprint<span class="orange">.</span><br>Open source<span class="orange">.</span></h1></div>
+        <p>One visual language for tiny network gateways, from a mark on a case to a route on a screen. All three devices below are concepts.</p>
+      </div>
+      <img class="full" src="concepts.jpg" width="2172" height="724" alt="Air is a USB stick, Jack is an Ethernet plug with USB-C power, and Volt is a purple PoE plug.">
+      <div class="figcap">
+        <div><strong><svg class="ps-icon orange" aria-hidden="true"><use href="#wifi"/></svg> Air</strong><small class="ps-label">Wi-Fi / USB</small></div>
+        <div><strong><svg class="ps-icon orange" aria-hidden="true"><use href="#ethernet"/></svg> Jack</strong><small class="ps-label">LAN / USB-C</small></div>
+        <div><strong><svg class="ps-icon orange" aria-hidden="true"><use href="#power"/></svg> Volt</strong><small class="ps-label">LAN / PoE</small></div>
+      </div>
+    </div>
+    <section id="identity">
+      <div class="heading"><span class="number">01 /</span><h2 class="ps-title">The port.</h2><p>The socket is the open space inside the P. Keep a quarter of the symbol’s height clear on every side. Use the symbol alone below 120 px. Minimum symbol size is 24 px.</p></div>
+      <div class="marks">
+        <a href="mark.svg" download><img src="mark.svg" alt="Download the standalone port symbol"></a>
+        <a href="logo.svg" download><img src="logo.svg" alt="Download the Portsprout wordmark"></a>
+        <a href="avatar.png" download><img src="avatar.svg" alt="Download the square avatar"></a>
+      </div>
+      <div class="ps-row links ps-code"><a href="logo-inverse.svg" download>Inverse SVG</a><a href="logo.png" download>Logo PNG</a><a href="banner.jpg" download>GitHub banner</a><a href="social.jpg" download>Social preview</a></div>
+    </section>
+    <section id="palette">
+      <div class="heading"><span class="number">02 /</span><h2 class="ps-title">Signal orange.</h2><p id="copy-note" role="status">Use Signal to draw attention to one action. Pair it with Ink for legible text. Select a swatch to copy its colour.</p></div>
+      <div class="palette">
+        <button class="swatch" style="--c:var(--ps-ink)"><b>Ink</b><span class="ps-code">#191529</span></button>
+        <button class="swatch" style="--c:var(--ps-signal)"><b>Signal</b><span class="ps-code">#FF622D</span></button>
+        <button class="swatch" style="--c:var(--ps-lilac)"><b>Lilac</b><span class="ps-code">#B9B2FF</span></button>
+        <button class="swatch" style="--c:var(--ps-frost)"><b>Frost</b><span class="ps-code">#F6F5FB</span></button>
+      </div>
+    </section>
+    <section id="type">
+      <div class="heading"><span class="number">03 /</span><h2 class="ps-title">Type.</h2><p>Use a tight, bold headline and a quiet, regular body. Keep numbers, addresses and terminal output in mono. Both families work offline.</p></div>
+      <div class="specimens">
+        <div class="ps-card"><span class="ps-label ps-muted">Space Grotesk &nbsp; / &nbsp; 400 + 700</span><h3>One small port.</h3><p>Use a spare socket to reach a single device on your network.</p></div>
+        <div class="ps-card mono"><span class="ps-label ps-muted">DM Mono &nbsp; / &nbsp; 400</span><h3>192.0.2.1/32</h3><p class="ps-code">0123456789 &nbsp; Aa Bb Cc &nbsp; Å Ä Ö &nbsp; / # @</p></div>
+      </div>
+    </section>
+    <section id="icons">
+      <div class="heading"><span class="number">04 /</span><h2 class="ps-title">Icons.</h2><p>Use these 24-unit symbols at 20, 24 or 32 px. Let them inherit text colour. Always give icon buttons a spoken name.</p></div>
+      <div class="iconset ps-code" id="iconset"></div>
+      <div class="ps-row links ps-code"><a href="icons.svg" download>SVG sprite ↓</a></div>
+    </section>
+    <section id="ui">
+      <div class="heading"><span class="number">05 /</span><h2 class="ps-title">Components.</h2><p>Try the controls in either theme. This local simulation changes the labels on this page only. It never connects to a device.</p></div>
+      <div class="twocol">
+        <form class="ps-card" id="editor">
+          <h3>Gateway settings</h3>
+          <label class="ps-field">Device name<input id="nickname" value="Bench 01" maxlength="24" required pattern=".*\S.*"></label>
+          <label class="ps-field">Hardware concept<select id="variant"><option>Air</option><option>Jack</option><option>Volt</option></select></label>
+          <div class="ps-row"><button class="ps-button" type="submit">Update preview <svg class="ps-icon" aria-hidden="true"><use href="#arrow"/></svg></button><button type="reset" class="ps-button ps-secondary">Reset</button></div>
+        </form>
+        <div class="ps-card" aria-live="polite">
+          <div class="ps-row between"><h3 id="device" style="overflow-wrap:anywhere">Bench 01</h3><span class="ps-tag" id="badge"><svg class="ps-icon" aria-hidden="true"><use href="#check"/></svg><span>Ready</span></span></div>
+          <dl><div class="ps-spec"><dt>Model</dt><dd id="model">Air</dd></div><div class="ps-spec"><dt>Uplink</dt><dd id="network">Wi-Fi</dd></div><div class="ps-spec"><dt>Power</dt><dd id="powerType">USB</dd></div></dl>
+          <button type="button" class="ps-button ps-secondary" id="toggle-preview">Pause preview</button>
+          <p class="ps-notice" style="margin-top:20px">Demo data only. No settings are saved.</p>
+        </div>
+      </div>
+      <div class="ps-row links ps-code"><a href="portsprout.css" download>Download the theme ↓</a><a href="README.md">Integration guide</a></div>
+    </section>
+  </main>
+  <footer class="wrap ps-row ps-code"><span>Portsprout &nbsp; / &nbsp; MIT · Fonts under SIL OFL 1.1</span><a href="https://github.com/portsprout/portsprout">GitHub ↗</a></footer>
+  <!-- Local icon sprite, inlined so the guide also works from file URLs. -->
+  <svg style="position:absolute;width:0;height:0" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="wifi" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M2 8Q12 -1 22 8M5.5 12Q12 6 18.5 12M9 16Q12 13 15 16M12 20v.2"/></symbol>
+  <symbol id="ethernet" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 4H21V16H16V20H8V16H3ZM7 4V8M12 4V8M17 4V8"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M14 2 4 14H11L10 22 20 10H13Z"/></symbol>
+  <symbol id="usb" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M7 3H17V10H7ZM5 10H19V18H5ZM10 18V22M14 18V22M10 6V7M14 6V7"/></symbol>
+  <symbol id="route" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 6H16Q21 6 21 11T16 16H3M7 12 3 16 7 20M8 6A3 3 0 1 1 2 6 3 3 0 0 1 8 6Z"/></symbol>
+  <symbol id="chip" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></symbol>
+  <symbol id="terminal" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M3 6 9 12 3 18M12 18H21"/></symbol>
+  <symbol id="link" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 10 5 10A5 5 0 0 0 5 20H8M16 14H18A5 5 0 0 0 18 4H16M8 16 16 8"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 12 10 18 20 6"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M8 5V19M16 5V19"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 12H20M13 5 20 12 13 19"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 3V15M7 10 12 15 17 10M4 15V20H20V15"/></symbol>
+</svg>
+
+  <script>
+    const el = id => document.getElementById(id);
+    function theme(dark) {
+      document.documentElement.dataset.psTheme = dark ? 'dark' : 'light';
+      el('theme').setAttribute('aria-pressed',String(dark));
+      el('wordmark').src = dark ? 'logo-inverse.svg' : 'logo.svg';
+      el('theme').textContent = dark ? 'Light mode' : 'Dark mode';
+    }
+    theme(window.matchMedia('(prefers-color-scheme: dark)').matches);
+    el('theme').onclick = () => theme(document.documentElement.dataset.psTheme !== 'dark');
+    for (const swatch of document.querySelectorAll('.swatch')) {
+      swatch.onclick = async () => {
+        const value = swatch.querySelector('span').textContent;
+        try {
+          await navigator.clipboard.writeText(value);
+          el('copy-note').textContent = 'Copied ' + value + ' to the clipboard.';
+        } catch {
+          const selection = window.getSelection();
+          selection.selectAllChildren(swatch.querySelector('span'));
+          el('copy-note').textContent = 'Hex value selected. Use your device’s copy command.';
+        }
+      };
+    }
+    for (const {id} of document.querySelectorAll('symbol')) {
+      const tile = document.createElement('div');
+      tile.innerHTML = '<svg aria-hidden="true"><use href="#'+id+'"/></svg>';
+      tile.append(id);
+      el('iconset').append(tile);
+    }
+    let paused = false;
+    function preview() {
+      const variant = el('variant').value;
+      el('device').textContent = el('nickname').value.trim();
+      el('model').textContent = variant;
+      el('network').textContent = variant === 'Air' ? 'Wi-Fi' : 'Ethernet';
+      el('powerType').textContent = {Air:'USB',Jack:'USB-C',Volt:'PoE'}[variant];
+      el('badge').dataset.state = paused ? 'paused' : 'ready';
+      el('badge').querySelector('use').setAttribute('href',paused ? '#pause' : '#check');
+      el('badge').querySelector('span').textContent = paused ? 'Paused' : 'Ready';
+      el('toggle-preview').textContent = paused ? 'Resume preview' : 'Pause preview';
+    }
+    el('editor').onsubmit = event => { event.preventDefault(); preview(); };
+    el('toggle-preview').onclick = () => { paused = !paused; preview(); };
+    el('editor').onreset = () => { paused = false; setTimeout(preview,0); };
+  </script>
+</body>
+</html>

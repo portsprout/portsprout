@@ -29,7 +29,7 @@ unsafe extern "C" {
     fn air_heap(out: &mut [u32; 3]);
     fn air_listen(ip: u32, port: u16) -> c_int;
     fn air_accept(listener: c_int) -> c_int;
-    fn air_spawn_server();
+    fn air_spawn_server() -> bool;
     fn air_sleep(ms: u32);
     fn lwip_recv(fd: c_int, buf: *mut c_void, len: usize, flags: c_int) -> isize;
     fn lwip_send(fd: c_int, buf: *const c_void, len: usize, flags: c_int) -> isize;
@@ -189,8 +189,8 @@ extern "C" fn air_main() -> ! {
             }
         }
         if state == CONNECTED && !serving {
-            serving = true;
-            unsafe { air_spawn_server() };
+            // Without memory for the task, the next status tries again.
+            serving = unsafe { air_spawn_server() };
         }
         last = state;
     }

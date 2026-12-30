@@ -225,7 +225,7 @@ size_t air_ts_url(char *buf, size_t len) {
 }
 
 static void server_task(void *arg) { air_server(); }
-void air_spawn_server(void) { xTaskCreate(server_task, "service", 4096, NULL, 4, NULL); }
+bool air_spawn_server(void) { return xTaskCreate(server_task, "service", 4096, NULL, 4, NULL) == pdPASS; }
 
 void app_main(void) {
     usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 8192, .rx_buffer_size = 4096};

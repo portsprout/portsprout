@@ -5858,7 +5858,7 @@ index 1ae0cf0..51e85a8 100644
      }
  
 diff --git a/components/microlink/src/ml_filter.c b/components/microlink/src/ml_filter.c
-index 7f93b71..8747805 100644
+index 7f93b71..6a4c0b2 100644
 --- a/components/microlink/src/ml_filter.c
 +++ b/components/microlink/src/ml_filter.c
 @@ -3,6 +3,7 @@
@@ -5947,7 +5947,7 @@ index 7f93b71..8747805 100644
          p->nrules++;
      }
      return p;
-@@ -349,6 +357,13 @@ static uint32_t count_rules_locked(void) {
+@@ -349,21 +357,27 @@ static uint32_t count_rules_locked(void) {
      return n;
  }
  
@@ -5961,7 +5961,14 @@ index 7f93b71..8747805 100644
  /* ------------------------------------------------------------------------ */
  
  void ml_filter_init(ml_filter_mode_t mode) {
-@@ -360,10 +375,7 @@ void ml_filter_init(ml_filter_mode_t mode) {
+ #ifdef ESP_PLATFORM
+-    if (!s_lock) s_lock = xSemaphoreCreateMutex();
++    /* Static, so that the filter never runs without its lock for want of heap */
++    static StaticSemaphore_t s_lock_buf;
++    if (!s_lock) s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
+ #endif
+     s_mode = mode;
+ }
  
  void ml_filter_reset(void) {
      FLT_LOCK();
@@ -5973,7 +5980,7 @@ index 7f93b71..8747805 100644
      memset(s_flows, 0, sizeof(s_flows));
      memset(&s_stats, 0, sizeof(s_stats));
      s_configured = false;
-@@ -397,23 +409,34 @@ void ml_filter_set_local(uint32_t self_ip, const ml_route_t *routes, int n) {
+@@ -397,23 +411,34 @@ void ml_filter_set_local(uint32_t self_ip, const ml_route_t *routes, int n) {
      FLT_UNLOCK();
  }
  
@@ -6021,7 +6028,7 @@ index 7f93b71..8747805 100644
      const cJSON *single = cJSON_GetObjectItemCaseSensitive(map, "PacketFilter");
      const cJSON *multi = cJSON_GetObjectItemCaseSensitive(map, "PacketFilters");
      bool changed = false;
-@@ -423,10 +446,7 @@ bool ml_filter_update_from_map(const cJSON *map) {
+@@ -423,10 +448,7 @@ bool ml_filter_update_from_map(const cJSON *map) {
           * before the other keys of this update are applied. */
          if (cJSON_GetObjectItemCaseSensitive(multi, "*")) {
              FLT_LOCK();
@@ -6033,7 +6040,7 @@ index 7f93b71..8747805 100644
              s_configured = true;
              FLT_UNLOCK();
              changed = true;
-@@ -439,14 +459,14 @@ bool ml_filter_update_from_map(const cJSON *map) {
+@@ -439,14 +461,14 @@ bool ml_filter_update_from_map(const cJSON *map) {
                  changed = true;
                  continue;
              }
@@ -6054,7 +6061,7 @@ index 7f93b71..8747805 100644
          changed = true;
      }
      if (changed) {
-@@ -454,7 +474,44 @@ bool ml_filter_update_from_map(const cJSON *map) {
+@@ -454,7 +476,44 @@ bool ml_filter_update_from_map(const cJSON *map) {
          F_LOGI("Packet filter updated: %u rule(s)%s", (unsigned)s_stats.rules,
                 s_mode == ML_FILTER_MODE_LOG ? " (log-only mode)" : "");
      }

@@ -78,7 +78,8 @@ the new one within ten minutes. The node identity is kept.
 
 The test service listens on TCP port 7777 of the tailnet address. A request is one
 byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
-answers with the count, `I` returns the state of the board.
+answers with the count, `I` returns the state of the board. It serves one client at a
+time and disconnects one that is silent for 30 seconds.
 
 ## Limitations
 

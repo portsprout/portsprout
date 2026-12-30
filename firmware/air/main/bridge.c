@@ -1,4 +1,5 @@
 // MIT. ESP-IDF and MicroLink calls for the Rust application.
+#include <stdlib.h>
 #include <string.h>
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
@@ -51,7 +52,7 @@
 
 extern void air_main(void) __attribute__((noreturn));
 extern void air_server(void) __attribute__((noreturn));
-extern void air_packet_out(const uint8_t *packet, size_t len);
+extern void air_packet_out(const uint8_t *packet, size_t len, uint8_t *frame, size_t frame_len);
 
 static volatile bool got_ip;
 static bool have_network;
@@ -207,11 +208,14 @@ uint32_t air_uptime(void) { return esp_timer_get_time() / 1000000; }
 void air_build(uint8_t out[4]) { memcpy(out, esp_app_get_description()->app_elf_sha256, 4); }
 
 // Development uplink: IP packets over the USB port instead of Wi-Fi.
+static struct {
+    uint8_t packet[1500];
+    uint8_t frame[3004]; // every byte escaped
+} *uplink; // allocated when the uplink starts, and never freed
 static err_t uplink_output(struct netif *netif, struct pbuf *p, const ip4_addr_t *to) {
-    static uint8_t flat[1500];
-    if (p->tot_len > sizeof flat) return ERR_BUF;
-    pbuf_copy_partial(p, flat, p->tot_len, 0);
-    air_packet_out(flat, p->tot_len);
+    if (p->tot_len > sizeof uplink->packet) return ERR_BUF;
+    pbuf_copy_partial(p, uplink->packet, p->tot_len, 0);
+    air_packet_out(uplink->packet, p->tot_len, uplink->frame, sizeof uplink->frame);
     return ERR_OK;
 }
 static err_t uplink_init(struct netif *netif) {
@@ -228,6 +232,7 @@ bool air_uplink_start(void) {
     IP4_ADDR(&mask, 255, 255, 255, 252);
     IP4_ADDR(&gw, 198, 18, 0, 1);
     ip_addr_t dns = IPADDR4_INIT_BYTES(198, 18, 0, 1);
+    CHECK(uplink = malloc(sizeof *uplink));
     LOCK_TCPIP_CORE();
     bool ok = netif_add(&usb_if, &ip, &mask, &gw, NULL, uplink_init, tcpip_input) != NULL;
     if (ok) {

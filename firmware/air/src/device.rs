@@ -53,12 +53,11 @@ fn frame(kind: u8, body: &[u8]) {
 /// Sends one IP packet to the USB uplink. Called on the lwIP thread only.
 /// A full buffer drops the packet, as a network interface would.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn air_packet_out(packet: *const u8, len: usize) {
-    static mut OUT: [u8; 3004] = [0; 3004];
+unsafe extern "C" fn air_packet_out(packet: *const u8, len: usize, out: *mut u8, out_len: usize) {
     let (packet, out) = unsafe {
         (
             core::slice::from_raw_parts(packet, len),
-            &mut *core::ptr::addr_of_mut!(OUT),
+            core::slice::from_raw_parts_mut(out, out_len),
         )
     };
     if let Some(n) = slip::encode(kind::PACKET_OUT, packet, out) {

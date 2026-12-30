@@ -1,0 +1,57 @@
+package main
+
+import (
+	"net/netip"
+	"testing"
+
+	"gvisor.dev/gvisor/pkg/tcpip/header"
+)
+
+func TestUDPPacketChecksums(t *testing.T) {
+	for n := range 64 {
+		data := make([]byte, n)
+		for i := range data {
+			data[i] = byte(i*37 + n)
+		}
+		from := netip.MustParseAddrPort("192.0.2.7:3478")
+		ip := header.IPv4(udpPacket(from, 40000, data))
+		if !ip.IsValid(len(ip)) || !ip.IsChecksumValid() {
+			t.Fatalf("bad IP header for %d bytes", n)
+		}
+		u := header.UDP(ip.Payload())
+		sum := header.PseudoHeaderChecksum(header.UDPProtocolNumber, ip.SourceAddress(), ip.DestinationAddress(), u.Length())
+		if got := checksum(u, sum); got != 0xffff {
+			t.Fatalf("bad UDP checksum for %d bytes: %#x", n, got)
+		}
+	}
+	if udpPacket(netip.MustParseAddrPort("192.0.2.7:1"), 1, make([]byte, 1473)) != nil {
+		t.Fatal("packet above the MTU")
+	}
+}
+
+func TestOnlyPublicDestinations(t *testing.T) {
+	for addr, want := range map[string]bool{
+		"192.0.2.7": true, "10.0.0.0": false, "172.16.0.0": false, "192.168.0.0": false,
+		"127.0.0.1": false, "169.254.1.1": false, "100.64.0.0": false, "198.18.0.1": false,
+		"224.0.0.1": false, "0.0.0.0": false, "255.255.255.255": false,
+	} {
+		if public(netip.MustParseAddr(addr)) != want {
+			t.Errorf("%s: want %v", addr, want)
+		}
+	}
+}
+
+func TestImageBuild(t *testing.T) {
+	image := make([]byte, 512)
+	image[0] = 0xe9
+	copy(image[32:], []byte{0x32, 0x54, 0xcd, 0xab})
+	copy(image[32+144:], []byte{1, 2, 3, 4})
+	if got, err := imageBuild(image); err != nil || got != "01020304" {
+		t.Fatal(got, err)
+	}
+	for _, bad := range [][]byte{nil, image[:100], make([]byte, 512)} {
+		if _, err := imageBuild(bad); err == nil {
+			t.Error("accepted a file that is no image")
+		}
+	}
+}

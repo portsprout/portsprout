@@ -37,8 +37,8 @@ func parseInfo(b []byte) (info, error) {
 // memory holds margins of the board. The heap figures count only memory that
 // DMA can use, which leaves out 8 KB that the status includes.
 type memory struct {
-	free, min, largest, failures uint32
-	tasks                        []task
+	free, min, largest, failures, overlaps uint32
+	tasks                                  []task
 }
 
 type task struct {
@@ -47,12 +47,12 @@ type task struct {
 }
 
 func readMemory(r io.Reader) (memory, error) {
-	var head [17]byte
+	var head [21]byte
 	if _, err := io.ReadFull(r, head[:]); err != nil {
 		return memory{}, err
 	}
 	n := func(at int) uint32 { return binary.BigEndian.Uint32(head[at:]) }
-	m := memory{free: n(1), min: n(5), largest: n(9), failures: n(13)}
+	m := memory{free: n(1), min: n(5), largest: n(9), failures: n(13), overlaps: n(17)}
 	for range head[0] {
 		var b [20]byte
 		if _, err := io.ReadFull(r, b[:]); err != nil {
@@ -78,7 +78,8 @@ func showMemory(address string) error {
 	if err != nil {
 		return fmt.Errorf("no report; only the reserved peer gets one: %w", err)
 	}
-	fmt.Printf("DMA heap free=%d min=%d largest=%d, failed allocations=%d\nunused stack:\n", m.free, m.min, m.largest, m.failures)
+	fmt.Printf("DMA heap free=%d min=%d largest=%d, failed allocations=%d, overlapping handshake tasks=%d\nunused stack:\n",
+		m.free, m.min, m.largest, m.failures, m.overlaps)
 	for _, t := range m.tasks {
 		fmt.Printf("%7d %q\n", t.unused, t.name)
 	}

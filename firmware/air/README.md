@@ -74,7 +74,8 @@ The reserved peer can inspect the board and install a new version over the tailn
 ```
 
 With `-memory` the first command also lists the free heap that DMA can use, the
-number of failed allocations and the stack bytes that each task has never used.
+number of failed allocations, how often two handshake tasks held memory at once, and
+the stack bytes that each task has never used.
 
 The previous version stays in flash. It returns if the reserved peer cannot reach
 the new one within ten minutes. The node identity is kept.

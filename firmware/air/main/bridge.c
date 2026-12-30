@@ -79,12 +79,14 @@ void air_heap(uint32_t out[3]) {
 
 // The memory report. The handshake task lives for a few seconds at most, so its
 // stack is measured when it ends.
-static uint32_t allocation_failures, ended_handshake_stack = UINT32_MAX;
+static uint32_t allocation_failures, handshake_overlaps, ended_handshake_stack = UINT32_MAX;
 static void on_allocation_failure(size_t size, uint32_t caps, const char *function) { allocation_failures++; }
 void vTaskPreDeletionHook(void *task) {
     if (strcmp(pcTaskGetName(task), "wg_hs")) return;
     uint32_t unused = uxTaskGetStackHighWaterMark(task);
     if (unused < ended_handshake_stack) ended_handshake_stack = unused;
+    // The idle task frees a stack. Until then a second task can get another one.
+    if (xTaskGetHandle("wg_hs")) handshake_overlaps++;
 }
 static size_t put(uint8_t *out, size_t at, uint32_t value) {
     value = htonl(value);
@@ -97,7 +99,8 @@ static size_t put_task(uint8_t *out, size_t at, const char *name, uint32_t unuse
     return put(out, at + 16, unused);
 }
 // Free, minimum free and largest block of the memory that DMA can use, failed
-// allocations, then the name and the unused stack bytes of each task.
+// allocations, handshake tasks whose memory overlapped, then the name and the
+// unused stack bytes of each task.
 size_t air_memory(uint8_t *out, size_t len) {
     size_t at = 1;
     out[0] = 0; // number of tasks
@@ -105,6 +108,7 @@ size_t air_memory(uint8_t *out, size_t len) {
     at = put(out, at, heap_caps_get_minimum_free_size(MALLOC_CAP_DMA));
     at = put(out, at, heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
     at = put(out, at, allocation_failures);
+    at = put(out, at, handshake_overlaps);
     if (ended_handshake_stack != UINT32_MAX) at = put_task(out, at, "wg_hs ended", ended_handshake_stack);
     TaskIterator_t it = {0};
     vTaskSuspendAll();

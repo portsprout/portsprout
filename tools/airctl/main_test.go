@@ -43,11 +43,11 @@ func TestOnlyPublicDestinations(t *testing.T) {
 }
 
 func TestReadMemory(t *testing.T) {
-	reply := []byte{2, 0, 0, 1, 0, 0, 0, 0, 200, 0, 0, 0, 100, 0, 0, 0, 3}
+	reply := []byte{2, 0, 0, 1, 0, 0, 0, 0, 200, 0, 0, 0, 100, 0, 0, 0, 3, 0, 0, 0, 5}
 	reply = append(reply, "IDLE\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00"...)
 	reply = append(reply, "sixteen letters.\x00\x00\x00\x07"...)
 	m, err := readMemory(bytes.NewReader(reply))
-	if err != nil || m.free != 256 || m.min != 200 || m.largest != 100 || m.failures != 3 ||
+	if err != nil || m.free != 256 || m.min != 200 || m.largest != 100 || m.failures != 3 || m.overlaps != 5 ||
 		len(m.tasks) != 2 || m.tasks[0] != (task{"IDLE", 512}) || m.tasks[1] != (task{"sixteen letters.", 7}) {
 		t.Fatal(m, err)
 	}

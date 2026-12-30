@@ -1,8 +1,9 @@
 use super::serve::{Client, serve};
-use super::{kind, parse_wifi, priority_peer, slip};
+use super::{kind, parse_wifi, priority_peer, slip, usb_buffers};
 use core::ffi::{c_int, c_void};
 
 unsafe extern "C" {
+    fn air_usb_start(rx: u32, tx: u32);
     fn air_usb_read(buf: *mut u8, len: usize, ms: u32) -> c_int;
     fn air_usb_write(buf: *const u8, len: usize, ms: u32) -> bool;
     fn air_wifi_start(ssid: *const u8, ssid_len: usize, pass: *const u8, pass_len: usize) -> bool;
@@ -109,6 +110,8 @@ extern "C" fn air_main() -> ! {
     let (mut idle, mut last, mut serving) = (0u32, -1, false);
     let mut peer = 0;
     let n = unsafe { air_saved(buf.as_mut_ptr(), buf.len(), &mut peer) };
+    let (rx, tx) = usb_buffers(n > 0);
+    unsafe { air_usb_start(rx, tx) };
     if n > 0 {
         phase = join(&buf[..n]);
         wipe(&mut buf);

@@ -27,6 +27,16 @@ mod kind {
     pub const READY: u8 = b'R';
 }
 
+/// Receive and transmit buffers of the USB port. A board with stored
+/// credentials never carries packets there, only commands, status and logs.
+fn usb_buffers(credentials_stored: bool) -> (u32, u32) {
+    if credentials_stored {
+        (1024, 2048)
+    } else {
+        (4096, 8192)
+    }
+}
+
 /// Wi-Fi credentials: SSID length, SSID, then the passphrase.
 fn parse_wifi(body: &[u8]) -> Option<(&[u8], &[u8])> {
     let (&n, rest) = body.split_first()?;

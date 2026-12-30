@@ -57,6 +57,11 @@ static bool have_network;
 static microlink_t *ml;
 static struct netif usb_if;
 
+void air_usb_start(uint32_t rx, uint32_t tx) {
+    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = tx, .rx_buffer_size = rx};
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+    usb_serial_jtag_vfs_use_driver();
+}
 int air_usb_read(uint8_t *buf, size_t len, uint32_t ms) {
     return usb_serial_jtag_read_bytes(buf, len, pdMS_TO_TICKS(ms));
 }
@@ -228,9 +233,6 @@ static void server_task(void *arg) { air_server(); }
 bool air_spawn_server(void) { return xTaskCreate(server_task, "service", 4096, NULL, 4, NULL) == pdPASS; }
 
 void app_main(void) {
-    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 8192, .rx_buffer_size = 4096};
-    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
-    usb_serial_jtag_vfs_use_driver();
     // Never erase on error: the node identity lives here.
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(esp_netif_init());

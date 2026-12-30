@@ -1,5 +1,5 @@
 use super::serve::{Client, serve};
-use super::{Request, parse_wifi, priority_peer, slip};
+use super::{Request, parse_wifi, priority_peer, slip, usb_buffers};
 
 fn decode<const N: usize>(bytes: &[u8]) -> Vec<Vec<u8>> {
     let mut d = slip::Decoder::<N>::new();
@@ -69,6 +69,16 @@ fn wifi_credentials_are_bounded() {
     let mut long = vec![1, b'a'];
     long.extend([b'p'; 64]);
     assert_eq!(parse_wifi(&long), None);
+}
+
+#[test]
+fn usb_buffers_hold_the_largest_frame() {
+    // Every byte escaped, two delimiters and the kind
+    let frame = |body: u32| 2 * body + 3;
+    let (rx, tx) = usb_buffers(true);
+    assert!(rx > frame(1 + 32 + 63) && tx > frame(256)); // credentials, login link
+    let (rx, tx) = usb_buffers(false);
+    assert!(rx > frame(1500) && tx > frame(1500));
 }
 
 #[test]

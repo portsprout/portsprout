@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 #include "listen.h"
 #include "lwip/netif.h"
@@ -123,6 +124,12 @@ static port_t *connect_from(port_t *in, uint32_t from) {
     return out;
 }
 
+static double now(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return t.tv_sec + t.tv_nsec / 1e9;
+}
+
 static void test_the_tunnel_reaches_the_service(int listener) {
     port_t *out = connect_from(&tunnel, RESERVED);
     EXPECT(out == &tunnel);
@@ -158,6 +165,26 @@ static void test_the_local_network_does_not(void) {
     tunnel_link(true);
 }
 
+static void test_a_silent_client_is_dropped(int listener) {
+    EXPECT(connect_from(&tunnel, OTHER) == &tunnel);
+    int fd = air_accept(listener);
+    EXPECT(fd >= 0);
+    struct timeval receive = {0}, send = {0};
+    socklen_t len = sizeof receive;
+    EXPECT(getsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &receive, &len) == 0);
+    len = sizeof send;
+    EXPECT(getsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &send, &len) == 0);
+    EXPECT(receive.tv_sec > 0 && receive.tv_sec <= 60);
+    EXPECT(send.tv_sec > 0 && send.tv_sec <= 60);
+    if (receive.tv_sec) { // otherwise this would wait forever
+        char head[5];
+        double before = now();
+        EXPECT(recv(fd, head, sizeof head, 0) < 0);
+        EXPECT(now() - before < receive.tv_sec + 5);
+    }
+    close(fd);
+}
+
 int main(void) {
     start();
     air_reserve(RESERVED);
@@ -168,6 +195,7 @@ int main(void) {
     }
     test_the_tunnel_reaches_the_service(listener);
     test_the_local_network_does_not();
+    test_a_silent_client_is_dropped(listener);
     close(listener);
     printf(failed ? "%d checks failed\n" : "passed\n", failed);
     fflush(stdout);

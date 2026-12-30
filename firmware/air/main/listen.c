@@ -25,7 +25,19 @@ int air_listen(uint32_t ip, uint16_t port) {
     return fd;
 }
 
-int air_accept(int listener) { return accept(listener, NULL, NULL); }
+// The service has one client at a time. lwIP does not copy the timeouts of the
+// listener, and without them a client that falls silent would block it for good.
+int air_accept(int listener) {
+    struct timeval wait = {.tv_sec = 30};
+    int fd = accept(listener, NULL, NULL);
+    if (fd < 0) return -1;
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait) ||
+        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &wait, sizeof wait)) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+}
 
 // WireGuard authenticates the source address of every tunnel packet.
 bool air_from_reserved_peer(int fd) {

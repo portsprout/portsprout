@@ -1,0 +1,73 @@
+# Contributing
+
+Portsprout is at an early stage, and its interfaces change without notice. Open an
+issue before a larger change, so that the approach can be agreed first.
+
+All contributions follow the [repository policy](AGENTS.md) and the
+[code of conduct](CODE_OF_CONDUCT.md). Pay particular
+attention to its sections on [privacy](AGENTS.md#privacy) and
+[measurements](AGENTS.md#measurements).
+
+## Set up a clone
+
+Enable the version-controlled Git hooks:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+They need Python 3.9 or later. They check the commit message and scan the staged
+tree and all outgoing commits for private data. They also compare with the
+addresses, names and serial numbers of the computer they run on. Nothing is
+stored or sent.
+
+Put further values that must never be published, one per line, in
+`.privacy-denylist`. Git ignores this file. The scanner reports the location of a
+finding and never its value.
+
+If the scanner reports a public constant, add the exact value with a reason to
+`tools/privacy/allow.txt`.
+
+## Checks
+
+```sh
+python3 tools/privacy/scan.py --local
+(cd tools/privacy && python3 -m unittest)
+python3 tools/check_links.py
+
+host=$(rustc -vV | sed -n 's/^host: //p')
+(cd crates/pq-handshake && cargo fmt --check && cargo test --locked --target "$host")
+(cd firmware/air && cargo fmt --check && cargo test --locked --lib --target "$host")
+(cd tools/airctl && go vet . && go test .)
+
+osv-scanner scan source --recursive .
+```
+
+[Portsprout Air](firmware/air/README.md) describes the firmware build.
+
+## Open a pull request
+
+1. Fork the repository and branch from `main`.
+2. Keep the pull request to one topic. Its title follows
+   [Conventional Commits](https://www.conventionalcommits.org/), because pull
+   requests are squashed into one commit with that title.
+3. State what was tested on hardware and what was not.
+4. Wait for the checks. A maintainer has to approve the workflows of outside
+   contributors.
+
+Commit with a [GitHub noreply address](https://docs.github.com/en/account-and-profile/reference/email-addresses-reference#your-noreply-email-address).
+The checks reject other addresses.
+
+Contributions are licensed under the [MIT license](LICENSE). Submit only work that
+you have the right to license, and keep the notices of third-party code. You are
+responsible for all of it, including parts produced with automated tools.
+
+## Report a measurement
+
+Include the chip revision, SDK and toolchain versions, build configuration,
+payload size, sample size, signal strength and all failed runs. Replace addresses,
+names and serial numbers with placeholders. Do not attach raw logs or captures.
+
+## Security
+
+Do not open a public issue for a vulnerability. See [SECURITY.md](SECURITY.md).

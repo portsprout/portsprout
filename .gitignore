@@ -1,0 +1,12 @@
+/target/
+.env*
+*.bin
+*.elf
+*.pem
+*.key
+/backups/
+*wifi*.txt
+__pycache__/
+
+# Private values for tools/privacy/scan.py
+/.privacy-denylist

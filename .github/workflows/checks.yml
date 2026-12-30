@@ -81,6 +81,8 @@ jobs:
           cmake -S firmware/air/test -B /tmp/air-test
           cmake --build /tmp/air-test
           ctest --test-dir /tmp/air-test --output-on-failure
+          idf.py -C firmware/air/test/storage -B /tmp/air-storage --preview set-target linux build
+          /tmp/air-storage/storage_test.elf
           git clone --quiet https://github.com/CamM2325/microlink /tmp/microlink
           git -C /tmp/microlink checkout --quiet ebfd26ac7704
           git -C /tmp/microlink apply "$PWD/firmware/air/patches/microlink.patch"

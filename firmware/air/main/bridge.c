@@ -19,8 +19,8 @@
 #include "lwip/netif.h"
 #include "lwip/tcpip.h"
 #include "microlink.h"
-#include "nvs.h"
 #include "nvs_flash.h"
+#include "storage.h"
 
 // A build directory keeps its old configuration when the defaults change.
 #ifdef CONFIG_ML_OTA_ROLLBACK
@@ -119,30 +119,8 @@ int air_rssi(void) { // 0 when not associated
     return got_ip && esp_wifi_sta_get_rssi(&rssi) == ESP_OK ? rssi : 0;
 }
 
-// Optional start without USB. The passphrase is then stored unencrypted in
-// flash, like the node key.
-size_t air_saved(uint8_t *buf, size_t len, uint32_t *peer) {
-    nvs_handle_t nvs;
-    if (nvs_open("air", NVS_READONLY, &nvs) != ESP_OK) return 0;
-    if (nvs_get_blob(nvs, "wifi", buf, &len) != ESP_OK || nvs_get_u32(nvs, "peer", peer) != ESP_OK) len = 0;
-    nvs_close(nvs);
-    return len;
-}
-bool air_save(const uint8_t *buf, size_t len, uint32_t peer) {
-    nvs_handle_t nvs;
-    OK(nvs_open("air", NVS_READWRITE, &nvs));
-    bool ok = nvs_set_blob(nvs, "wifi", buf, len) == ESP_OK && nvs_set_u32(nvs, "peer", peer) == ESP_OK &&
-              nvs_commit(nvs) == ESP_OK;
-    nvs_close(nvs);
-    return ok;
-}
 void air_forget(void) {
-    nvs_handle_t nvs;
-    if (nvs_open("air", NVS_READWRITE, &nvs) == ESP_OK) {
-        nvs_erase_all(nvs);
-        nvs_commit(nvs);
-        nvs_close(nvs);
-    }
+    air_erase();
     esp_restart();
 }
 

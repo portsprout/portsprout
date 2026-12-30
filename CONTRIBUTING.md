@@ -43,6 +43,8 @@ host=$(rustc -vV | sed -n 's/^host: //p')
 # With ESP-IDF activated
 cmake -S firmware/air/test -B /tmp/air-test && cmake --build /tmp/air-test
 ctest --test-dir /tmp/air-test --output-on-failure
+idf.py -C firmware/air/test/storage -B /tmp/air-storage --preview set-target linux build
+/tmp/air-storage/storage_test.elf
 
 osv-scanner scan source --recursive .
 ```

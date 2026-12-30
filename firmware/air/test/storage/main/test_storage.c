@@ -1,0 +1,61 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "esp_err.h"
+#include "esp_partition.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "storage.h"
+
+static int failed;
+#define EXPECT(x) do { if (!(x)) { printf("%d: %s\n", __LINE__, #x); failed++; } } while (0)
+
+static const char OLD[] = "\x07exampleold-passphrase", FIRST[] = "\x07examplefirst-passphrase", SECOND[] = "\x07examplesecond-passphrase",
+                  NODE_KEY[] = "node-key";
+
+static bool in_flash(const char *text) {
+    const esp_partition_t *p =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, NULL);
+    char *raw = malloc(p->size);
+    ESP_ERROR_CHECK(esp_partition_read_raw(p, 0, raw, p->size));
+    bool found = false;
+    for (size_t i = 0; i + strlen(text) <= p->size && !found; i++) found = !memcmp(raw + i, text, strlen(text));
+    free(raw);
+    return found;
+}
+
+void app_main(void) {
+    uint8_t buf[256];
+    uint32_t peer = 0;
+    nvs_handle_t other;
+    ESP_ERROR_CHECK(nvs_flash_erase());
+    ESP_ERROR_CHECK(nvs_flash_init());
+    ESP_ERROR_CHECK(nvs_open("microlink", NVS_READWRITE, &other));
+    ESP_ERROR_CHECK(nvs_set_blob(other, "key", NODE_KEY, sizeof NODE_KEY));
+    ESP_ERROR_CHECK(nvs_commit(other));
+
+    EXPECT(air_saved(buf, sizeof buf, &peer) == 0);
+    // As the first versions did: a replaced value stays in flash
+    nvs_handle_t nvs;
+    ESP_ERROR_CHECK(nvs_open("air", NVS_READWRITE, &nvs));
+    ESP_ERROR_CHECK(nvs_set_blob(nvs, "wifi", OLD, strlen(OLD)));
+    ESP_ERROR_CHECK(nvs_set_blob(nvs, "wifi", "another", 7));
+    ESP_ERROR_CHECK(nvs_commit(nvs));
+    nvs_close(nvs);
+    EXPECT(air_save((const uint8_t *)FIRST, strlen(FIRST), 1));
+    EXPECT(air_save((const uint8_t *)SECOND, strlen(SECOND), 2));
+    EXPECT(air_saved(buf, sizeof buf, &peer) == strlen(SECOND) && !memcmp(buf, SECOND, strlen(SECOND)) && peer == 2);
+    EXPECT(air_saved(buf, 8, &peer) == 0); // too small
+    EXPECT(in_flash("old-pass") && in_flash("second-pass")); // the search works
+    EXPECT(!in_flash("first-pass"));                         // replaced
+
+    air_erase();
+    EXPECT(air_saved(buf, sizeof buf, &peer) == 0);
+    EXPECT(!in_flash("old-pass"));
+    EXPECT(!in_flash("second-pass"));
+    size_t len = sizeof buf;
+    EXPECT(nvs_get_blob(other, "key", buf, &len) == ESP_OK && !strcmp((char *)buf, NODE_KEY));
+    printf(failed ? "%d checks failed\n" : "passed\n", failed);
+    fflush(stdout);
+    _Exit(failed != 0);
+}

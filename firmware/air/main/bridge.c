@@ -35,6 +35,9 @@
 #ifndef CONFIG_ML_DERP_VERIFY_CERT
 #error "Any relay would be trusted: turn on ML_DERP_VERIFY_CERT"
 #endif
+#ifndef CONFIG_LWIP_NETIF_LOOPBACK
+#error "The tunnel is interface 0. Without loopback Wi-Fi could be 0 too and reach the service: turn on LWIP_NETIF_LOOPBACK"
+#endif
 #ifdef CONFIG_ML_ENABLE_CONFIG_HTTPD
 #error "The configuration server stores and serves credentials: turn off ML_ENABLE_CONFIG_HTTPD"
 #endif

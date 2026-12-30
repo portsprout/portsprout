@@ -1,0 +1,54 @@
+![Portsprout product concepts: Air with Wi-Fi and USB power, Jack with Ethernet and USB-C power, Volt with Power over Ethernet](design/banner.jpg)
+
+# Portsprout
+
+Portsprout is an independent open-source project that investigates how small and
+inexpensive a self-hosted VPN gateway can be. It gives access to selected devices
+that cannot run a VPN client themselves.
+
+**Status:** experimental. There is no release. The firmware does not route traffic
+to other devices yet.
+
+## Components
+
+| Component | Description | State |
+| --- | --- | --- |
+| [Portsprout Air](firmware/air/README.md) | ESP32-C3 firmware that joins a tailnet over Wi-Fi | Runs on hardware as an end node |
+| [pq-handshake](crates/pq-handshake) | The hybrid X25519 and ML-KEM-768 WireGuard handshake used by Tailscale, in `no_std` Rust | Interoperates with Tailscale's wireguard-go |
+| [airctl](tools/airctl) | Provisions, inspects and updates an Air board | In use for development |
+| [Linux gateway guides](docs/guides/README.md) | Upstream WireGuard, Tailscale or NetBird on a dedicated Linux machine | Not validated on hardware |
+| [Design kit](design/README.md) | Brand assets and product concepts | Air, Jack and Volt are concept renders |
+
+## Measured results
+
+One ESP32-C3 at −63 dBm, 160 MHz, through Tailscale over Wi-Fi:
+
+| Metric | Result |
+| --- | --- |
+| Round-trip time, 1,200-byte ICMP | 14 ms average, 0 of 200 lost |
+| TCP from the board | 1.4–1.7 Mbit/s |
+| TCP to the board | 0.25–1.8 Mbit/s |
+
+The method, the variation and the limitations are in
+[Tailscale on the ESP32-C3](docs/benchmarks/air-tailscale.md).
+
+## Documentation
+
+- Architecture: [Tailscale client](docs/architecture/tailscale-client.md),
+  [runtime selection](docs/architecture/runtime-selection.md)
+- Benchmarks: [Tailscale on the ESP32-C3](docs/benchmarks/air-tailscale.md)
+- [Security properties and limitations](SECURITY.md)
+- [Contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md) and
+  [repository policy](AGENTS.md)
+
+## License
+
+Code, documentation and original artwork use the [MIT license](LICENSE). The
+[bundled fonts](design/README.md#fonts) use the SIL Open Font License 1.1.
+
+Firmware images also contain third-party components under their own licenses,
+including ESP-IDF (Apache-2.0), lwIP and WireGuard code (BSD), MicroLink (MIT) and
+**proprietary Espressif radio libraries that are distributed as binaries only**.
+A firmware image is therefore not fully open source.
+
+Portsprout is not affiliated with Tailscale, WireGuard, NetBird or Espressif.

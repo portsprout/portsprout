@@ -22,6 +22,23 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 
+// A build directory keeps its old configuration when the defaults change.
+#ifdef CONFIG_ML_OTA_ROLLBACK
+#error "MicroLink would keep an update that the reserved peer cannot reach: turn off ML_OTA_ROLLBACK"
+#endif
+#ifndef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+#error "An update that does not work would stay: turn on BOOTLOADER_APP_ROLLBACK_ENABLE"
+#endif
+#ifndef CONFIG_ML_PACKET_FILTER_ENFORCE
+#error "The access rules of the tailnet would not apply: choose ML_PACKET_FILTER_ENFORCE"
+#endif
+#ifndef CONFIG_ML_DERP_VERIFY_CERT
+#error "Any relay would be trusted: turn on ML_DERP_VERIFY_CERT"
+#endif
+#ifdef CONFIG_ML_ENABLE_CONFIG_HTTPD
+#error "The configuration server stores and serves credentials: turn off ML_ENABLE_CONFIG_HTTPD"
+#endif
+
 #define CHECK(x) do { if (!(x)) return false; } while (0)
 #define OK(x) CHECK((x) == ESP_OK)
 // 11 dBm, the middle of the range that works on the tested board. More power

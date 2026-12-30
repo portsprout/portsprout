@@ -28,6 +28,7 @@ unsafe extern "C" {
     fn air_ts_ip() -> u32;
     fn air_ts_url(buf: *mut u8, len: usize) -> usize;
     fn air_heap(out: &mut [u32; 3]);
+    fn air_memory(out: *mut u8, len: usize) -> usize;
     fn air_listen(ip: u32, port: u16) -> c_int;
     fn air_accept(listener: c_int) -> c_int;
     fn air_spawn_server() -> bool;
@@ -220,6 +221,9 @@ impl Client for Socket {
         unsafe { air_build(&mut build) };
         out[22..].copy_from_slice(&build);
         out
+    }
+    fn memory(&self, out: &mut [u8]) -> usize {
+        unsafe { air_memory(out.as_mut_ptr(), out.len()) }
     }
     fn confirm(&mut self) {
         unsafe { air_confirm() }

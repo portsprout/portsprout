@@ -58,6 +58,8 @@ enum Request {
     Sink(u32),
     /// Report the state of the board.
     Info,
+    /// Report heap and stack margins, reserved peer only.
+    Memory,
     /// Receive a new application of this many bytes, reserved peer only.
     Update(u32),
 }
@@ -75,6 +77,7 @@ impl Request {
             b'S' => Some(Self::Source(n)),
             b'D' => Some(Self::Sink(n)),
             b'I' => Some(Self::Info),
+            b'M' => Some(Self::Memory),
             b'U' => Some(Self::Update(n)),
             _ => None,
         }

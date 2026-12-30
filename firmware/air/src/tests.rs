@@ -87,6 +87,7 @@ fn requests_are_checked() {
     assert_eq!(Request::parse(b"D\0\0\0\0"), Some(Request::Sink(0)));
     assert_eq!(Request::parse(b"D\x04\0\0\x01"), None);
     assert_eq!(Request::parse(b"I\0\0\0\0"), Some(Request::Info));
+    assert_eq!(Request::parse(b"M\0\0\0\0"), Some(Request::Memory));
     assert_eq!(
         Request::parse(b"U\0\x10\0\0"),
         Some(Request::Update(1 << 20))
@@ -132,6 +133,10 @@ impl Client for Script {
     }
     fn info(&self) -> [u8; 26] {
         [7; 26]
+    }
+    fn memory(&self, out: &mut [u8]) -> usize {
+        out[..3].fill(9);
+        3
     }
     fn confirm(&mut self) {
         self.log.push("confirm");
@@ -238,6 +243,12 @@ fn only_the_reserved_peer_confirms_a_new_application() {
     let c = run(reserved(), b"S\0\0\0\x02D\0\0\0\x02xx");
     assert_eq!(c.output, [0x5a, 0x5a, 0, 0, 0, 2]);
     assert!(c.log.is_empty());
+}
+
+#[test]
+fn only_the_reserved_peer_reads_the_memory_report() {
+    assert!(run(Script::default(), b"M\0\0\0\0").output.is_empty());
+    assert_eq!(run(reserved(), b"M\0\0\0\0").output, [9; 3]);
 }
 
 #[test]

@@ -9,6 +9,8 @@ pub trait Client {
     /// The client has the address that may update the board.
     fn reserved(&self) -> bool;
     fn info(&self) -> [u8; 26];
+    /// Writes the memory report and returns its length.
+    fn memory(&self, out: &mut [u8]) -> usize;
     /// Keeps a new application.
     fn confirm(&mut self);
     fn ota_begin(&mut self, size: u32) -> bool;
@@ -65,6 +67,15 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
                     client.confirm();
                 }
                 if client.send(&client.info()) != 26 {
+                    return;
+                }
+            }
+            Some(Request::Memory) => {
+                if !client.reserved() {
+                    return;
+                }
+                let n = client.memory(buf);
+                if client.send(&buf[..n]) != n as isize {
                     return;
                 }
             }

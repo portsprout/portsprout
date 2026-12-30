@@ -1,0 +1,20 @@
+[package]
+name = "portsprout-air"
+version = "0.1.0"
+license = "MIT"
+edition = "2024"
+rust-version = "1.101"
+publish = false
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+# Tailscale's hybrid X25519 and ML-KEM-768 handshake, called by MicroLink
+pq-handshake = { path = "../../crates/pq-handshake" }
+
+[profile.release]
+opt-level = "s"
+panic = "abort"
+codegen-units = 1
+lto = true

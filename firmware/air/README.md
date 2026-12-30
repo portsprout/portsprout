@@ -1,0 +1,87 @@
+# Portsprout Air
+
+Firmware for an ESP32-C3 with 4 MB flash and no PSRAM. It joins a tailnet as
+`portsprout-air` and offers a small test service. It advertises no routes and is not
+an exit node.
+
+The application is written in Rust. [MicroLink](https://github.com/CamM2325/microlink)
+implements the Tailscale protocol, [pq-handshake](../../crates/pq-handshake) the
+WireGuard handshake, and `main/bridge.c` connects them to ESP-IDF. See the
+[architecture](../../docs/architecture/tailscale-client.md), the
+[measurements](../../docs/benchmarks/air-tailscale.md) and the
+[security properties](../../SECURITY.md).
+
+## Requirements
+
+- An ESP32-C3 board with native USB, and a USB data cable.
+- ESP-IDF 6.1.1, the Rust version in `rust-toolchain.toml` and Go for `airctl`.
+- A tailnet whose peers run Tailscale 1.106 or later. There is no classical
+  handshake fallback.
+- 2.4 GHz Wi-Fi with WPA2 and about −70 dBm or better at the board.
+
+## Build
+
+From this directory:
+
+```sh
+git clone https://github.com/CamM2325/microlink ../../../microlink
+git -C ../../../microlink checkout ebfd26ac7704
+git -C ../../../microlink apply "$PWD/patches/microlink.patch"
+export MICROLINK_DIR="$(cd ../../../microlink && pwd)"
+
+idf.py set-target esp32c3
+idf.py build
+(cd ../../tools/airctl && go build)
+```
+
+`CONFIG_ML_DERP_REGION` selects the relay region. The default is Dallas.
+`tailscale netcheck` lists the regions by latency.
+
+## Install
+
+Flashing replaces the installed program. Back it up first. A backup can contain
+credentials: store it privately.
+
+```sh
+esptool --chip esp32c3 --port "$PORT" read-flash 0 ALL original.bin
+idf.py -p "$PORT" flash
+```
+
+Store the Wi-Fi network and the tailnet address of the computer that will manage the
+board. The file `credentials` holds the SSID and the passphrase on two lines.
+
+```sh
+../../tools/airctl/airctl -port "$PORT" -wifi credentials -peer "$MANAGER_IP" -save
+```
+
+The first start prints a login link. Whoever opens it adds the board to their
+tailnet. Afterwards the board starts from any USB power supply.
+
+| Option | Effect |
+| --- | --- |
+| Without `-save` | Credentials stay in memory and are needed after each restart |
+| Without `-wifi` | Internet access through the computer's USB port, for development |
+| `-forget` | Erases stored credentials and restarts the board |
+| `-status 1s` | Shows the state and signal strength every second |
+
+## Operate and update
+
+The reserved peer can inspect the board and install a new version over the tailnet:
+
+```sh
+../../tools/airctl/airctl -board "$BOARD_IP"
+../../tools/airctl/airctl -board "$BOARD_IP" -update build/portsprout_air.bin
+```
+
+The previous version stays in flash. It returns if the reserved peer cannot reach
+the new one within ten minutes. The node identity is kept.
+
+The test service listens on TCP port 7777 of the tailnet address. A request is one
+byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
+answers with the count, `I` returns the state of the board.
+
+## Limitations
+
+- Four peers at a time. `-peer` reserves one slot.
+- Transmit power is 11 dBm and 802.11n is disabled, based on one board.
+- Log output on the USB port can name peers. Do not publish it.

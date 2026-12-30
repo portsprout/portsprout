@@ -27,9 +27,9 @@ unsafe extern "C" {
     fn air_ts_url(buf: *mut u8, len: usize) -> usize;
     fn air_heap(out: &mut [u32; 3]);
     fn air_listen(ip: u32, port: u16) -> c_int;
+    fn air_accept(listener: c_int) -> c_int;
     fn air_spawn_server();
     fn air_sleep(ms: u32);
-    fn lwip_accept(fd: c_int, addr: *mut c_void, len: *mut u32) -> c_int;
     fn lwip_recv(fd: c_int, buf: *mut c_void, len: usize, flags: c_int) -> isize;
     fn lwip_send(fd: c_int, buf: *const c_void, len: usize, flags: c_int) -> isize;
     fn lwip_close(fd: c_int) -> c_int;
@@ -298,7 +298,7 @@ extern "C" fn air_server() -> ! {
         };
         while listener >= 0 && unsafe { air_ts_ip() } == ip {
             // The listener has a receive timeout, so an address change is noticed.
-            let fd = unsafe { lwip_accept(listener, core::ptr::null_mut(), core::ptr::null_mut()) };
+            let fd = unsafe { air_accept(listener) };
             if fd >= 0 {
                 serve(fd, buf);
                 unsafe { lwip_close(fd) };

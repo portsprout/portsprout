@@ -40,6 +40,10 @@ host=$(rustc -vV | sed -n 's/^host: //p')
 (cd firmware/air && cargo fmt --check && cargo test --locked --lib --target "$host")
 (cd tools/airctl && go vet . && go test .)
 
+# With ESP-IDF activated
+cmake -S firmware/air/test -B /tmp/air-test && cmake --build /tmp/air-test
+ctest --test-dir /tmp/air-test --output-on-failure
+
 osv-scanner scan source --recursive .
 ```
 

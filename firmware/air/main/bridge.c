@@ -13,10 +13,10 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "listen.h"
 #include "lwip/dns.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
-#include "lwip/sockets.h"
 #include "lwip/tcpip.h"
 #include "microlink.h"
 #include "nvs.h"
@@ -36,7 +36,6 @@ static volatile bool got_ip;
 static bool have_network;
 static microlink_t *ml;
 static struct netif usb_if;
-static uint32_t reserved_peer;
 
 int air_usb_read(uint8_t *buf, size_t len, uint32_t ms) {
     return usb_serial_jtag_read_bytes(buf, len, pdMS_TO_TICKS(ms));
@@ -134,12 +133,6 @@ void air_forget(void) {
 // and only the reserved peer may write.
 static esp_ota_handle_t ota;
 static const esp_partition_t *ota_slot;
-bool air_from_reserved_peer(int fd) {
-    struct sockaddr_in from;
-    socklen_t len = sizeof from;
-    return reserved_peer && getpeername(fd, (struct sockaddr *)&from, &len) == 0 &&
-           from.sin_family == AF_INET && ntohl(from.sin_addr.s_addr) == reserved_peer;
-}
 bool air_ota_begin(uint32_t size) {
     ota_slot = esp_ota_get_next_update_partition(NULL);
     CHECK(ota_slot && size && size <= ota_slot->size);
@@ -214,7 +207,7 @@ void air_uplink_input(const uint8_t *packet, size_t len) {
 }
 
 bool air_ts_start(uint32_t priority_peer) {
-    reserved_peer = priority_peer;
+    air_reserve(priority_peer);
     // No auth key: the control server answers with a login link.
     microlink_config_t config = {
         .device_name = "portsprout-air",
@@ -234,19 +227,6 @@ size_t air_ts_url(char *buf, size_t len) {
     return microlink_get_auth_url(ml, buf, len) == ESP_OK ? strnlen(buf, len) : 0;
 }
 
-int air_listen(uint32_t ip, uint16_t port) {
-    struct sockaddr_in local = {
-        .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(ip)};
-    struct timeval wait = {.tv_sec = 5};
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
-    if (bind(fd, (struct sockaddr *)&local, sizeof local) || listen(fd, 1) ||
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait)) {
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
 static void server_task(void *arg) { air_server(); }
 void air_spawn_server(void) { xTaskCreate(server_task, "service", 4096, NULL, 4, NULL); }
 

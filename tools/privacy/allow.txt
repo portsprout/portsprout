@@ -1,0 +1,16 @@
+# Public constants. Exact values only, never an address or name in use.
+1.1.1.1            # public DNS resolver, default of airctl
+100.64.0.0         # start of the shared address space, RFC 6598
+support@github.com # sign-off of Dependabot commits
+Jason@zx2c4.com    # part of the WireGuard protocol identifier
+100.64.0.15        # packet filter test of upstream MicroLink
+10.77.42.0/24      # example tunnel network of the WireGuard guide
+10.77.42.1/24
+10.77.42.2
+10.77.42.2/32
+10.0.0.0/8         # RFC 1918 ranges
+172.16.0.0/12
+192.168.0.0/16
+10.0.0.0
+172.16.0.0
+192.168.0.0

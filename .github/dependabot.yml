@@ -1,0 +1,20 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+  - package-ecosystem: cargo
+    directories: [/firmware/air, /crates/pq-handshake]
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build
+  - package-ecosystem: gomod
+    directory: /tools/airctl
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: build

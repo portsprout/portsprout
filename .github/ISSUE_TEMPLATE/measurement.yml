@@ -1,0 +1,30 @@
+name: Measurement or hardware report
+description: Results from a board or a gateway, including failures
+labels: [measurement]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Issues are public. Replace addresses, network and device names and serial numbers
+        with placeholders. Failed runs are as useful as successful ones.
+  - type: textarea
+    id: configuration
+    attributes:
+      label: Configuration
+      description: Board and chip revision, commit, SDK and toolchain versions, changed options, signal strength
+    validations:
+      required: true
+  - type: textarea
+    id: method
+    attributes:
+      label: Method
+      description: Tool, payload size, direction, duration and number of runs
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Results
+      description: Every run, not only the best one
+    validations:
+      required: true

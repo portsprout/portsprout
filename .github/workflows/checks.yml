@@ -1,0 +1,86 @@
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  repository:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the privacy scanner
+        run: python3 -m unittest
+        working-directory: tools/privacy
+      - name: Scan files
+        run: python3 tools/privacy/scan.py
+      - name: Scan commits
+        run: python3 tools/privacy/scan.py --commits "$HEAD"
+        env:
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Check Markdown links
+        run: python3 tools/check_links.py
+      - name: Check shell scripts
+        run: shellcheck .githooks/* crates/pq-handshake/interop/run.sh crates/pq-handshake/riscv/build.sh
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tools/airctl/go.mod
+          cache-dependency-path: tools/airctl/go.sum
+      - name: Install the pinned Rust toolchain
+        run: rustup toolchain install
+      - name: Handshake
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+        working-directory: crates/pq-handshake
+      - name: Firmware logic
+        run: |
+          cargo fmt --check
+          cargo test --locked --lib
+        working-directory: firmware/air
+      - name: airctl
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet .
+          go test .
+        working-directory: tools/airctl
+
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build
+        shell: bash
+        run: |
+          curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o /tmp/rustup-init
+          curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o /tmp/rustup-init.sha256
+          echo "$(cut -d' ' -f1 /tmp/rustup-init.sha256)  /tmp/rustup-init" | sha256sum --check
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain none
+          . "$HOME/.cargo/env"
+          . "$IDF_PATH/export.sh"
+          git clone --quiet https://github.com/CamM2325/microlink /tmp/microlink
+          git -C /tmp/microlink checkout --quiet ebfd26ac7704
+          git -C /tmp/microlink apply "$PWD/firmware/air/patches/microlink.patch"
+          export MICROLINK_DIR=/tmp/microlink
+          rustup toolchain install
+          idf.py -C firmware/air set-target esp32c3 build

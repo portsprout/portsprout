@@ -1,0 +1,11 @@
+#!/bin/sh
+# Requires a Conventional Commits subject and a message free of private data.
+subject=$(head -n 1 "$1")
+case $subject in Merge\ *|Revert\ *|fixup!\ *) ;; *)
+    if ! printf '%s\n' "$subject" | grep -Eq '^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test)(\([a-z0-9-]+\))?!?: [^ ].*$' ||
+        [ "${#subject}" -gt 72 ]; then
+        echo 'Use "type(scope): description" with at most 72 characters. See AGENTS.md.' >&2
+        exit 1
+    fi ;;
+esac
+grep -v '^#' "$1" | python3 tools/privacy/scan.py --local --stdin

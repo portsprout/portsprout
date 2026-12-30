@@ -1,0 +1,41 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        Issues are public. Remove addresses, network and device names, serial numbers,
+        login links and keys. Do not attach raw logs or packet captures.
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options: [Air firmware, pq-handshake, airctl, Linux guides, Other]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Commit
+      description: Output of `git rev-parse HEAD`
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Board and chip revision, ESP-IDF and Rust versions, operating system, signal strength
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps, expected result and actual result
+    validations:
+      required: true
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Privacy
+      options:
+        - label: The report contains no private data and does not describe a vulnerability.
+          required: true

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Scans every commit the remote does not have: content, file names, messages and identities.
+zero=$(git hash-object --stdin </dev/null | tr '0-9a-f' '0')
+while read -r _ local _ remote; do
+    [ "$local" = "$zero" ] && continue
+    set -- "$1" "$local" --not "--remotes=$1"
+    [ "$remote" = "$zero" ] || set -- "$@" "$remote"
+    name=$1; shift
+    python3 tools/privacy/scan.py --local --commits "$@" || exit 1
+    set -- "$name"
+done

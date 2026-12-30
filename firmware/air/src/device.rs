@@ -1,4 +1,5 @@
-use super::{Request, kind, parse_wifi, priority_peer, slip};
+use super::serve::{Client, serve};
+use super::{kind, parse_wifi, priority_peer, slip};
 use core::ffi::{c_int, c_void};
 
 unsafe extern "C" {
@@ -195,92 +196,45 @@ extern "C" fn air_main() -> ! {
     }
 }
 
-fn read_exact(fd: c_int, buf: &mut [u8]) -> bool {
-    let mut n = 0;
-    while n < buf.len() {
-        let got = unsafe { lwip_recv(fd, buf[n..].as_mut_ptr().cast(), buf.len() - n, 0) };
-        if got <= 0 {
-            return false;
-        }
-        n += got as usize;
-    }
-    true
-}
+/// A connected socket.
+struct Socket(c_int);
 
-fn serve(fd: c_int, buf: &mut [u8]) {
-    let mut head = [0; Request::LEN];
-    while read_exact(fd, &mut head) {
-        match Request::parse(&head) {
-            Some(Request::Source(mut left)) => {
-                buf.fill(0x5a);
-                while left > 0 {
-                    let n = buf.len().min(left as usize);
-                    let sent = unsafe { lwip_send(fd, buf.as_ptr().cast(), n, 0) };
-                    if sent <= 0 {
-                        return;
-                    }
-                    left -= sent as u32;
-                }
-            }
-            Some(Request::Sink(total)) => {
-                let mut left = total;
-                while left > 0 {
-                    let n = buf.len().min(left as usize);
-                    let got = unsafe { lwip_recv(fd, buf.as_mut_ptr().cast(), n, 0) };
-                    if got <= 0 {
-                        return;
-                    }
-                    left -= got as u32;
-                }
-                let reply = total.to_be_bytes();
-                if unsafe { lwip_send(fd, reply.as_ptr().cast(), 4, 0) } != 4 {
-                    return;
-                }
-            }
-            Some(Request::Info) => {
-                // The reserved peer can reach a new application: keep it.
-                if unsafe { air_from_reserved_peer(fd) } {
-                    unsafe { air_confirm() };
-                }
-                let mut reply = [0; 26];
-                reply[..18].copy_from_slice(&status(unsafe { air_ts_state() }));
-                reply[18..22].copy_from_slice(&unsafe { air_uptime() }.to_be_bytes());
-                let mut build = [0; 4];
-                unsafe { air_build(&mut build) };
-                reply[22..].copy_from_slice(&build);
-                if unsafe { lwip_send(fd, reply.as_ptr().cast(), reply.len(), 0) } != 26 {
-                    return;
-                }
-            }
-            Some(Request::Update(size)) => {
-                let ok = unsafe { air_from_reserved_peer(fd) } && update(fd, size, buf);
-                unsafe { lwip_send(fd, [ok as u8].as_ptr().cast(), 1, 0) };
-                if ok {
-                    // Time for the answer to leave
-                    unsafe { air_sleep(1000) };
-                    unsafe { air_restart() };
-                }
-                return;
-            }
-            None => return,
-        }
+impl Client for Socket {
+    fn recv(&mut self, buf: &mut [u8]) -> isize {
+        unsafe { lwip_recv(self.0, buf.as_mut_ptr().cast(), buf.len(), 0) }
     }
-}
-
-fn update(fd: c_int, size: u32, buf: &mut [u8]) -> bool {
-    if !unsafe { air_ota_begin(size) } {
-        return false;
+    fn send(&mut self, buf: &[u8]) -> isize {
+        unsafe { lwip_send(self.0, buf.as_ptr().cast(), buf.len(), 0) }
     }
-    let mut left = size as usize;
-    while left > 0 {
-        let n = buf.len().min(left);
-        let got = unsafe { lwip_recv(fd, buf.as_mut_ptr().cast(), n, 0) };
-        if got <= 0 || !unsafe { air_ota_write(buf.as_ptr(), got as usize) } {
-            break;
-        }
-        left -= got as usize;
+    fn reserved(&self) -> bool {
+        unsafe { air_from_reserved_peer(self.0) }
     }
-    unsafe { air_ota_finish(left == 0) }
+    fn info(&self) -> [u8; 26] {
+        let mut out = [0; 26];
+        out[..18].copy_from_slice(&status(unsafe { air_ts_state() }));
+        out[18..22].copy_from_slice(&unsafe { air_uptime() }.to_be_bytes());
+        let mut build = [0; 4];
+        unsafe { air_build(&mut build) };
+        out[22..].copy_from_slice(&build);
+        out
+    }
+    fn confirm(&mut self) {
+        unsafe { air_confirm() }
+    }
+    fn ota_begin(&mut self, size: u32) -> bool {
+        unsafe { air_ota_begin(size) }
+    }
+    fn ota_write(&mut self, data: &[u8]) -> bool {
+        unsafe { air_ota_write(data.as_ptr(), data.len()) }
+    }
+    fn ota_finish(&mut self, complete: bool) -> bool {
+        unsafe { air_ota_finish(complete) }
+    }
+    fn restart(&mut self) {
+        // Time for the answer to leave
+        unsafe { air_sleep(1000) };
+        unsafe { air_restart() }
+    }
 }
 
 /// The test service. It listens on the tailnet address only, one client at a
@@ -300,7 +254,7 @@ extern "C" fn air_server() -> ! {
             // The listener has a receive timeout, so an address change is noticed.
             let fd = unsafe { air_accept(listener) };
             if fd >= 0 {
-                serve(fd, buf);
+                serve(&mut Socket(fd), buf);
                 unsafe { lwip_close(fd) };
             }
         }

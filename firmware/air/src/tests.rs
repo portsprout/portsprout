@@ -1,3 +1,4 @@
+use super::serve::{Client, serve};
 use super::{Request, parse_wifi, priority_peer, slip};
 
 fn decode<const N: usize>(bytes: &[u8]) -> Vec<Vec<u8>> {
@@ -88,4 +89,156 @@ fn priority_peer_is_optional() {
     assert_eq!(priority_peer(&[]), 0);
     assert_eq!(priority_peer(&[100, 64, 0, 1]), 0x6440_0001);
     assert_eq!(priority_peer(&[100, 64, 0]), 0);
+}
+
+/// A scripted client. `input` holds what it sends before it disconnects.
+#[derive(Default)]
+struct Script {
+    input: std::collections::VecDeque<u8>,
+    reserved: bool,
+    slot: usize,
+    write_fails: bool,
+    bad_image: bool,
+    output: Vec<u8>,
+    image: Vec<u8>,
+    log: Vec<&'static str>,
+}
+
+impl Client for Script {
+    fn recv(&mut self, buf: &mut [u8]) -> isize {
+        // Small and uneven pieces, as from a network
+        let n = buf.len().min(self.input.len()).min(7);
+        for b in &mut buf[..n] {
+            *b = self.input.pop_front().unwrap();
+        }
+        n as isize
+    }
+    fn send(&mut self, buf: &[u8]) -> isize {
+        self.output.extend(buf);
+        buf.len() as isize
+    }
+    fn reserved(&self) -> bool {
+        self.reserved
+    }
+    fn info(&self) -> [u8; 26] {
+        [7; 26]
+    }
+    fn confirm(&mut self) {
+        self.log.push("confirm");
+    }
+    fn ota_begin(&mut self, size: u32) -> bool {
+        self.log.push("begin");
+        size > 0 && size as usize <= self.slot
+    }
+    fn ota_write(&mut self, data: &[u8]) -> bool {
+        self.image.extend(data);
+        !self.write_fails
+    }
+    fn ota_finish(&mut self, complete: bool) -> bool {
+        self.log.push(if complete { "verify" } else { "discard" });
+        complete && !self.bad_image
+    }
+    fn restart(&mut self) {
+        self.log.push("restart");
+    }
+}
+
+fn run(mut client: Script, input: &[u8]) -> Script {
+    client.input.extend(input);
+    client.slot = 100;
+    serve(&mut client, &mut [0; 16]);
+    client
+}
+fn reserved() -> Script {
+    Script {
+        reserved: true,
+        ..Default::default()
+    }
+}
+fn upload(size: u32, sent: usize) -> Vec<u8> {
+    let mut out = vec![b'U'];
+    out.extend(size.to_be_bytes());
+    out.extend((0..sent).map(|i| i as u8));
+    out
+}
+
+#[test]
+fn only_the_reserved_peer_can_update() {
+    let c = run(Script::default(), &upload(40, 40));
+    assert_eq!(c.output, [0]);
+    assert!(c.log.is_empty() && c.image.is_empty());
+    assert_eq!(c.input.len(), 40, "the image is not even read");
+
+    let c = run(reserved(), &upload(40, 40));
+    assert_eq!(c.output, [1]);
+    assert_eq!(c.log, ["begin", "verify", "restart"]);
+    assert_eq!(c.image, upload(40, 40)[5..]);
+}
+
+#[test]
+fn a_failed_update_is_discarded_without_a_restart() {
+    let c = run(reserved(), &upload(40, 39)); // interrupted
+    assert_eq!((c.output, c.log), (vec![0], vec!["begin", "discard"]));
+    let c = run(reserved(), &upload(40, 0));
+    assert_eq!((c.output, c.log), (vec![0], vec!["begin", "discard"]));
+
+    let failing = Script {
+        write_fails: true,
+        ..reserved()
+    };
+    let c = run(failing, &upload(40, 40));
+    assert_eq!((c.output, c.log), (vec![0], vec!["begin", "discard"]));
+    assert_eq!(c.image.len(), 7, "nothing is written after an error");
+
+    let bad = Script {
+        bad_image: true,
+        ..reserved()
+    };
+    let c = run(bad, &upload(40, 40));
+    assert_eq!((c.output, c.log), (vec![0], vec!["begin", "verify"]));
+
+    for size in [0, 101] {
+        let c = run(reserved(), &upload(size, 40));
+        assert_eq!((c.output, c.log), (vec![0], vec!["begin"]));
+        assert!(c.image.is_empty());
+    }
+    // More than any slot: not a request
+    let c = run(reserved(), &upload(u32::MAX, 40));
+    assert!(c.output.is_empty() && c.log.is_empty());
+}
+
+#[test]
+fn bytes_after_an_image_are_not_written_or_executed() {
+    let mut input = upload(40, 40);
+    input.extend(upload(8, 8));
+    let c = run(reserved(), &input);
+    assert_eq!(c.image.len(), 40);
+    assert_eq!(c.log, ["begin", "verify", "restart"]);
+}
+
+#[test]
+fn only_the_reserved_peer_confirms_a_new_application() {
+    let c = run(Script::default(), b"I\0\0\0\0");
+    assert_eq!(c.output, [7; 26]);
+    assert!(c.log.is_empty());
+    let c = run(reserved(), b"I\0\0\0\0");
+    assert_eq!(c.output, [7; 26]);
+    assert_eq!(c.log, ["confirm"]);
+    // Other requests do not
+    let c = run(reserved(), b"S\0\0\0\x02D\0\0\0\x02xx");
+    assert_eq!(c.output, [0x5a, 0x5a, 0, 0, 0, 2]);
+    assert!(c.log.is_empty());
+}
+
+#[test]
+fn unknown_and_unfinished_requests_end_the_connection() {
+    for input in [
+        &b"X\0\0\0\0I\0\0\0\0"[..],
+        b"I\0\0\0",
+        b"",
+        b"D\0\0\0\x09abc",
+    ] {
+        let c = run(reserved(), input);
+        assert!(c.output.is_empty() && c.log.is_empty());
+    }
 }

@@ -36,3 +36,6 @@ CONFIG_ML_JSON_BUFFER_SIZE_KB=64
 CONFIG_ML_LOG_LEVEL_WARN=y
 # ESP-IDF 6.1 otherwise writes a status flag into the WireGuard key pair.
 CONFIG_ESP_NETIF_BRIDGE_EN=y
+# The hardware random generator needs a radio that is awake, also while no
+# network is connected.
+CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE=n

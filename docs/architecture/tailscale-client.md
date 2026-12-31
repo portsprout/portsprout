@@ -19,8 +19,8 @@ Source review on 2026-12-30. Memory figures and test claims are the projects' ow
 
 | Project | Revision | License | ESP32-C3 without PSRAM | Packet filter on the device |
 | --- | --- | --- | --- | --- |
-| [MicroLink](https://github.com/CamM2325/microlink) | ebfd26ac7704 | MIT | Reported by a contributor on a small tailnet | Enforced by default |
-| [TailTiny](https://github.com/Asimmimx/tailtiny) | f0d3f3bc409d | MIT | Reported as tested on every release | Not enforced |
+| [MicroLink](https://github.com/CamM2325/microlink) | ebfd26ac7704 | MIT and BSD-3-Clause | Reported by a contributor on a small tailnet | Enforced by default |
+| [TailTiny](https://github.com/Asimmimx/tailtiny) | f0d3f3bc409d | MIT and BSD-3-Clause | Reported as tested on every release | Not enforced |
 | [tailscale-esp32](https://github.com/0xdilo/tailscale-esp32) | dbd49fe40180 | MIT | No, needs PSRAM | Implemented, denies by default |
 | [esphome-tailscale](https://github.com/Csontikka/esphome-tailscale) | 8ce593fae4b4 | MIT | Reported, 32–74 KB free when connected | Not found in the source |
 | [tailscale-iot](https://github.com/alfs/tailscale-iot) | 7707cf2bb58c | None found | Built for the C3, targets Headscale | Not reviewed |
@@ -41,6 +41,16 @@ Source review on 2026-12-30. Memory figures and test claims are the projects' ow
 - A packet filter that cannot be parsed or stored denies new inbound traffic.
 - DERP reconnects continuously, skips oversized frames and honors Retry-After.
 - An identity key is created only when none is stored, not after a read error.
+- Session keys are erased when they expire, after 180 seconds. The revision above keeps
+  replaced keys longer, because its reset after 540 seconds is never reached
+  ([issue 58](https://github.com/CamM2325/microlink/issues/58)). An unanswered handshake
+  is erased after 90 seconds.
+- A path is accepted when the peer answers from another of its addresses
+  ([issue 59](https://github.com/CamM2325/microlink/issues/59)). The address that was
+  asked is used, not the source of the answer, which is not authenticated.
+- Connection setup handles partial TLS writes to a relay and a control server response
+  that arrives in pieces. Pull requests [53](https://github.com/CamM2325/microlink/pull/53)
+  and [54](https://github.com/CamM2325/microlink/pull/54) report these defects.
 - ChaCha20 keeps its state in registers and combines data by words.
 - The build stops on an ESP-IDF 6.1 configuration without
   `CONFIG_ESP_NETIF_BRIDGE_EN`. That version writes a status flag through the state

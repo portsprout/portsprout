@@ -52,9 +52,8 @@ The method, the variation and the limitations are in
 Code, documentation and original artwork use the [MIT license](LICENSE). The
 [bundled fonts](design/README.md#fonts) use the SIL Open Font License 1.1.
 
-Firmware images also contain third-party components under their own licenses,
-including ESP-IDF (Apache-2.0), lwIP and WireGuard code (BSD), MicroLink (MIT) and
-**proprietary Espressif radio libraries that are distributed as binaries only**.
-A firmware image is therefore not fully open source.
+Firmware images also contain [third-party components](firmware/air/THIRD_PARTY.md) under
+their own licenses, and **proprietary Espressif radio libraries that are distributed as
+binaries only**. A firmware image is therefore not fully open source.
 
 Portsprout is not affiliated with Tailscale, WireGuard, NetBird or Espressif.

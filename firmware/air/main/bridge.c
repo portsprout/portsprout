@@ -80,7 +80,10 @@ void air_heap(uint32_t out[3]) {
 // The memory report. The handshake task lives for a few seconds at most, so its
 // stack is measured when it ends.
 static uint32_t allocation_failures, handshake_overlaps, ended_handshake_stack = UINT32_MAX;
-static void on_allocation_failure(size_t size, uint32_t caps, const char *function) { allocation_failures++; }
+static void on_allocation_failure(size_t size, uint32_t caps, const char *function) {
+    // MicroLink asks for external memory first, which this board does not have.
+    if (!(caps & MALLOC_CAP_SPIRAM)) allocation_failures++;
+}
 void vTaskPreDeletionHook(void *task) {
     if (strcmp(pcTaskGetName(task), "wg_hs")) return;
     uint32_t unused = uxTaskGetStackHighWaterMark(task);

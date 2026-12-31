@@ -26,8 +26,9 @@ setting of the firmware:
 
 | Metric | Result |
 | --- | --- |
-| TCP from the board | 0.6–1.2 Mbit/s |
-| TCP to the board | 0.3–1.1 Mbit/s |
+| TCP from the board, short series | 0.6–1.2 Mbit/s |
+| TCP to the board, short series | 0.3–1.1 Mbit/s |
+| TCP in either direction, endurance runs, median | 0.1–0.2 Mbit/s |
 | UDP to the board at 1 Mbit/s | 0% lost in four runs |
 
 The method, the variation and the limitations are in

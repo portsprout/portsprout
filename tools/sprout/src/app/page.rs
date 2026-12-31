@@ -199,7 +199,13 @@ impl App {
         };
         self.lay_out(&mut p, reached);
         if let Some(notice) = &self.notice
-            && !matches!(self.screen, Screen::WiFi { .. } | Screen::Writing { .. })
+            && !matches!(
+                self.screen,
+                Screen::WiFi { .. }
+                    | Screen::ImageFile { .. }
+                    | Screen::BackupFile
+                    | Screen::Writing { .. }
+            )
         {
             p.body.push(Item::Problem(notice.clone()));
         }
@@ -609,6 +615,7 @@ impl App {
             name: "path",
             label,
             value: self.path.clone(),
+            error: self.notice.clone().unwrap_or_default(),
             ..Input::default()
         })];
         p.actions = vec![main(button, "next"), other("Back", "back")];
@@ -693,51 +700,99 @@ impl App {
         unplugged: bool,
         reached: Option<bool>,
     ) {
-        p.title = "You’re connected.".into();
-        p.text = "Your Portsprout is ready. You can now connect it to any USB power supply within \
-                  range of this Wi-Fi network."
-            .into();
-        if unplugged {
-            p.title = "The cable was removed.".into();
-            p.text = "The board was online before. It starts by itself wherever it has power and \
-                      this Wi-Fi network."
-                .into();
-        }
-        let weak = signal.is_some_and(|s| s < WEAK);
-        let mut note =
-            signal.map_or_else(String::new, |s| format!("Signal −{} dBm", s.unsigned_abs()));
-        if weak {
-            note += ", weak. Large files may fail. Move the board closer to the router.";
-        }
-        let on = format!("Connected to {}", self.network_name());
-        let vpn = if self.has_peer() {
+        let vpn = self.service();
+        let network = self.network_name();
+        let (title, text) = match (reached, unplugged) {
+            (Some(true), false) => (
+                "You’re connected.",
+                "Your Portsprout is ready. You can now connect it to any USB power supply within \
+                 range of this Wi-Fi network.",
+            ),
+            (Some(true), true) => (
+                "You’re connected.",
+                "Your Portsprout runs without this cable, and this computer reaches it.",
+            ),
+            (_, true) => (
+                "The cable was removed.",
+                "Connect the board to any USB power supply within range of this Wi-Fi network. It \
+                 starts by itself, and this page shows when it answers.",
+            ),
+            (None, false) => (
+                "Checking the connection.",
+                "Portsprout is installed and online. This computer now tries to reach it.",
+            ),
+            (Some(false), false) => (
+                "Not reachable yet.",
+                "Portsprout is installed and online, but this computer does not reach it.",
+            ),
+        };
+        (p.title, p.text) = (title.into(), text.into());
+        let there = if self.has_peer() {
             "The server answers"
         } else {
             "Signed in"
         };
-        let device = match reached {
-            Some(true) => checked("From this computer", Mark::Ok, "Reached", ""),
-            Some(false) => {
-                let why = "Is this computer in the same VPN?";
-                checked("From this computer", Mark::No, "Not reached", why)
+        p.body = vec![checked("Portsprout", Mark::Ok, "Installed", "")];
+        // Without the cable only an answer through the tunnel says how the board is.
+        if unplugged && reached != Some(true) {
+            let waits = "Waiting for the board";
+            let before = format!("It was connected to {network}.");
+            p.body.push(checked("Wi-Fi", Mark::Wait, waits, before));
+            p.body.push(checked(vpn, Mark::Wait, waits, ""));
+        } else {
+            // The board measured it where the cable was.
+            let signal = signal.filter(|_| !unplugged);
+            let weak = signal.is_some_and(|s| s < WEAK);
+            let mut note =
+                signal.map_or_else(String::new, |s| format!("Signal −{} dBm", s.unsigned_abs()));
+            if weak {
+                note += ", weak. Large files may fail. Move the board closer to the router.";
             }
-            None => checked("From this computer", Mark::Wait, "Trying", ""),
+            let sign = if weak { Mark::Warn } else { Mark::Ok };
+            let on = format!("Connected to {network}");
+            p.body.push(checked("Wi-Fi", sign, on, note));
+            p.body.push(checked(vpn, Mark::Ok, there, ""));
+        }
+        let (sign, answer) = match reached {
+            Some(true) => (Mark::Ok, "Reached"),
+            Some(false) if !unplugged => (Mark::No, "Not reached"),
+            _ => (Mark::Wait, "Trying"),
         };
-        p.body = vec![
-            checked("Portsprout", Mark::Ok, "Installed", ""),
-            checked("Wi-Fi", if weak { Mark::Warn } else { Mark::Ok }, on, note),
-            checked(self.service(), Mark::Ok, vpn, ""),
-            device,
-        ];
+        p.body.push(checked("From this computer", sign, answer, ""));
+        if reached == Some(false) && !unplugged {
+            let steps: &[&str] = if self.has_peer() {
+                &[
+                    "Turn on the WireGuard tunnel on this computer.",
+                    "Check that AllowedIPs on this computer contains the address of the board.",
+                    "Check that the server passes traffic from this computer to the board.",
+                ]
+            } else {
+                &[
+                    "Open Tailscale on this computer and check that it is connected.",
+                    "Check that you are signed in to the same Tailscale network as the board.",
+                    "If your network has its own access rules, let this computer reach the board.",
+                ]
+            };
+            let steps = steps.iter().map(|&s| s.to_owned()).collect();
+            let wait = "This page tries again by itself. The board keeps running if you finish.";
+            p.body.push(Item::Steps(steps));
+            p.body.push(Item::Waiting(wait.into()));
+        }
         if self.tunnel.is_some() {
             let text = "You can delete the file with the preshared key.";
             p.body.push(Item::Note(text.into()));
         }
         p.actions = vec![main("Finish", "leave"), other("Set up another", "another")];
-        p.way = if reached == Some(true) {
-            format!("all low charger {ONLINE} vpn=on you=on|The way to this computer is open")
-        } else {
-            format!("all low charger {ONLINE} vpn=on|The way from the board into the VPN is open")
+        p.way = match (reached, unplugged) {
+            (Some(true), _) => {
+                format!("all low charger {ONLINE} vpn=on you=on|The way to this computer is open")
+            }
+            (_, true) => "all low charger|The board waits for power".into(),
+            _ => {
+                format!(
+                    "all low charger {ONLINE} vpn=on|The way from the board into the VPN is open"
+                )
+            }
         };
     }
 }

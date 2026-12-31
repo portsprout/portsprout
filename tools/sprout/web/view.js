@@ -74,18 +74,30 @@ function field(item) {
     'aria-invalid': item.error ? 'true' : undefined,
     'aria-describedby': about.length ? about.join(' ') : undefined,
   });
-  const toggle = (e) => {
-    const input = document.getElementById(id);
-    input.type = input.type === 'password' ? 'text' : 'password';
-    e.textContent = input.type === 'password' ? 'Show' : 'Hide';
-    e.setAttribute('aria-pressed', input.type === 'text');
-  };
   return el('div.field', null,
     el('label', { for: id }, item.label),
-    el('div', null, box, hidden
-      && el('button.plain', { type: 'button', press: toggle, 'aria-label': 'Show password' }, 'Show')),
+    el('div', null, box, hidden && visibility(id)),
     item.hint && el('span.note', { id: `${id}-hint` }, item.hint),
     item.error && el('span.problem', { id: `${id}-error` }, icon('warn'), item.error));
+}
+
+/** Shows or hides the password of a field. The button says what it would do. */
+function visibility(id) {
+  const made = el('button.plain', { type: 'button' });
+  const name = (button, type) => {
+    const word = type === 'text' ? 'Hide' : 'Show';
+    button.textContent = word;
+    button.setAttribute('aria-label', `${word} password`);
+  };
+  made.press = (button) => {
+    const input = document.getElementById(id);
+    input.type = input.type === 'text' ? 'password' : 'text';
+    name(button, input.type);
+  };
+  // The field on the page keeps its type, and a new description does not know it.
+  made.follow = () => name(made, document.getElementById(id).type);
+  name(made, 'password');
+  return made;
 }
 
 function more(item) {
@@ -160,7 +172,8 @@ export function render(page, press, busy) {
     page.step && steps(page.step),
     el('h1', { tabindex: -1 }, page.title),
     // A word joiner keeps the two parts on one line.
-    page.text && el('p.lead', null, page.text.replaceAll('Wi-Fi', 'Wi-\u2060Fi')),
+    // Read aloud when it changes while the page stays.
+    page.text && el('p.lead', { 'aria-live': 'polite' }, page.text.replaceAll('Wi-Fi', 'Wi-\u2060Fi')),
     body.length > 0 && el('div.body', null, body),
     actions.length > 0 && el('div.actions', null, actions.map((a) => button(a, press, busy))),
     (page.more ?? []).map(more));
@@ -180,6 +193,18 @@ export function corner({ corner: actions = [] }, press, busy) {
     actions.map((a) => button({ ...a, kind: 'plain' }, press, busy)));
 }
 
+/** Opens what hides a field with an error and goes to the first one. For the moment after
+ * an answer only: at any other time a person may be somewhere else. */
+export function revealErrors(root) {
+  const wrong = [...root.querySelectorAll('[aria-invalid="true"]')];
+  for (const field of wrong) {
+    for (let e = field.closest('details'); e; e = e.parentElement.closest('details')) {
+      e.open = true;
+    }
+  }
+  wrong[0]?.focus();
+}
+
 /** Makes `old` equal to `now` and keeps what a person has typed, opened or focused. */
 export function morph(old, now) {
   if (old.nodeName !== now.nodeName || old.id !== now.id) {
@@ -190,6 +215,7 @@ export function morph(old, now) {
     if (old.data !== now.data) old.data = now.data;
     return;
   }
+  now.follow?.();
   const kept = { DETAILS: ['open'], INPUT: ['type', 'value', 'checked'] }[old.nodeName] ?? [];
   for (const { name } of [...old.attributes]) {
     if (!now.hasAttribute(name) && !kept.includes(name)) old.removeAttribute(name);
@@ -198,7 +224,6 @@ export function morph(old, now) {
     if (old.getAttribute(name) !== value && !kept.includes(name)) old.setAttribute(name, value);
   }
   old.press = now.press;
-  if (now.classList.contains('plain') && old.hasAttribute('aria-pressed')) return;
   const [was, is] = [[...old.childNodes], [...now.childNodes]];
   is.forEach((child, i) => (was[i] ? morph(was[i], child) : old.append(child)));
   was.slice(is.length).forEach((child) => child.remove());

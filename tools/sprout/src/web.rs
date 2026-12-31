@@ -348,11 +348,18 @@ impl State {
     fn turn(&mut self) -> io::Result<()> {
         let mut effects = devices::receive(&self.news, &mut self.fleet, &self.store)?;
         if let Some(guide) = &mut self.guide {
-            let before = guide.noted.clone();
+            let end = |g: &Guide| (g.noted.clone(), g.app.unplugged());
+            let before = end(guide);
             guide.turn(&self.store)?;
-            if guide.noted != before {
+            let now = end(guide);
+            if now.0 != before.0 {
                 self.fleet.stored(self.store.list()?);
-                effects.extend(guide.noted.clone().map(Effect::Ask));
+            }
+            // An answer from before this does not show that the board is reached now.
+            if let (Some(address), Some(_)) = &now
+                && now != before
+            {
+                effects.extend(self.fleet.ask_anew(address));
             }
         }
         if self.visited.elapsed() < VISITED {

@@ -29,8 +29,8 @@ export function setupPage({ setup }) {
   }
   return {
     ...page,
-    // What was typed stays when only the reason changes.
-    key: page.id === 'refused' ? page.id : `${page.id} ${page.title}`,
+    // What was typed and the focus stay when only the reason or the result changes.
+    key: ['refused', 'online'].includes(page.id) ? page.id : `${page.id} ${page.title}`,
     actions: page.actions.map((a) => action(a, page.id)),
     corner,
   };

@@ -87,7 +87,7 @@ class Page:
     """A page in a browser context of its own. `board` is on the other side of its port."""
 
     def __init__(self, chrome, address, board=None, width=1280, height=900, dark=False,
-                 calm=True, scale=1, serial=True):
+                 calm=True, scale=1, serial=True, picker=False):
         self.chrome, self.board = chrome, board
         self.requests, self.messages, self.events = [], [], queue.Queue()
         self.closed = False
@@ -108,10 +108,13 @@ class Page:
             {"name": "prefers-color-scheme", "value": "dark" if dark else "light"},
             {"name": "prefers-reduced-motion", "value": "reduce" if calm else "no-preference"}])
         self.call("Runtime.addBinding", name="toBoard")
-        script = pathlib.Path(__file__).with_name("serial.js").read_text()
-        if not serial:
-            script = "delete Navigator.prototype.serial;"
-        self.call("Page.addScriptToEvaluateOnNewDocument", source=script)
+        here = pathlib.Path(__file__)
+        for script in (
+                here.with_name("serial.js").read_text() if serial
+                else "delete Navigator.prototype.serial;",
+                here.with_name("files.js").read_text() if picker
+                else "delete window.showSaveFilePicker;"):
+            self.call("Page.addScriptToEvaluateOnNewDocument", source=script)
         if board:
             board.receive = self.receive
             threading.Thread(target=self.serve, daemon=True).start()
@@ -217,20 +220,38 @@ class Page:
             self.run(f"document.querySelector('[name={name}]').select()")
             self.call("Input.insertText", text=value)
 
-    def choose_file(self, label, path):
+    def choose_file(self, label, path, press=None):
         self.chooser = None
         self.call("Page.setInterceptFileChooserDialog", enabled=True)
-        self.press(label)
+        (press or self.press)(label)
         end = time.monotonic() + 5
         while not self.chooser and time.monotonic() < end:
             time.sleep(0.02)
         self.call("DOM.setFileInputFiles", files=[str(path)], backendNodeId=self.chooser)
 
+    def objects(self, kind):
+        """All objects of a kind that the page still holds, as a list in the page."""
+        prototype = self.call("Runtime.evaluate", expression=f"{kind}.prototype")
+        return self.call("Runtime.queryObjects",
+                         prototypeObjectId=prototype["result"]["objectId"])["objects"]
+
+    def copies(self, size):
+        """How many blobs of this size the page holds."""
+        blobs = self.objects("Blob")["objectId"]
+        count = self.call(
+            "Runtime.callFunctionOn", objectId=blobs, returnByValue=True,
+            arguments=[{"value": size}],
+            functionDeclaration="""function (size) {
+                const own = this.filter((b) => b !== File.prototype);
+                return own.filter((b) => b.size === size).length;
+            }""")["result"]["value"]
+        # The list would keep them.
+        self.call("Runtime.releaseObject", objectId=blobs)
+        return count
+
     def remembers(self, *secrets):
         """Which of these bytes are in the memory of the rules."""
-        prototype = self.call("Runtime.evaluate", expression="WebAssembly.Memory.prototype")
-        memories = self.call("Runtime.queryObjects",
-                             prototypeObjectId=prototype["result"]["objectId"])["objects"]
+        memories = self.objects("WebAssembly.Memory")
         answer = self.call(
             "Runtime.callFunctionOn", objectId=memories["objectId"], returnByValue=True,
             arguments=[{"value": [s.decode("latin-1") for s in secrets]}],

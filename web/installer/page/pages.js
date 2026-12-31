@@ -143,6 +143,43 @@ function imageError(error) {
   return words[name] ?? `This image cannot be installed (${name}).`;
 }
 
+/** What is known about the backup, before something is erased. */
+const BACKUP = {
+  none: 'You have not saved a backup here.',
+  skipped: 'You chose to continue without a backup.',
+  asked: 'This page asked your browser to save a backup, but cannot see whether it did.',
+  verified: 'Your backup was saved and checked.',
+};
+
+/** What can still be done about it, if anything. */
+const backup = (f) => ({
+  asked: [other('Check the backup', 'unchecked')],
+  verified: [],
+}[f.saved] ?? [other('Save a backup', 'save')]);
+
+const PUT_BACK = [{
+  title: 'How to put it back',
+  body: [{
+    kind: 'code',
+    text: 'esptool --chip esp32c3 --port "$PORT" write-flash 0 portsprout-backup.bin',
+  }],
+}];
+
+const count = (n) => n.toLocaleString('en');
+
+function wrongFile({ wrong, found, size }) {
+  if (wrong === 'size') {
+    return `This file has ${count(found)} bytes, but the backup has ${count(size)}. It is another `
+      + 'file, or it was not saved completely.';
+  }
+  return {
+    content: 'This file has the right size, but not what was on the board. It is another file, or '
+      + 'it is damaged.',
+    unreadable: 'The browser could not read this file.',
+    unsaved: 'The file could not be saved completely.',
+  }[wrong];
+}
+
 const PASSWORD = {
   short: 'A Wi-Fi password has at least 8 characters.',
   long: 'A Wi-Fi password has at most 63 characters.',
@@ -216,7 +253,6 @@ const PAGES = {
 
   found(f) {
     const { program, blank } = f.found;
-    const save = f.saved ? [] : [other('Save a backup', 'save')];
     const base = { step: 1, more: details(...facts(f)), way: WAY.ready };
     if (blank === '1') {
       return {
@@ -231,19 +267,20 @@ const PAGES = {
         ...base,
         title: 'This board already runs Portsprout.',
         text: 'You can install it again and keep its settings, or set it up anew.',
-        actions: [main('Continue', 'start'), ...save],
+        actions: [main('Continue', 'start'), ...backup(f)],
       };
     }
     const lead = 'A backup lets you put it back later. It can contain passwords and private '
       + 'keys, so keep the file to yourself.';
+    const made = ['asked', 'verified'].includes(f.saved);
     return {
       ...base,
       title: program === 'other'
         ? 'This board has another program.' : 'This board holds data, but no program.',
-      text: `Installing Portsprout replaces it. ${f.saved ? 'You have a backup.' : lead}`,
-      actions: f.saved
-        ? [main('Continue', 'start')]
-        : [main('Save a backup', 'save'), other('Continue without one', 'start')],
+      text: `Installing Portsprout replaces it. ${made ? BACKUP[f.saved] : lead}`,
+      actions: made
+        ? [main('Continue', 'start'), ...backup(f)]
+        : [main('Save a backup', 'save'), other('Continue without one', 'skip')],
     };
   },
 
@@ -259,24 +296,55 @@ const PAGES = {
     way: 'cable cable=back board=busy|The board sends its contents to the computer',
   }),
 
-  saved: (f) => ({
-    step: 1,
-    title: 'The backup is ready.',
-    text: 'Save the file where only you can read it. It can contain passwords and private keys. '
-      + 'This page forgets it when you continue.',
-    actions: [
-      { label: 'Save the file', kind: 'main', download: f.backup, name: 'portsprout-backup.bin' },
-      other('Continue', 'proceed'),
-    ],
-    more: [{
-      title: 'How to put it back',
-      body: [{
-        kind: 'code',
-        text: 'esptool --chip esp32c3 --port "$PORT" write-flash 0 portsprout-backup.bin',
-      }],
-    }],
-    way: WAY.cable,
-  }),
+  // The body is never empty, so that the button in focus stays when a problem appears.
+  backup(f) {
+    const { state, wrong, held, times } = f.backup;
+    const base = { key: `backup ${state}`, step: 1, way: WAY.cable };
+    if (state === 'held') {
+      return {
+        ...base,
+        title: 'The backup is ready to save.',
+        text: 'It is not in a file yet. Save it where only you can read it, because it can contain '
+          + 'passwords and private keys.',
+        body: [
+          note('This page forgets its copy when you continue.'),
+          ...(wrong === 'closed' ? [status('No file was saved.')] : []),
+          ...(wrong && wrong !== 'closed' ? [problem('The file could not be saved completely. Try '
+            + 'again, or choose another place.')] : []),
+        ],
+        actions: [main('Save the file', 'saveFile'), other('Continue without a backup', 'proceed')],
+      };
+    }
+    if (state === 'asked') {
+      return {
+        ...base,
+        title: 'Check that your backup was saved.',
+        text: 'This page cannot see whether your browser saved portsprout-backup.bin. Choose the '
+          + 'file, and the page compares it with what was on the board.',
+        body: [
+          note(`It is probably in your download folder, and stays on this computer. ${held
+            ? 'This page forgets its own copy when you continue.'
+            : 'This page no longer has a copy of its own.'}`),
+          ...(times > 1 && !wrong ? [status('Your browser was asked to save it again.')] : []),
+          ...(wrongFile(f.backup) ? [problem(wrongFile(f.backup))] : []),
+        ],
+        actions: [
+          { label: 'Choose the file', kind: 'main', call: 'checkFile', file: true },
+          held ? other('Save it again', 'saveFile') : other('Read the board again', 'save'),
+          other('Continue without checking', 'proceed'),
+        ],
+        more: PUT_BACK,
+      };
+    }
+    return {
+      ...base,
+      title: 'Your backup is saved and correct.',
+      text: 'The file holds exactly what was on the board. It can contain passwords and private '
+        + 'keys, so keep it to yourself.',
+      actions: [main('Continue', 'proceed')],
+      more: PUT_BACK,
+    };
+  },
 
   service(f) {
     if (!f.images) {
@@ -381,11 +449,12 @@ const PAGES = {
       step: 2,
       title: `Change to ${f.release.name}?`,
       text: `This removes the board’s ${old} identity and its Wi-Fi network. You set it up again `
-        + `afterwards. ${f.saved ? 'You have a backup.' : 'Only a backup can bring them back.'}`,
+        + `afterwards. ${['asked', 'verified'].includes(f.saved)
+          ? BACKUP[f.saved] : 'Only a backup can bring them back.'}`,
       actions: [
         danger(`Change to ${f.release.name}`, 'agree'),
         other(`Keep ${old}`, 'back'),
-        ...(f.saved ? [] : [other('Save a backup', 'save')]),
+        ...backup(f),
       ],
       way: `tunnel ${ONLINE} vpn=broken|The tunnel will be closed`,
     };
@@ -515,14 +584,18 @@ const PAGES = {
     return {
       step: 4,
       title: 'Ready to install.',
-      text: lost && `This erases ${lost} on the board. ${f.saved ? 'You have a backup.' : 'You have no backup.'}`,
+      text: lost && `This erases ${lost} on the board. ${BACKUP[f.saved]}`,
       body: [
         fact('Device', 'Portsprout Air'),
         fact('Software', named(release)),
         fact('Connects with', release.name),
         fact('Wi-Fi', f.networkName),
       ],
-      actions: [main('Install Portsprout', 'install'), BACK],
+      actions: [
+        main('Install Portsprout', 'install'),
+        ...(lost && f.saved === 'asked' ? backup(f) : []),
+        BACK,
+      ],
       more: details(
         fact('Build', `${release.build}, ${kilobytes(release.size)} KB`),
         fact('Checksum', 'Correct', 'ok', 'The files are those that this page lists (SHA-256).'),
@@ -766,7 +839,8 @@ function trouble(f, page) {
   const writing = f.again === 'install';
   return {
     step: writing ? 4 : 1,
-    text: writing ? consequence(f) : UNTOUCHED,
+    text: (writing && consequence(f)) || (f.incomplete
+      ? `The backup is not complete, so this page did not keep it. ${UNTOUCHED}` : UNTOUCHED),
     actions: [main(writing ? 'Continue installing' : 'Try again', f.again)],
     more: details(
       ...(writing ? [text(`Written and compared: ${kilobytes(f.written)} of `
@@ -796,7 +870,8 @@ const TROUBLE = {
   }),
   stopped: (f) => trouble(f, { title: 'You stopped the installation.', way: WAY.cable }),
   mismatch: (f) => trouble(f, {
-    title: 'The board does not hold what was written.',
+    title: f.again === 'install' ? 'The board does not hold what was written.'
+      : 'The board could not be read correctly.',
     body: [text('Try once more. If this repeats, use another board.')],
     way: WAY.odd,
   }),
@@ -836,7 +911,7 @@ const TROUBLE = {
 };
 
 const EARLY = ['start', 'help', 'nothing', 'found', 'service', 'finished'];
-const LEAVE = ['found', 'saved', 'service', 'versions', 'unloaded', 'replace', 'network', 'tunnel',
+const LEAVE = ['found', 'backup', 'service', 'versions', 'unloaded', 'replace', 'network', 'tunnel',
   'tunnel-good', 'wifi', 'leftovers', 'review', 'starting', 'login', 'key', 'trouble'];
 
 /** The page for the state of the installation. */

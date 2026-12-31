@@ -95,11 +95,14 @@ export async function list(rules) {
   return images;
 }
 
-async function file({ path, size, sha256 }) {
-  const bytes = await get(path);
+export async function sha256(bytes) {
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-  const found = Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('');
-  if (bytes.length !== size || found !== sha256) {
+  return Array.from(hash, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function file({ path, size, sha256: expected }) {
+  const bytes = await get(path);
+  if (bytes.length !== size || await sha256(bytes) !== expected) {
     throw new ImageProblem('damaged', `${path}: the SHA-256 differs from the list`);
   }
   return bytes;

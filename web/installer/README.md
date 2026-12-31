@@ -92,13 +92,38 @@ The rules are the modules of sprout, compiled to WebAssembly: checks of the imag
 layout of the flash, [the order of writing](../../tools/sprout/README.md#what-is-written),
 the frames and the WireGuard file. Differences from sprout:
 
-- The backup goes to the download folder of the browser, with the usual permissions of a
-  file. Only the user can tell whether it was saved.
+- The [backup](#backup) is saved through the browser, with the usual permissions of a file.
 - The page registers no computer that may manage the board. It can be updated over USB
   only, until sprout installs it with one.
 - The board can only get images of the list.
 - The page cannot reach the board through its tunnel. The last page names what the board
   has reported and what a person can try.
+
+## Backup
+
+The page reads the whole flash and keeps the size and the SHA-256 of what it has read. An
+interrupted reading is discarded. What the page says about the backup follows from what it
+knows:
+
+| State | Evidence |
+| --- | --- |
+| None or skipped | Nothing was handed to the browser |
+| Held | The board was read completely. The copy is only in the memory of the page |
+| Asked | The browser was asked to download the file. It does not tell the page whether it did |
+| Verified | The page has read a file with the same size and SHA-256 |
+
+In a browser with `showSaveFilePicker`, such as Chrome and Edge, the page writes the file
+where the user chooses and reads it back. It learns of a cancelled choice and of a failed
+write. Elsewhere, or if the browser refuses this, the page starts a download, and the user
+can give the file back to have it checked. The file does not leave the computer.
+
+Both ways prove that the browser could read the right bytes from the file at that moment.
+They do not prove that the file is still there later, that the medium is sound, or that the
+backup starts on a board.
+
+The page drops its copy when the file is verified or the user continues, and until then the
+file can be saved again. Size and SHA-256 stay until another board is connected or the
+installation is cancelled, so that a file can still be checked before something is erased.
 
 ## Secrets
 
@@ -107,7 +132,8 @@ the frames and the WireGuard file. Differences from sprout:
   in the browser, such as the value of the field, cannot be overwritten.
 - The page uses no cookies, no storage, no accounts, no analytics and no other host.
 - Text from the board is shown as text only. The login link opens only if it is HTTPS.
-- A backup can contain passwords and private keys.
+- A backup can contain passwords and private keys. The page overwrites the bytes that it has
+  read and drops the copy for the file. The browser decides when it frees that memory.
 
 ## Test
 
@@ -119,6 +145,7 @@ the frames and the WireGuard file. Differences from sprout:
 The second command needs Chrome, whose path `CHROME` can give. It builds the page with
 invented releases and goes through it in headless Chrome. `test/serial.js` takes the place
 of `navigator.serial` and fails like the browser, for example without a click of the user.
+`test/files.js` does the same for the window that asks where to save a file.
 Behind it are the reset logic of the USB port and the simulated board of sprout. The
 commands to the board are checked for what a real chip refuses: sizes, checksums, order,
 and commands of the flasher stub before it runs.
@@ -133,7 +160,7 @@ QEMU=qemu-system-riscv32 AIR_BUILD=/tmp/air-wireguard AIR_EMULATED=/tmp/air-emul
 ```
 
 Not covered: the USB port of a real board, its resets, the timing of its flash, the window
-of the browser that lists the ports, and other browsers.
+of the browser that lists the ports, its window for saving a file, and other browsers.
 
 ## Parts
 
@@ -142,6 +169,7 @@ of the browser that lists the ports, and other browsers.
 | `rules/` | The modules of sprout with an interface for the page |
 | `page/board.js` | The port: flash through esptool-js, talk with the program |
 | `page/images.js` | The list of versions, and the files of the chosen one |
+| `page/backup.js` | The copy of the flash, and what is known about its file |
 | `page/flow.js` | The state of the installation, without words or elements |
 | `page/pages.js` | The words for each state |
 | `vendor/esptool-js/` | The [flashing library](vendor/esptool-js/README.md) of Espressif |

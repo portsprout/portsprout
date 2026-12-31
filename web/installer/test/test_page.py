@@ -130,6 +130,15 @@ class Case(unittest.TestCase):
         page.press("Connect device")
         page.wait(title)
 
+    def go(self, page, name):
+        """Presses a button with the keyboard."""
+        for _ in range(8):
+            page.key("Tab", 9)
+            if page.run("document.activeElement.textContent") == name:
+                page.key("Enter", 13)
+                return
+        self.fail(f"{name} cannot be reached:\n{page.text}")
+
     def copy_of_the_site(self):
         place = folder / "changed"
         shutil.copytree(site, place)
@@ -280,12 +289,7 @@ class Installation(Case):
         page = self.open(self.board("blank"))
 
         def go(name):
-            for _ in range(8):
-                page.key("Tab", 9)
-                if page.run("document.activeElement.textContent") == name:
-                    page.key("Enter", 13)
-                    return
-            self.fail(f"{name} cannot be reached:\n{page.text}")
+            self.go(page, name)
         go("Connect device")
         page.wait("Portsprout Air detected")
         self.assertEqual(page.run("document.activeElement.tagName"), "H1")
@@ -330,30 +334,18 @@ class Installation(Case):
         page.press("Change to Tailscale")
         self.enter_wifi(page)
         page.wait("Ready to install.")
-        self.assertIn("This erases all settings on the board. You have no backup.", page.text)
+        self.assertIn("This erases all settings on the board. You have not saved a backup here.", page.text)
         page.press("Install Portsprout")
         page.wait("Your Portsprout is online.")
         self.assertNotIn(b"example-wifi", board.flash[SETTINGS:SETTINGS + 0x6000])
 
-    def test_a_backup(self):
+    def test_the_program_runs_again_after_giving_up(self):
         board = self.board("other")
         flash = board.flash
         page = self.open(board)
         self.found(page, "This board has another program.")
-        page.press("Save a backup")
-        page.wait("The backup is ready.")
-        downloads = folder / "downloads"
-        page.chrome.call("Browser.setDownloadBehavior", behavior="allow",
-                         browserContextId=page.context, downloadPath=str(downloads))
-        page.press("Save the file")
-        saved = downloads / "portsprout-backup.bin"
-        end = time.monotonic() + 10
-        while not saved.exists() and time.monotonic() < end:
-            time.sleep(0.05)
-        self.assertEqual(saved.read_bytes(), flash)
-        page.press("Continue")
+        page.press("Continue without one")
         page.wait("How would you like to connect?")
-        # The program of the board runs again when the user gives up.
         resets = board.resets
         page.press("Cancel")
         page.wait("Let’s set up")
@@ -370,6 +362,351 @@ class Installation(Case):
         self.found(page, "This board has another program.")
         page.press("Cancel")
         self.found(page, "This board has another program.")
+
+
+class Backup(Case):
+    """What the page says about a backup, and what it knows."""
+    NAME = "portsprout-backup.bin"
+    NONE = "You have not saved a backup here."
+    SKIPPED = "You chose to continue without a backup."
+    ASKED = "asked your browser to save a backup, but cannot see whether it did."
+    VERIFIED = "Your backup was saved and checked."
+
+    def says(self, page, state=None):
+        """The page says this about the backup, and nothing else."""
+        for words in (self.NONE, self.SKIPPED, self.ASKED, self.VERIFIED):
+            (self.assertIn if words == state else self.assertNotIn)(words, page.text)
+
+    def foreign(self, **more):
+        """A board with another program."""
+        self.page = self.open(self.board("other"), **more)
+        self.flash = self.page.board.flash
+        self.found(self.page, "This board has another program.")
+        self.says(self.page)
+        return self.page
+
+    def read(self, page):
+        page.press("Save a backup")
+        page.wait("The backup is ready to save.")
+        self.assertIn("It is not in a file yet.", page.text)
+        self.assertEqual(page.copies(len(self.flash)), 1)
+
+    def downloads(self, allowed):
+        """What the user or the browser does with a download. Returns the folder."""
+        place = pathlib.Path(tempfile.mkdtemp(dir=folder))
+        behavior = "allow" if allowed else "deny"
+        self.page.chrome.call("Browser.setDownloadBehavior", behavior=behavior,
+                              browserContextId=self.page.context, downloadPath=str(place))
+        return place
+
+    def downloaded(self, page):
+        """The file that the browser has saved."""
+        place = self.downloads(True)
+        page.press("Save the file")
+        page.wait("Check that your backup was saved.")
+        path = place / self.NAME
+        end = time.monotonic() + 10
+        while not path.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        self.assertEqual(path.read_bytes(), self.flash)
+        return path
+
+    def shows(self, page, text):
+        end = time.monotonic() + 10
+        while text not in page.text and time.monotonic() < end:
+            time.sleep(0.03)
+        self.assertIn(text, page.text)
+
+    def to_the_review(self, page):
+        page.wait("How would you like to connect?")
+        page.press("Continue")
+        self.enter_wifi(page)
+        page.wait(("Another program left settings", "Ready to install."))
+        if page.title != "Ready to install.":
+            page.press("Continue")
+        page.wait("Ready to install.")
+        self.assertIn("This erases the program", page.text)
+
+    def installs(self, page):
+        page.press("Install Portsprout")
+        page.wait("Your Portsprout is online.")
+        self.installed(page.board, "portsprout_air")
+
+    def test_skipped_at_the_start(self):
+        page = self.foreign()
+        page.press("Continue without one")
+        self.to_the_review(page)
+        self.says(page, self.SKIPPED)
+        self.installs(page)
+
+    def test_read_but_never_saved(self):
+        page = self.foreign()
+        self.read(page)
+        page.press("Continue without a backup")
+        self.to_the_review(page)
+        self.says(page, self.SKIPPED)
+        self.assertEqual(page.copies(len(self.flash)), 0)
+
+    def test_a_download_that_does_not_happen(self):
+        page = self.foreign()
+        self.read(page)
+        place = self.downloads(False)
+        page.press("Save the file")
+        page.wait("Check that your backup was saved.")
+        self.assertIn("This page cannot see whether your browser saved", page.text)
+        page.press("Save it again")
+        self.shows(page, "Your browser was asked to save it again.")
+        page.press("Continue without checking")
+        self.to_the_review(page)
+        self.says(page, self.ASKED)
+        self.assertEqual(list(place.iterdir()), [])
+        self.assertEqual(page.copies(len(self.flash)), 0)
+
+        # Reading it again is the only way to a backup now.
+        page.press("Check the backup")
+        page.wait("Check that your backup was saved.")
+        self.assertIn("This page no longer has a copy of its own.", page.text)
+        self.assertNotIn("Save it again", page.text)
+        page.press("Read the board again")
+        page.wait("The backup is ready to save.")
+        path = self.downloaded(page)
+        page.choose_file("Choose the file", path)
+        page.wait("Your backup is saved and correct.")
+        page.press("Continue")
+        page.wait("Ready to install.")
+        self.says(page, self.VERIFIED)
+        self.assertNotIn("Check the backup", page.text)
+        self.installs(page)
+
+    def test_a_file_that_is_checked(self):
+        page = self.foreign()
+        self.read(page)
+        path = self.downloaded(page)
+        self.says(page)
+        page.choose_file("Choose the file", path)
+        page.wait("Your backup is saved and correct.")
+        self.assertEqual(page.copies(len(self.flash)), 0)
+        page.press("Continue")
+        self.to_the_review(page)
+        self.says(page, self.VERIFIED)
+
+        # It belongs to this board. The next one starts without.
+        page.press("Cancel")
+        self.found(page, "This board has another program.")
+        self.assertIn("A backup lets you put it back later.", page.text)
+        page.press("Continue without one")
+        self.to_the_review(page)
+        self.says(page, self.SKIPPED)
+
+    def test_a_check_after_the_page_has_forgotten_its_copy(self):
+        page = self.foreign()
+        self.read(page)
+        path = self.downloaded(page)
+        page.press("Continue without checking")
+        page.wait("How would you like to connect?")
+        page.press("Back")
+        page.wait("This board has another program.")
+        self.says(page, self.ASKED)
+        page.press("Check the backup")
+        page.wait("Check that your backup was saved.")
+        page.choose_file("Choose the file", path)
+        page.wait("Your backup is saved and correct.")
+        page.press("Continue")
+        self.to_the_review(page)
+        self.says(page, self.VERIFIED)
+
+    def test_files_that_are_not_the_backup(self):
+        page = self.foreign()
+        self.read(page)
+        path = self.downloaded(page)
+        size = len(self.flash)
+        middle = size // 2
+        changed = bytes([self.flash[middle] ^ 1])
+        wrong = path.with_name("wrong.bin")
+        for data, words in (
+                (self.flash[:-1], f"has {size - 1:,} bytes, but the backup has {size:,}."),
+                (self.flash[:size // 3], f"has {size // 3:,} bytes"),
+                (self.flash + b"x", f"has {size + 1:,} bytes"),
+                (b"", "has 0 bytes"),
+                (self.flash[:middle] + changed + self.flash[middle + 1:], "the right size")):
+            with self.subTest(words):
+                wrong.write_bytes(data)
+                page.choose_file("Choose the file", wrong)
+                self.shows(page, words)
+                self.assertTrue(page.title.startswith("Check that your backup was saved."))
+                self.assertEqual(page.run("document.querySelectorAll('[role=alert]').length"), 1)
+                self.assertEqual(page.run("document.activeElement.textContent"),
+                                 "Choose the file")
+        page.press("Continue without checking")
+        self.to_the_review(page)
+        self.says(page, self.ASKED)
+        page.press("Check the backup")
+        page.wait("Check that your backup was saved.")
+        self.assertNotIn("the right size", page.text)
+        page.choose_file("Choose the file", path)
+        page.wait("Your backup is saved and correct.")
+
+    def slowly(self, page):
+        """Gives the test time while the board is read."""
+        send = page.board.send
+
+        def later(data):
+            time.sleep(0.02)
+            send(data)
+        page.board.send = later
+        page.press("Save a backup")
+        page.wait("Saving a backup.")
+        end = time.monotonic() + 20
+        while page.run("document.querySelector('progress').value") == 0:
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.05)
+        page.board.send = send
+
+    def test_a_cable_that_is_pulled_out_while_the_board_is_read(self):
+        page = self.foreign()
+        self.slowly(page)
+        page.unplug()
+        page.wait("The board stopped answering.")
+        page.board.unplug()
+        self.assertIn("The backup is not complete, so this page did not keep it.", page.text)
+        self.assertNotIn("Save the file", page.text)
+        self.assertEqual(page.copies(len(self.flash)), 0)
+        page.plug_in()
+        page.press("Try again")
+        page.wait("This board has another program.")
+        page.press("Continue without one")
+        self.to_the_review(page)
+        self.says(page, self.SKIPPED)
+
+    def test_a_stop_while_the_board_is_read(self):
+        page = self.foreign()
+        self.slowly(page)
+        page.press("Stop")
+        page.wait("This board has another program.")
+        self.says(page)
+        self.assertNotIn("Save the file", page.text)
+        self.assertEqual(page.copies(len(self.flash)), 0)
+        self.read(page)
+
+    def test_a_board_that_is_read_with_errors(self):
+        page = self.foreign()
+        hear = page.board.hear
+        page.board.hear = lambda data: hear(data.replace(b"\xff" * 64, b"\xff" * 63 + b"\xfe"))
+        page.press("Save a backup")
+        page.wait("The board could not be read correctly.")
+        self.assertIn("The backup is not complete, so this page did not keep it.", page.text)
+
+    def test_before_the_change_to_another_service(self):
+        page = self.open(self.board("wireguard"))
+        self.flash = page.board.flash
+        self.found(page, "This board already runs")
+
+        def to_the_change():
+            page.wait("How would you like to connect?")
+            page.press("Tailscale")
+            page.press("Continue")
+            page.wait("Change to Tailscale?")
+        page.press("Continue")
+        to_the_change()
+        self.assertIn("Only a backup can bring them back.", page.text)
+        self.read(page)
+        path = self.downloaded(page)
+        page.press("Continue without checking")
+        page.wait("Change to Tailscale?")
+        self.says(page, self.ASKED)
+        page.press("Check the backup")
+        page.wait("Check that your backup was saved.")
+        page.choose_file("Choose the file", path)
+        page.wait("Your backup is saved and correct.")
+        page.press("Continue")
+        page.wait("Change to Tailscale?")
+        self.says(page, self.VERIFIED)
+        self.assertNotIn("Save a backup", page.text)
+
+    def test_with_the_keyboard(self):
+        page = self.foreign()
+
+        def go(name):
+            self.go(page, name)
+        go("Save a backup")
+        page.wait("The backup is ready to save.")
+        self.assertEqual(page.run("document.activeElement.tagName"), "H1")
+        place = self.downloads(True)
+        go("Save the file")
+        page.wait("Check that your backup was saved.")
+        self.assertEqual(page.run("document.activeElement.tagName"), "H1")
+        path = place / self.NAME
+        end = time.monotonic() + 10
+        while not path.exists() and time.monotonic() < end:
+            time.sleep(0.05)
+        page.choose_file("Choose the file", path, press=go)
+        page.wait("Your backup is saved and correct.")
+        self.assertEqual(page.run("document.activeElement.tagName"), "H1")
+        go("Continue")
+        page.wait("How would you like to connect?")
+
+    # Chrome and Edge let the page write the file and read it back.
+
+    def test_a_file_that_the_page_writes(self):
+        page = self.foreign(picker=True)
+        self.read(page)
+        page.press("Save the file")
+        page.wait("Your backup is saved and correct.")
+        saved = page.run(f"""(async () => {{
+            const folder = await navigator.storage.getDirectory();
+            const file = await (await folder.getFileHandle('{self.NAME}')).getFile();
+            const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+            return [file.size, new Uint8Array(hash).join()];
+        }})()""")
+        self.assertEqual(saved, [len(self.flash),
+                                 ",".join(map(str, hashlib.sha256(self.flash).digest()))])
+        self.assertEqual(page.copies(len(self.flash)), 0)
+        page.press("Continue")
+        self.to_the_review(page)
+        self.says(page, self.VERIFIED)
+
+    def test_a_file_that_the_page_cannot_write(self):
+        page = self.foreign(picker=True)
+        self.read(page)
+        page.run("fakePicker.does = 'cancel'")
+        page.press("Save the file")
+        self.shows(page, "No file was saved.")
+        for does in ("fill", "cut", "change"):
+            with self.subTest(does):
+                page.run(f"fakePicker.does = '{does}'")
+                used = page.run("fakePicker.used")
+                page.press("Save the file")
+                self.shows(page, "The file could not be saved completely.")
+                self.assertNotIn("No file was saved.", page.text)
+                self.assertEqual(page.run("fakePicker.used"), used + 1)
+        page.press("Continue without a backup")
+        self.to_the_review(page)
+        self.says(page, self.SKIPPED)
+
+    def test_a_browser_that_does_not_let_the_page_write(self):
+        page = self.foreign(picker=True)
+        self.read(page)
+        page.run("fakePicker.does = 'refuse'")
+        page.choose_file("Choose the file", self.downloaded(page))
+        page.wait("Your backup is saved and correct.")
+
+    def test_on_a_narrow_screen(self):
+        for dark in (False, True):
+            with self.subTest(dark=dark):
+                page = self.foreign(width=320, height=640, dark=dark)
+
+                def fits():
+                    self.assertLessEqual(page.run("document.documentElement.scrollWidth"), 320)
+                self.read(page)
+                fits()
+                path = self.downloaded(page)
+                fits()
+                page.choose_file("Choose the file", __file__)
+                self.shows(page, "It is another file")
+                fits()
+                page.choose_file("Choose the file", path)
+                page.wait("Your backup is saved and correct.")
+                fits()
 
 
 class Versions(Case):

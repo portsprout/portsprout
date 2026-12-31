@@ -1,6 +1,7 @@
 // The installation: what is known, what was answered and what follows from it. pages.js
 // has the words. The order of the questions and the meaning of the reports are those of
 // tools/sprout/src/app.rs.
+import { Backup } from './backup.js';
 import { BLOCK, Board, choose, converse, Fault } from './board.js';
 import { compare, ImageProblem, isRelease } from './images.js';
 
@@ -37,7 +38,7 @@ export class Flow {
     Object.assign(this, {
       found: null, flash: 0, release: null, wanted: null, about: {}, plan: null, done: 0,
       notice: '', agreed: false, network: 'keep', leftovers: 'keep', tunnel: null, ssid: '',
-      saved: false, from: '', installed: false, asking: false, report: null, link: '',
+      skipped: false, incomplete: false, from: '', installed: false, asking: false, report: null, link: '',
       key: '', address: '', signal: null, started: false, gone: false, fault: null,
     });
   }
@@ -253,40 +254,81 @@ export class Flow {
 
   // The backup.
 
+  /** What is known: none, skipped, or the state of the backup, held, asked or verified. */
+  get saved() {
+    return this.backup?.state ?? (this.skipped ? 'skipped' : 'none');
+  }
+
+  /** Reads the board. Only a complete copy becomes a backup. */
   async save() {
-    const { from } = this.screen === 'saving' ? this : { from: this.screen };
+    const before = this.screen;
+    if (before !== 'backup') this.from = before;
     this.#stopping = false;
-    this.show('saving', { from, saving: 0 });
-    const parts = [];
+    this.show('saving', { saving: 0 });
+    const bytes = new Uint8Array(this.flash);
     try {
       for (let at = 0; at < this.flash; at += BLOCK) {
+        const block = await this.#board.read(at, BLOCK);
+        bytes.set(block, at);
+        wipe(block);
         if (this.#stopping) throw new Fault('stopped');
-        parts.push(await this.#board.read(at, BLOCK));
         this.saving = at + BLOCK;
         this.changed();
       }
-      const type = 'application/octet-stream';
-      this.backup = URL.createObjectURL(new Blob(parts, { type }));
-      this.show('saved');
+      const backup = await Backup.of(bytes);
+      this.forgetBackup();
+      this.show('backup', { backup });
     } catch (e) {
-      if (e.kind === 'stopped') this.show(from);
-      else this.#fail(e, 'connect');
+      if (e.kind === 'stopped') this.show(before);
+      else this.#fail(e, 'connect', { incomplete: true });
     } finally {
-      parts.forEach(wipe);
+      wipe(bytes);
     }
   }
 
+  /** Back to a backup that was not checked. */
+  unchecked() {
+    this.show('backup', { from: this.screen });
+  }
+
+  /** Has the browser save the backup. */
+  saveFile() {
+    return this.#attempt(() => this.backup.save());
+  }
+
+  checkFile({ file }) {
+    return this.#attempt(() => this.backup.check(file));
+  }
+
+  /** The old problem goes first, so that the same one is announced again. */
+  async #attempt(action) {
+    this.backup.wrong = '';
+    this.changed();
+    await action();
+    this.changed();
+  }
+
   forgetBackup() {
-    if (this.backup) URL.revokeObjectURL(this.backup);
+    this.backup?.forget();
     this.backup = null;
   }
 
-  /** After the backup. */
+  /** After the backup. The page does not keep a copy that can contain passwords. */
   proceed() {
-    this.forgetBackup();
-    this.saved = true;
+    if (this.saved === 'held') {
+      this.forgetBackup();
+      this.skipped = true;
+    } else {
+      this.backup.forget();
+    }
     if (this.from === 'found') this.#next('found');
     else this.show(this.from);
+  }
+
+  /** On without a backup. */
+  skip() {
+    this.skipped = true;
+    this.#next('found');
   }
 
   // The answers.
@@ -558,8 +600,8 @@ export class Flow {
   }
 
   /** `again`: what the button of the page does, connect, install or enter. */
-  #fail(fault, again) {
+  #fail(fault, again, more) {
     if (!(fault instanceof Fault)) throw fault;
-    this.show('trouble', { fault, again });
+    this.show('trouble', { fault, again, ...more });
   }
 }

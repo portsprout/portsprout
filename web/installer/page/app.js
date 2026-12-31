@@ -59,11 +59,6 @@ function fields() {
 
 async function press(action) {
   if (action.copy) return copy(action.copy);
-  if (action.download) {
-    el('a', { href: action.download, download: action.name }).click();
-    message = `Your browser saves it as ${action.name}.`;
-    return draw();
-  }
   if (action.call === 'reload') return location.reload();
   const values = fields();
   if (action.file) {

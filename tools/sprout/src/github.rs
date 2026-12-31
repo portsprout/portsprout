@@ -80,7 +80,7 @@ impl Releases {
             checked: seconds(&path),
             ..Catalog::default()
         };
-        let list = read(&path, LONGEST_TEXT).and_then(|b| listed(&b));
+        let list = read(&path, LONGEST_TEXT).and_then(|b| self.releases(&b));
         let mut problem = None;
         for l in list.unwrap_or_default() {
             match self.kept(&l).and_then(|b| images(&b, &l.version)) {
@@ -117,13 +117,28 @@ impl Releases {
         self.known()
     }
 
+    /// The releases in this list that can be right. Those from before the first signed one never
+    /// get signatures. An unsigned one that is newer than every signed one is a mistake or worse,
+    /// and stays, so that a person learns of it.
+    fn releases(&self, list: &[u8]) -> Option<Vec<Listed>> {
+        let mut all = listed(list)?;
+        if !self.trusted.is_empty() {
+            let mut newer = true;
+            all.retain(|l| {
+                newer &= !l.signed;
+                l.signed || newer
+            });
+        }
+        Some(all)
+    }
+
     fn fetch(&self) -> Result<(), String> {
         let list = self.get(
             &format!("https://api.github.com/repos/{REPOSITORY}/releases?per_page=50"),
             LONGEST_TEXT,
         )?;
         let strange = "GitHub gave an answer that sprout does not understand.";
-        let all = listed(&list).ok_or(strange)?;
+        let all = self.releases(&list).ok_or(strange)?;
         // One release that cannot be read does not hide the others.
         let described: Vec<_> = all.iter().map(|l| self.describe(l)).collect();
         write(&self.folder.join(LIST), &list).map_err(unwritten)?;

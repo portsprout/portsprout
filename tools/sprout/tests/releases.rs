@@ -420,7 +420,7 @@ fn only_signed_releases_are_offered() {
     github.list(&["0.1.0", "0.2.0"]);
     // This is how it is until the project has keys.
     assert_eq!(versions(&look(&[])), ["0.2.0", "0.1.0"]);
-    // What came before the keys has to be signed as well.
+    // Nothing is signed yet.
     refused(&trusted, "Version 0.2.0 is not signed.");
 
     put("release.json.minisig", "signatures/first.minisig");
@@ -431,6 +431,19 @@ fn only_signed_releases_are_offered() {
     refused(&trusted[1..], "keys that this sprout does not know");
     let c = look(&trusted);
     assert_eq!((versions(&c), problem(&c)), (vec!["0.2.0"], ""));
+
+    // What came before the keys costs neither a message nor a request. Something newer does.
+    github.list(&["0.1.0", "0.2.0"]);
+    let before = github.count();
+    let c = look(&trusted);
+    assert_eq!((versions(&c), problem(&c)), (vec!["0.2.0"], ""));
+    assert_eq!(github.count(), before + 1);
+    github.publish("0.3.0", "2027-03-01", A, 1);
+    github.list(&["0.1.0", "0.2.0", "0.3.0"]);
+    let c = look(&trusted);
+    assert_eq!(versions(&c), ["0.2.0"]);
+    assert!(problem(&c).contains("Version 0.3.0 is not signed."));
+    github.list(&["0.2.0"]);
 
     // The signatures are kept, and what lies in the cache is checked again without the network.
     let offline = folder.releases(&github, true).trusting(trusted.clone());

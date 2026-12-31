@@ -139,7 +139,9 @@ and build inside the image are the same. This finds damage and mistakes.
 The project has no [keys for releases](../release/README.md#signatures) yet, so nothing here
 protects against somebody who can publish in this repository. A `sprout` that contains keys
 offers only releases with both signatures of one pair. It checks them after the download and
-again in the folder below, also without a connection.
+again in the folder below, also without a connection. A release that is newer than all signed
+ones and is not signed itself is reported. Those from before the first signed one are not
+listed.
 
 The files are in `$XDG_CACHE_HOME/portsprout` or `~/.cache/portsprout`, readable only by the
 user, and are checked again when they are used. The folder can be deleted at any time.

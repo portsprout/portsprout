@@ -36,7 +36,7 @@ This image has not run on hardware.
 | Access control | From allowed addresses, only the test service and ICMP echo requests |
 | Routing | None. No forwarding, NAT or default route |
 | Handshake floods | Cookies above 2 handshake messages per second, at most 8 per second from other addresses |
-| Test service, updates | As with Tailscale. An image of another service is refused |
+| Test service, updates | As with Tailscale. An image of another service is refused, unless the reserved peer has sent the settings for it |
 
 ## Known limitations
 

@@ -444,9 +444,10 @@ fn a_failed_update_ends_the_series() {
     assert!(third.lock().unwrap().image.is_empty());
 }
 
-/// A board on USB, and a page that has started the guide with it.
-fn guide(flash: Vec<u8>, behaviour: Behaviour) -> (SimulatedBoard, Web) {
-    let address = Some([127, 0, 0, 1]);
+/// A board on USB, and a page that has started the guide with it. `known`: the list.
+fn guide(flash: Vec<u8>, behaviour: Behaviour, known: &[&str]) -> (SimulatedBoard, Web) {
+    // Another test answers at 127.0.0.1.
+    let address = Some([127, 0, 0, if known.is_empty() { 2 } else { 1 }]);
     let board = SimulatedBoard::start(
         flash,
         Behaviour {
@@ -454,7 +455,7 @@ fn guide(flash: Vec<u8>, behaviour: Behaviour) -> (SimulatedBoard, Web) {
             ..behaviour
         },
     );
-    let web = Web::start(&[], &["--port", &board.path, "--no-reset"]);
+    let web = Web::start(known, &["--port", &board.path, "--no-reset"]);
     assert!(web.state().contains(r#""setup":null"#));
     assert_eq!(web.say("search", "next", ""), 400);
     assert_eq!(web.post("setup", "{}").0, 200);
@@ -470,7 +471,11 @@ fn a_new_board_is_set_up() {
         login: Duration::from_secs(1),
         ..Behaviour::default()
     };
-    let (board, web) = guide(board::blank_flash(), behaviour);
+    // It is in the list already and answers until it is installed again.
+    let (_, air) = Board::new().play_at(sprout::remote::PORT).unwrap();
+    let (board, web) = guide(board::blank_flash(), behaviour, &["127.0.0.1"]);
+    web.until(r#""build":"01010101""#);
+    air.lock().unwrap().silent = true;
     // An answer to another page and a choice that does not exist change nothing.
     web.say("review", "next", "");
     web.say("firmware", "next", r#","at":"3""#);
@@ -505,8 +510,14 @@ fn a_new_board_is_set_up() {
     web.say("refused", "retry", r#","passphrase":"not a secret""#);
     let state = web.until("Sign in to Tailscale.");
     assert!(state.contains(r#""link":"https://login.example.com/a/1f2e3d4c5b6a""#));
+    let state = web.until("Not reachable yet.");
+    assert!(state.contains("Signed in") && state.contains("Open Tailscale on this computer"));
+    assert!(state.contains(r#""address":"127.0.0.1","name":"A""#));
+    assert!(!state.contains("You’re connected."));
+    // The next answer changes it.
+    air.lock().unwrap().silent = false;
+    web.post("add", r#"{"name":"127.0.0.1"}"#);
     let state = web.until("You’re connected.");
-    assert!(state.contains(r#""address":"127.0.0.1","name":"Portsprout Air""#));
     assert!(!state.contains("example-1") && !state.contains("not a secret"));
     let flash = board.flash.lock().unwrap();
     assert!(
@@ -529,7 +540,7 @@ fn a_new_board_is_set_up() {
 fn a_board_changes_to_wireguard_after_a_backup() {
     let mut flash = board::installed_flash(0, [1; 4]);
     board::put(&mut flash, board::NVS, &board::tailscale_settings());
-    let (_board, web) = guide(flash.clone(), Behaviour::default());
+    let (_board, web) = guide(flash.clone(), Behaviour::default(), &[]);
     web.say("firmware", "next", r#","at":"1""#);
     assert!(web.state().contains("Change to WireGuard?"));
     web.say("other service", "back", "");
@@ -556,7 +567,9 @@ fn a_board_changes_to_wireguard_after_a_backup() {
     assert!(state.contains(r"[Peer]\u000aPublicKey = "));
     assert!(state.contains(r"\u000aAllowedIPs = 198.51.100.2/32"));
     let shared = sprout::wireguard::base64(&board::PRESHARED);
-    assert!(!web.until("You’re connected.").contains(&shared));
+    let state = web.until("The server answers");
+    assert!(!state.contains("You’re connected.") && !state.contains(&shared));
+    web.until("Turn on the WireGuard tunnel on this computer.");
 }
 
 #[test]
@@ -566,7 +579,7 @@ fn a_board_that_is_written_is_not_left_alone() {
         dies_after: Some(5),
         ..Behaviour::default()
     };
-    let (_board, web) = guide(board::blank_flash(), behaviour);
+    let (_board, web) = guide(board::blank_flash(), behaviour, &[]);
     web.say("firmware", "next", r#","at":"0""#);
     web.say("wifi", "next", WIFI);
     web.say("review", "next", "");

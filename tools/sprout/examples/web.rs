@@ -4,7 +4,8 @@
 //!     cargo build
 //!     cargo run --example web -- blank
 //!
-//! The arguments are those of the example `board`. The passphrase of the network is
+//! The arguments are those of the example `board`. With `silent`, the board on USB does not
+//! answer through its tunnel after the installation. The passphrase of the network is
 //! `not a secret`.
 #[path = "../tests/board/mod.rs"]
 mod board;
@@ -50,7 +51,8 @@ fn main() {
         build: new,
         ..network::Board::new()
     };
-    let air = air.play_at(remote::PORT);
+    let silent = args.iter().any(|a| a == "silent");
+    let air = (!silent).then(|| air.play_at(remote::PORT)).flatten();
     let program = std::env::current_exe().unwrap();
     println!(
         "cd {0} && XDG_CONFIG_HOME={0} {1}/sprout web --port {2} --no-reset",

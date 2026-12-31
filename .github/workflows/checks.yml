@@ -79,6 +79,8 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+          cargo build --locked --examples
+          CHROME=google-chrome python3 -m unittest discover tests/browser
         working-directory: tools/sprout
 
   firmware:

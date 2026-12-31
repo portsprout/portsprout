@@ -12,6 +12,8 @@ pub struct Board {
     /// The build after a restart, and how long the restart takes
     pub next: [u8; 4],
     pub restart: Duration,
+    /// Closes every connection without an answer.
+    pub silent: bool,
     /// Whether this computer manages it
     pub managed: bool,
     pub started: Instant,
@@ -33,6 +35,7 @@ impl Board {
             build: [1; 4],
             next: [2; 4],
             restart: Duration::ZERO,
+            silent: false,
             managed: true,
             started: Instant::now() - Duration::from_secs(300),
             image: Vec::new(),
@@ -46,6 +49,9 @@ impl Board {
     }
 
     fn serve(&mut self, c: &mut TcpStream) -> std::io::Result<()> {
+        if self.silent {
+            return Ok(());
+        }
         let mut head = [0; 5];
         c.read_exact(&mut head)?;
         let n = u32::from_be_bytes(head[1..].try_into().unwrap()) as usize;

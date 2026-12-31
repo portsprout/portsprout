@@ -1,7 +1,7 @@
 // Asks sprout for the state, shows the page for it and sends what a person decides.
 import { call, forgetKey, hasKey, Locked, takeKey } from './api.js';
 import { pageFor } from './boards.js';
-import { corner, morph, render } from './view.js';
+import { corner, morph, render, revealErrors } from './view.js';
 import { show } from './way.js';
 
 const LONGEST = { text: 64 * 1024, image: 4 * 1024 * 1024 };
@@ -149,11 +149,13 @@ async function press(action) {
     await refresh();
     return;
   }
+  let done = false;
   pending = true;
   waiting = action.wait ?? '';
   draw();
   try {
     await call(action.call, fields);
+    done = true;
     if (action.clear) shown = null;
     if (action.then) location.hash = action.then;
   } catch (e) {
@@ -162,6 +164,7 @@ async function press(action) {
   pending = false;
   waiting = '';
   await refresh();
+  if (done) revealErrors(main);
 }
 
 function fail(error) {

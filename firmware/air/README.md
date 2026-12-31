@@ -42,6 +42,12 @@ idf.py build
 `CONFIG_ML_DERP_REGION` selects the relay region. The default is Dallas.
 `tailscale netcheck` lists the regions by latency.
 
+Two builds of one commit with the same tools give the same files if the folders of the
+source, of MicroLink and of the build have the same paths. With other paths the program is
+the same, but its build identifier differs: Cargo derives names of symbols from the path,
+and the identifier is a hash of the linked file with its symbols. The image contains no
+path and no time.
+
 ## Install
 
 [sprout](../../tools/sprout/README.md) guides through these steps for both images. The

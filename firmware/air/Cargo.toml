@@ -9,9 +9,16 @@ publish = false
 [lib]
 crate-type = ["staticlib"]
 
+[features]
+default = ["tailscale"]
+# One service per image, selected by AIR_SERVICE in CMake
+tailscale = ["dep:pq-handshake"]
+wireguard = ["dep:wg-node"]
+
 [dependencies]
 # Tailscale's hybrid X25519 and ML-KEM-768 handshake, called by MicroLink
-pq-handshake = { path = "../../crates/pq-handshake" }
+pq-handshake = { path = "../../crates/pq-handshake", optional = true }
+wg-node = { path = "../../crates/wg-node", optional = true }
 
 [profile.release]
 opt-level = "s"

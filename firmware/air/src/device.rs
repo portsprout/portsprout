@@ -1,5 +1,5 @@
 use super::serve::{Client, serve};
-use super::{kind, parse_wifi, priority_peer, slip, usb_buffers};
+use super::{kind, parse_wifi, priority_peer, service, slip, usb_buffers};
 use core::ffi::{c_int, c_void};
 
 unsafe extern "C" {
@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn air_saved(buf: *mut u8, len: usize, peer: &mut u32) -> usize;
     fn air_save(buf: *const u8, len: usize, peer: u32) -> bool;
     fn air_forget();
+    fn air_reserve(peer: u32);
     fn air_from_reserved_peer(fd: c_int) -> bool;
     fn air_ota_begin(size: u32) -> bool;
     fn air_ota_write(buf: *const u8, len: usize) -> bool;
@@ -21,12 +22,9 @@ unsafe extern "C" {
     fn air_rollback_if_unreachable();
     fn air_uptime() -> u32;
     fn air_build(out: &mut [u8; 4]);
+    fn air_name(out: &mut [u8; 32]);
     fn air_uplink_start() -> bool;
     fn air_uplink_input(packet: *const u8, len: usize);
-    fn air_ts_start(priority_peer: u32) -> bool;
-    fn air_ts_state() -> c_int;
-    fn air_ts_ip() -> u32;
-    fn air_ts_url(buf: *mut u8, len: usize) -> usize;
     fn air_heap(out: &mut [u32; 3]);
     fn air_memory(out: *mut u8, len: usize) -> usize;
     fn air_listen(ip: u32, port: u16) -> c_int;
@@ -41,7 +39,7 @@ unsafe extern "C" {
 
 const NEEDS_LOGIN: c_int = 8;
 const CONNECTED: c_int = 4;
-const PORT: u16 = 7777;
+pub const PORT: u16 = 7777;
 
 fn frame(kind: u8, body: &[u8]) {
     let mut out = [0; 560];
@@ -71,7 +69,7 @@ fn status(state: c_int) -> [u8; 18] {
     let mut body = [0; 18];
     body[17] = unsafe { air_rssi() } as i8 as u8;
     body[0] = state as u8;
-    body[1..5].copy_from_slice(&unsafe { air_ts_ip() }.to_be_bytes());
+    body[1..5].copy_from_slice(&service::ip().to_be_bytes());
     for (slot, v) in body[5..].as_chunks_mut::<4>().0.iter_mut().zip(heap) {
         *slot = v.to_be_bytes();
     }
@@ -90,10 +88,19 @@ enum Phase {
 fn join(credentials: &[u8]) -> Phase {
     let ok = parse_wifi(credentials)
         .is_some_and(|(s, p)| unsafe { air_wifi_start(s.as_ptr(), s.len(), p.as_ptr(), p.len()) });
-    if ok { Phase::WaitWifi } else { Phase::Failed }
+    if ok && service::prepare() {
+        Phase::WaitWifi
+    } else {
+        Phase::Failed
+    }
 }
 
-fn wipe(secret: &mut [u8]) {
+fn start_service(peer: u32) -> bool {
+    unsafe { air_reserve(peer) };
+    service::start(peer)
+}
+
+pub fn wipe(secret: &mut [u8]) {
     for b in secret {
         unsafe { core::ptr::write_volatile(b, 0) };
     }
@@ -129,35 +136,49 @@ extern "C" fn air_main() -> ! {
                     air_uplink_input(body.as_ptr(), body.len())
                 },
                 kind::PEER => peer = priority_peer(body),
+                kind::CONFIG if phase == Phase::Unprovisioned => {
+                    if !service::configure(body) {
+                        phase = Phase::Failed;
+                    }
+                }
                 kind::WIFI | kind::WIFI_SAVE if phase == Phase::Unprovisioned => {
-                    secret = true;
                     let save = kind == kind::WIFI_SAVE && parse_wifi(body).is_some();
-                    phase = if save && !unsafe { air_save(body.as_ptr(), body.len(), peer) } {
+                    phase = if save
+                        && !(service::save()
+                            && unsafe { air_save(body.as_ptr(), body.len(), peer) })
+                    {
                         Phase::Failed
                     } else {
                         join(body)
                     };
                 }
-                kind::FORGET => unsafe { air_forget() },
+                kind::FORGET => {
+                    service::forget();
+                    unsafe { air_forget() }
+                }
                 kind::USB_UPLINK if phase == Phase::Unprovisioned => {
                     // The radio also runs without a network: it feeds the
                     // hardware random generator, and the memory use is real.
                     let ok = unsafe {
                         air_wifi_start(core::ptr::null(), 0, core::ptr::null(), 0)
+                            && service::prepare()
                             && air_uplink_start()
-                            && air_ts_start(peer)
+                            && start_service(peer)
                     };
                     phase = if ok { Phase::Online } else { Phase::Failed };
                 }
                 _ => {}
             }
+            if matches!(kind, kind::CONFIG | kind::WIFI | kind::WIFI_SAVE) {
+                secret = true;
+                decoder.wipe(); // before it holds a part of the next frame
+            }
         }
         if secret {
-            decoder.wipe();
             wipe(&mut buf);
         }
         if phase == Phase::WaitWifi && unsafe { air_wifi_up() } {
-            phase = if unsafe { air_ts_start(peer) } {
+            phase = if start_service(peer) {
                 Phase::Online
             } else {
                 Phase::Failed
@@ -167,7 +188,7 @@ extern "C" fn air_main() -> ! {
         // About once a second when idle, and at once when the state changes.
         idle += if n == 0 { 20 } else { 1 };
         let state = match phase {
-            Phase::Online => unsafe { air_ts_state() },
+            Phase::Online => service::state(),
             Phase::Failed => 255,
             _ => 254,
         };
@@ -177,13 +198,16 @@ extern "C" fn air_main() -> ! {
         idle = 0;
         unsafe { air_rollback_if_unreachable() };
         if phase == Phase::Unprovisioned {
-            frame(kind::READY, b"portsprout-air 1");
+            frame(kind::READY, service::READY);
         } else {
             frame(kind::STATUS, &status(state));
+            if let Some(key) = service::public_key() {
+                frame(kind::PUBLIC_KEY, &key);
+            }
         }
         if state == NEEDS_LOGIN && last != state {
             let mut url = [0; 256];
-            let len = unsafe { air_ts_url(url.as_mut_ptr(), url.len()) };
+            let len = service::login_url(&mut url);
             if len > 0 {
                 frame(kind::LOGIN_URL, &url[..len]);
             } else {
@@ -214,7 +238,7 @@ impl Client for Socket {
     }
     fn info(&self) -> [u8; 26] {
         let mut out = [0; 26];
-        out[..18].copy_from_slice(&status(unsafe { air_ts_state() }));
+        out[..18].copy_from_slice(&status(service::state()));
         out[18..22].copy_from_slice(&unsafe { air_uptime() }.to_be_bytes());
         let mut build = [0; 4];
         unsafe { air_build(&mut build) };
@@ -223,6 +247,11 @@ impl Client for Socket {
     }
     fn memory(&self, out: &mut [u8]) -> usize {
         unsafe { air_memory(out.as_mut_ptr(), out.len()) }
+    }
+    fn name(&self) -> [u8; 32] {
+        let mut out = [0; 32];
+        unsafe { air_name(&mut out) };
+        out
     }
     fn confirm(&mut self) {
         unsafe { air_confirm() }
@@ -243,20 +272,20 @@ impl Client for Socket {
     }
 }
 
-/// The test service. It listens on the tailnet address only, one client at a
-/// time. MicroLink's packet filter decides who reaches it.
+/// The test service. It listens on the tunnel address only, one client at a
+/// time. The packet filter of the VPN service decides who reaches it.
 #[unsafe(no_mangle)]
 extern "C" fn air_server() -> ! {
     static mut BUF: [u8; 1400] = [0; 1400];
     let buf = unsafe { &mut *core::ptr::addr_of_mut!(BUF) };
     loop {
-        let ip = unsafe { air_ts_ip() };
+        let ip = service::ip();
         let listener = if ip == 0 {
             -1
         } else {
             unsafe { air_listen(ip, PORT) }
         };
-        while listener >= 0 && unsafe { air_ts_ip() } == ip {
+        while listener >= 0 && service::ip() == ip {
             // The listener has a receive timeout, so an address change is noticed.
             let fd = unsafe { air_accept(listener) };
             if fd >= 0 {

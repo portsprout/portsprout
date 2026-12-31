@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"net"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"gvisor.dev/gvisor/pkg/tcpip/header"
@@ -80,6 +82,46 @@ func TestImageBuild(t *testing.T) {
 	for _, bad := range [][]byte{nil, image[:100], make([]byte, 512)} {
 		if _, err := imageBuild(bad); err == nil {
 			t.Error("accepted a file that is no image")
+		}
+	}
+}
+
+func TestImageName(t *testing.T) {
+	image := make([]byte, 512)
+	image[0] = 0xe9
+	copy(image[32:], []byte{0x32, 0x54, 0xcd, 0xab})
+	copy(image[32+48:], "portsprout_air_wireguard")
+	if got, err := imageName(image); err != nil || got != "portsprout_air_wireguard" {
+		t.Fatal(got, err)
+	}
+	if _, err := imageName(image[:100]); err == nil {
+		t.Error("accepted a file that is no image")
+	}
+}
+
+// Images from before the request for the name close the connection.
+func TestNameOfRunningImage(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:"+servicePort)
+	if err != nil {
+		t.Skip("the port of the test service is in use")
+	}
+	defer listener.Close()
+	for _, c := range []struct{ answer, want string }{
+		{"", "portsprout_air"},
+		{"portsprout_air_wireguard" + strings.Repeat("\x00", 8), "portsprout_air_wireguard"},
+		{"short", ""},
+	} {
+		go func() {
+			board, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			board.Read(make([]byte, 5))
+			board.Write([]byte(c.answer))
+			board.Close()
+		}()
+		if got, err := askName("127.0.0.1"); got != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("%q: %q, %v", c.answer, got, err)
 		}
 	}
 }

@@ -1,8 +1,13 @@
 # Portsprout Air
 
-Firmware for an ESP32-C3 with 4 MB flash and no PSRAM. It joins a tailnet as
-`portsprout-air` and offers a small test service. By default it advertises no
-routes. It cannot be an exit node.
+Firmware for an ESP32-C3 with 4 MB flash and no PSRAM. It joins a VPN as an end node
+and offers a small test service. By default it does not forward traffic. There is one
+image per service:
+
+| Image | State |
+| --- | --- |
+| Tailscale, described below. The board joins a tailnet as `portsprout-air`. | Runs on hardware |
+| [WireGuard](#wireguard-image) | **Has not run on hardware.** Tested in an emulator only |
 
 The application is written in Rust. [MicroLink](https://github.com/CamM2325/microlink)
 implements the Tailscale protocol, [pq-handshake](../../crates/pq-handshake) the
@@ -86,19 +91,74 @@ require a [signature](../../docs/guides/signed-updates.md).
 
 The test service listens on TCP port 7777 of the tailnet address. A request is one
 byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
-answers with the count, `I` returns the state of the board, and `M` returns the memory
-report, to the reserved peer only. The service has one client at a time and disconnects
-one that is silent for 30 seconds.
+answers with the count, `I` returns the state of the board, `N` the name of its image,
+and `M` the memory report, to the reserved peer only. The service has one client at a
+time and disconnects one that is silent for 30 seconds.
 
 ## Route to one LAN host
 
-A build option lets peers reach one IPv4 address on the LAN, on listed ports. It has
-had a short test on hardware. See the [guide](../../docs/guides/air-lan-host.md).
+A build option of the Tailscale image lets peers reach one IPv4 address on the LAN, on
+listed ports. It has had a short test on hardware. See the
+[guide](../../docs/guides/air-lan-host.md).
+
+## WireGuard image
+
+The board connects to one ordinary WireGuard peer with a reachable address. It does not
+use MicroLink, and `MICROLINK_DIR` is not needed. See the
+[architecture](../../docs/architecture/wireguard-client.md) and the
+[tests](../../docs/benchmarks/air-wireguard-emulated.md).
+
+```sh
+idf.py -B build-wireguard -D AIR_SERVICE=wireguard build
+idf.py -B build-wireguard -p "$PORT" flash
+```
+
+Write a configuration in the format of `wg-quick`, without a private key. The preshared
+key is mandatory. Create it with `wg genpsk` on the peer and transfer it over a channel
+that you trust.
+
+```ini
+[Interface]
+Address = 198.51.100.2/32
+
+[Peer]
+PublicKey = <public key of the peer>
+PresharedKey = <output of wg genpsk>
+Endpoint = vpn.example.com:51820
+AllowedIPs = 198.51.100.1/32
+PersistentKeepalive = 25
+```
+
+Then store it on the board, with the tunnel address that may update it:
+
+```sh
+../../tools/airctl/airctl -port "$PORT" -wifi credentials -wg tunnel.conf \
+    -peer 198.51.100.1 -save
+```
+
+The board creates its private key on the first start and never sends it. `airctl`
+prints the public key. Add it to the peer with the same preshared key and the address
+of the board as allowed address. The board then reports `state=connected`. Delete
+`tunnel.conf` afterwards.
+
+`airctl -board` and `-update` work as above, with
+`build-wireguard/portsprout_air_wireguard.bin`. `-forget` also erases the private key.
+
+A board refuses the image of the other service. Changing the service needs USB:
+
+```sh
+esptool --chip esp32c3 --port "$PORT" erase-flash
+```
+
+This deletes the identity of the board. Flash the other image afterwards.
 
 ## Limitations
 
-- Four peers at a time. A peer that makes contact gets the slot of one that has been idle
-  for 45 seconds. `-peer` reserves one slot.
+- WireGuard: one peer, IPv4 only, no DNS inside the tunnel, no `ListenPort`.
+- WireGuard: a crash restarts the board without a report, because a report would
+  contain keys.
+- Tailscale: four peers at a time. A peer that makes contact gets the slot of one
+  that has been idle for 45 seconds. `-peer` reserves one slot.
 - Transmit power is 11 dBm and aggregated reception is off, based on one board and one
   access point.
 - Log output on the USB port can name peers. Do not publish it.

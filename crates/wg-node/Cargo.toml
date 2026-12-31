@@ -1,0 +1,24 @@
+[package]
+name = "wg-node"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.91"
+license = "MIT"
+publish = false
+description = "A WireGuard end node with one peer: configuration, timers and limits around wg-proto, without alloc"
+
+# Not part of any parent workspace.
+[workspace]
+
+[dependencies]
+wg-proto = { version = "=0.1.0", default-features = false, features = ["software-crypto"] }
+zeroize = { version = "=1.9.2", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[profile.test]
+opt-level = 2

@@ -11,6 +11,8 @@ pub trait Client {
     fn info(&self) -> [u8; 26];
     /// Writes the memory report and returns its length.
     fn memory(&self, out: &mut [u8]) -> usize;
+    /// The name of the image, padded with zeros.
+    fn name(&self) -> [u8; 32];
     /// Keeps a new application.
     fn confirm(&mut self);
     fn ota_begin(&mut self, size: u32) -> bool;
@@ -76,6 +78,11 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
                 }
                 let n = client.memory(buf);
                 if client.send(&buf[..n]) != n as isize {
+                    return;
+                }
+            }
+            Some(Request::Name) => {
+                if client.send(&client.name()) != 32 {
                     return;
                 }
             }

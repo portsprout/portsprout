@@ -1,11 +1,18 @@
 //! Portsprout Air: provisioning, uplink selection and the test service.
-//! The Tailscale protocol itself lives in MicroLink behind `bridge.c`.
+//! One VPN service is compiled in. Each one has a module with the same functions.
 #![cfg_attr(not(test), no_std)]
 
 #[cfg(not(test))]
 mod device;
-// Exports the C interface that MicroLink calls.
-use pq_handshake as _;
+
+#[cfg(all(not(test), feature = "tailscale"))]
+#[path = "tailscale.rs"]
+mod service;
+#[cfg(all(not(test), feature = "wireguard"))]
+#[path = "wireguard.rs"]
+mod service;
+#[cfg(all(feature = "tailscale", feature = "wireguard"))]
+compile_error!("an image contains one service");
 
 mod serve;
 mod slip;
@@ -16,6 +23,8 @@ mod tests;
 #[cfg_attr(test, allow(dead_code))]
 mod kind {
     pub const PEER: u8 = b'n';
+    /// The configuration of the service, if it has one.
+    pub const CONFIG: u8 = b'c';
     pub const WIFI: u8 = b'w';
     pub const WIFI_SAVE: u8 = b's';
     pub const FORGET: u8 = b'f';
@@ -25,6 +34,8 @@ mod kind {
     pub const LOGIN_URL: u8 = b'A';
     pub const STATUS: u8 = b'S';
     pub const READY: u8 = b'R';
+    /// The public key that the peer of the board needs.
+    pub const PUBLIC_KEY: u8 = b'K';
 }
 
 /// Receive and transmit buffers of the USB port. A board with stored
@@ -44,7 +55,7 @@ fn parse_wifi(body: &[u8]) -> Option<(&[u8], &[u8])> {
     ((1..=32).contains(&ssid.len()) && (8..=63).contains(&pass.len())).then_some((ssid, pass))
 }
 
-/// A tailnet address that always gets one of the few peer slots. 0 for none.
+/// The tunnel address that may update the board. 0 for none.
 fn priority_peer(body: &[u8]) -> u32 {
     body.try_into().map_or(0, u32::from_be_bytes)
 }
@@ -60,6 +71,8 @@ enum Request {
     Info,
     /// Report heap and stack margins, reserved peer only.
     Memory,
+    /// Report the name of the image, which identifies its service.
+    Name,
     /// Receive a new application of this many bytes, reserved peer only.
     Update(u32),
 }
@@ -78,6 +91,7 @@ impl Request {
             b'D' => Some(Self::Sink(n)),
             b'I' => Some(Self::Info),
             b'M' => Some(Self::Memory),
+            b'N' => Some(Self::Name),
             b'U' => Some(Self::Update(n)),
             _ => None,
         }

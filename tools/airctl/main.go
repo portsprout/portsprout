@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/binary"
 	"flag"
 	"fmt"
@@ -44,9 +45,10 @@ var (
 	benchmark = netip.MustParsePrefix("198.18.0.0/15")
 )
 
-// states mirrors microlink_state_t.
+// states mirrors microlink_state_t. The WireGuard image uses the same numbers.
 var states = map[byte]string{0: "idle", 1: "wifi-wait", 2: "connecting", 3: "registering",
 	4: "connected", 5: "reconnecting", 6: "error", 7: "auth-failed", 8: "needs-login",
+	9:   "needs-config",
 	254: "waiting", 255: "failed"}
 
 func public(a netip.Addr) bool {
@@ -299,20 +301,30 @@ func main() {
 	dns := flag.String("dns", "1.1.1.1:53", "public resolver for the board's lookups")
 	wifi := flag.String("wifi", "", "file with the SSID and passphrase on two lines; use Wi-Fi instead of the USB uplink")
 	urlFile := flag.String("url-file", "", "write the login link here instead of printing it")
-	peer := flag.String("peer", "", "tailnet address that always gets a peer slot on the board")
-	showIP := flag.Bool("show-ip", false, "print the board's tailnet address")
+	peer := flag.String("peer", "", "tunnel address that may update the board; on a tailnet it also gets a reserved peer slot")
+	showIP := flag.Bool("show-ip", false, "print the board's tunnel address")
 	every := flag.Duration("status", 30*time.Second, "how often to repeat an unchanged status")
 	save := flag.Bool("save", false, "store the -wifi credentials and -peer on the board, so that it starts without USB")
 	forget := flag.Bool("forget", false, "erase stored credentials from the board and restart it")
-	board := flag.String("board", "", "tailnet address of a running board: show its state, or see -update")
+	board := flag.String("board", "", "tunnel address of a running board: show its state, or see -update")
 	margins := flag.Bool("memory", false, "with -board: also show its heap and stack margins")
-	update := flag.String("update", "", "with -board: application image to install over the tailnet")
+	update := flag.String("update", "", "with -board: application image to install through the tunnel")
+	wg := flag.String("wg", "", "for a board with the WireGuard image: wg-quick file without a private key")
 	flag.Parse()
+	allowed := []netip.Prefix{cgnat}
+	if *wg != "" {
+		config, networks, err := readWireGuard(*wg)
+		if err != nil {
+			log.Fatal(err)
+		}
+		clear(config) // read again when the board is ready
+		allowed = networks
+	}
 	var priority []byte
 	if *peer != "" {
 		a, err := netip.ParseAddr(*peer)
-		if err != nil || !cgnat.Contains(a) {
-			log.Fatal("-peer: not a tailnet IPv4 address")
+		if err != nil || !contains(allowed, a) {
+			log.Fatal("-peer: not a tailnet IPv4 address, or not in AllowedIPs of the -wg file")
 		}
 		priority = a.AsSlice()
 	}
@@ -341,6 +353,7 @@ func main() {
 	}
 	var frame []byte
 	var esc, provisioned bool
+	var public []byte
 	var last byte = 253
 	lastPrint := time.Time{}
 	in := bufio.NewReaderSize(f, 1<<16)
@@ -363,7 +376,7 @@ func main() {
 				frame = frame[:0]
 			}
 			// Log text is not framed. Show each line as it completes.
-			if c == '\n' && frame[0] != 'P' && frame[0] != 'S' && frame[0] != 'A' {
+			if c == '\n' && frame[0] != 'P' && frame[0] != 'S' && frame[0] != 'A' && frame[0] != 'K' {
 				fmt.Printf("%s board: %s", time.Now().Format("15:04:05.000"), frame)
 				frame = frame[:0]
 			}
@@ -383,7 +396,18 @@ func main() {
 				log.Print("board restarted")
 			}
 			provisioned = true
+			if (*wg != "") != bytes.HasPrefix(body, []byte(wireGuardReady)) {
+				log.Fatal("-wg is required for a board with the WireGuard image, and only for that")
+			}
 			r.send('n', priority)
+			if *wg != "" {
+				config, _, err := readWireGuard(*wg)
+				if err != nil {
+					log.Fatal(err)
+				}
+				r.send('c', config)
+				clear(config)
+			}
 			if *wifi == "" {
 				r.send('u', nil)
 			} else if err := r.provision(*wifi, *save); err != nil {
@@ -397,6 +421,11 @@ func main() {
 				log.Printf("login link written to %s", *urlFile)
 			} else {
 				log.Printf("open this link to add the board to your tailnet: %s", body)
+			}
+		case frame[0] == 'K' && len(body) == 32:
+			if !bytes.Equal(public, body) {
+				public = bytes.Clone(body)
+				log.Printf("public key of the board, for the configuration of its peer: %s", base64.StdEncoding.EncodeToString(public))
 			}
 		case frame[0] == 'S' && len(body) == 18:
 			if body[0] != last || time.Since(lastPrint) > *every {

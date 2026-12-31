@@ -1,4 +1,4 @@
-// MIT. ESP-IDF and MicroLink calls for the Rust application.
+// MIT. ESP-IDF calls for the Rust application, common to all services.
 #include <stdlib.h>
 #include <string.h>
 #include "driver/usb_serial_jtag.h"
@@ -20,33 +20,18 @@
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
 #include "lwip/tcpip.h"
-#include "microlink.h"
 #include "nvs_flash.h"
+#include "service.h"
 #include "storage.h"
 
 // A build directory keeps its old configuration when the defaults change.
-#ifdef CONFIG_ML_OTA_ROLLBACK
-#error "MicroLink would keep an update that the reserved peer cannot reach: turn off ML_OTA_ROLLBACK"
-#endif
 #ifndef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
 #error "An update that does not work would stay: turn on BOOTLOADER_APP_ROLLBACK_ENABLE"
-#endif
-#ifndef CONFIG_ML_PACKET_FILTER_ENFORCE
-#error "The access rules of the tailnet would not apply: choose ML_PACKET_FILTER_ENFORCE"
-#endif
-#ifndef CONFIG_ML_DERP_VERIFY_CERT
-#error "Any relay would be trusted: turn on ML_DERP_VERIFY_CERT"
-#endif
-#ifndef CONFIG_LWIP_NETIF_LOOPBACK
-#error "The tunnel is interface 0. Without loopback Wi-Fi could be 0 too and reach the service: turn on LWIP_NETIF_LOOPBACK"
 #endif
 // These options write eFuses at the first start, which cannot be undone.
 #if defined(CONFIG_SECURE_BOOT) || defined(CONFIG_SECURE_FLASH_ENC_ENABLED) || \
     defined(CONFIG_NVS_ENCRYPTION) || defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
 #error "This build would permanently change the chip: turn off secure boot, flash and NVS encryption, and anti-rollback"
-#endif
-#ifdef CONFIG_ML_ENABLE_CONFIG_HTTPD
-#error "The configuration server stores and serves credentials: turn off ML_ENABLE_CONFIG_HTTPD"
 #endif
 
 #define CHECK(x) do { if (!(x)) return false; } while (0)
@@ -61,7 +46,6 @@ extern void air_packet_out(const uint8_t *packet, size_t len, uint8_t *frame, si
 
 static volatile bool got_ip;
 static bool have_network;
-static microlink_t *ml;
 static struct netif usb_if;
 
 void air_usb_start(uint32_t rx, uint32_t tx) {
@@ -69,6 +53,7 @@ void air_usb_start(uint32_t rx, uint32_t tx) {
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     usb_serial_jtag_vfs_use_driver();
 }
+int air_tx_power_dbm(void) { return TX_POWER_QUARTER_DBM / 4; }
 int air_usb_read(uint8_t *buf, size_t len, uint32_t ms) {
     return usb_serial_jtag_read_bytes(buf, len, pdMS_TO_TICKS(ms));
 }
@@ -201,6 +186,7 @@ void air_rollback_if_unreachable(void) {
 }
 uint32_t air_uptime(void) { return esp_timer_get_time() / 1000000; }
 void air_build(uint8_t out[4]) { memcpy(out, esp_app_get_description()->app_elf_sha256, 4); }
+void air_name(char out[32]) { strncpy(out, esp_app_get_description()->project_name, 32); }
 
 // Development uplink: IP packets over the USB port instead of Wi-Fi.
 static struct {
@@ -245,27 +231,6 @@ void air_uplink_input(const uint8_t *packet, size_t len) {
     if (!p) return;
     pbuf_take(p, packet, len);
     if (usb_if.input(p, &usb_if) != ERR_OK) pbuf_free(p);
-}
-
-bool air_ts_start(uint32_t priority_peer) {
-    air_reserve(priority_peer);
-    // No auth key: the control server answers with a login link.
-    microlink_config_t config = {
-        .device_name = "portsprout-air",
-        .enable_derp = true,
-        .enable_stun = true,
-        .enable_disco = true,
-        .max_peers = CONFIG_ML_MAX_PEERS,
-        .priority_peer_ip = priority_peer,
-        .wifi_tx_power_dbm = TX_POWER_QUARTER_DBM / 4,
-    };
-    ml = microlink_init(&config);
-    return ml && microlink_start(ml) == ESP_OK;
-}
-int air_ts_state(void) { return ml ? microlink_get_state(ml) : 0; }
-uint32_t air_ts_ip(void) { return ml ? microlink_get_vpn_ip(ml) : 0; }
-size_t air_ts_url(char *buf, size_t len) {
-    return microlink_get_auth_url(ml, buf, len) == ESP_OK ? strnlen(buf, len) : 0;
 }
 
 static void server_task(void *arg) { air_server(); }

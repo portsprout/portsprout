@@ -9,7 +9,7 @@ Use **Report a vulnerability** under the repository's Security tab. If it is not
 available, open an issue that only asks for a private channel, without details.
 Never send credentials, keys or unredacted captures.
 
-## Properties of Portsprout Air
+## Properties of Portsprout Air with Tailscale
 
 | Area | State |
 | --- | --- |
@@ -22,11 +22,27 @@ Never send credentials, keys or unredacted captures.
 | Updates | Accepted from one reserved peer only. The image hash, the project and a security version are checked. A [build option](docs/guides/signed-updates.md) also requires a signature. |
 | Failed update | The previous version returns if the reserved peer cannot reach the new one within ten minutes |
 
+## Properties of Portsprout Air with WireGuard
+
+This image has not run on hardware.
+
+| Area | State |
+| --- | --- |
+| Tunnel handshake | Standard WireGuard: X25519 with a mandatory preshared key |
+| Tunnel data | ChaCha20-Poly1305 |
+| Post-quantum | No post-quantum key exchange. The preshared key keeps recorded traffic confidential against a later quantum computer, if it stays secret and was not exchanged over a classical channel. See [what it does not give](docs/architecture/wireguard-client.md#preshared-key) |
+| Private key | Created on the board while the radio feeds the random generator. The board has no function to output it |
+| Peers | One. It is authenticated by its public key and the preshared key |
+| Access control | From allowed addresses, only the test service and ICMP echo requests |
+| Routing | None. No forwarding, NAT or default route |
+| Handshake floods | Cookies above 2 handshake messages per second, at most 8 per second from other addresses |
+| Test service, updates | As with Tailscale. An image of another service is refused |
+
 ## Known limitations
 
 - The node key, and Wi-Fi credentials when stored, are unencrypted in flash.
-  Physical access exposes them. Remove a lost board from the tailnet and change
-  the Wi-Fi passphrase.
+  Physical access exposes them. Remove a lost board from the tailnet or the WireGuard
+  peer, and change the Wi-Fi passphrase and the preshared key.
 - Secure boot and flash encryption are not enabled.
 - Whoever controls the reserved peer can replace the firmware. The peer is known by
   its tailnet address, which an administrator of the tailnet can give to another
@@ -39,6 +55,7 @@ Never send credentials, keys or unredacted captures.
 - The option that routes one LAN address has had a short test on one board. The effect of
   withdrawn access and connection attempts from the LAN were tested on a computer only.
 - The ML-KEM implementation and the changes to MicroLink are not audited.
+- wg-proto and wg-node, which implement WireGuard, are new and not audited.
 
 ## Dependencies
 

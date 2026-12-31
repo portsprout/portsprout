@@ -47,6 +47,20 @@ fn bad_frames_are_dropped_and_the_next_one_survives() {
 }
 
 #[test]
+fn a_frame_after_a_wiped_one_survives_in_parts() {
+    let mut d = slip::Decoder::<8>::new();
+    for b in *b"\xc0c12" {
+        assert_eq!(d.push(b), None);
+    }
+    assert_eq!(d.push(slip::END), Some(&mut b"c12".to_owned()[..]));
+    d.wipe();
+    for b in *b"\xc0s34" {
+        assert_eq!(d.push(b), None);
+    }
+    assert_eq!(d.push(slip::END), Some(&mut b"s34".to_owned()[..]));
+}
+
+#[test]
 fn encode_reports_a_full_buffer() {
     let mut out = [0; 5];
     assert_eq!(slip::encode(b'p', &[1, 2], &mut out), Some(5));
@@ -88,6 +102,7 @@ fn requests_are_checked() {
     assert_eq!(Request::parse(b"D\x04\0\0\x01"), None);
     assert_eq!(Request::parse(b"I\0\0\0\0"), Some(Request::Info));
     assert_eq!(Request::parse(b"M\0\0\0\0"), Some(Request::Memory));
+    assert_eq!(Request::parse(b"N\0\0\0\0"), Some(Request::Name));
     assert_eq!(
         Request::parse(b"U\0\x10\0\0"),
         Some(Request::Update(1 << 20))
@@ -138,6 +153,9 @@ impl Client for Script {
         out[..3].fill(9);
         3
     }
+    fn name(&self) -> [u8; 32] {
+        [8; 32]
+    }
     fn confirm(&mut self) {
         self.log.push("confirm");
     }
@@ -175,6 +193,13 @@ fn upload(size: u32, sent: usize) -> Vec<u8> {
     out.extend(size.to_be_bytes());
     out.extend((0..sent).map(|i| i as u8));
     out
+}
+
+#[test]
+fn everyone_can_ask_for_the_name() {
+    let c = run(Script::default(), b"N\0\0\0\0");
+    assert_eq!(c.output, [8; 32]);
+    assert!(c.log.is_empty());
 }
 
 #[test]

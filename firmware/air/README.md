@@ -94,8 +94,9 @@ ten minutes. The node identity is kept.
 The board keeps four Wi-Fi networks. It starts with the one from the installation and
 tries the next one after two failed attempts. A network that was added is used from the
 next start on. Only the first manager has a reserved peer slot, see
-[Limitations](#limitations). A manager cannot remove itself from the list. A version from
-before the list existed knows the first manager and the first network only.
+[Limitations](#limitations). A manager cannot remove itself from the list. After a return
+to an earlier version only the first manager may be known, and with the oldest ones only
+the first network.
 
 The board refuses an image of another project, one with a lower security version than
 its own, and one built before the security version was introduced. A build can also

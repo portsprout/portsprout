@@ -3,6 +3,7 @@
 #include <string.h>
 #include "esp_err.h"
 #include "esp_partition.h"
+#include "esp_private/partition_linux.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "storage.h"
@@ -22,6 +23,30 @@ static bool in_flash(const char *text) {
     for (size_t i = 0; i + strlen(text) <= p->size && !found; i++) found = !memcmp(raw + i, text, strlen(text));
     free(raw);
     return found;
+}
+
+// Without power at each word that is written, a new value is there completely or not at all.
+static void lose_power(void) {
+    uint8_t old[204], new[204], buf[204];
+    memset(old, 0xa5, sizeof old);
+    memset(new, 0x5a, sizeof new);
+    int kept = 0, replaced = 0;
+    for (bool ok = false; !ok;) {
+        EXPECT(air_put("air", "power", old, sizeof old));
+        esp_partition_fail_after(kept + replaced, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+        ok = air_put("air", "power", new, sizeof new);
+        esp_partition_fail_after(SIZE_MAX, ESP_PARTITION_FAIL_AFTER_MODE_BOTH);
+        ESP_ERROR_CHECK(nvs_flash_deinit());
+        ESP_ERROR_CHECK(nvs_flash_init());
+        EXPECT(air_get("air", "power", buf, sizeof buf) == sizeof buf);
+        bool is_new = !memcmp(buf, new, sizeof buf);
+        EXPECT(is_new || (!ok && !memcmp(buf, old, sizeof buf)));
+        if (is_new) replaced++;
+        else kept++;
+    }
+    printf("power lost at %d words: %d times the old value, %d times the new one\n", kept + replaced - 1, kept,
+           replaced - 1);
+    EXPECT(kept > 50 && replaced > 1);
 }
 
 void app_main(void) {
@@ -49,8 +74,7 @@ void app_main(void) {
     EXPECT(in_flash("old-pass") && in_flash("second-pass")); // the search works
     EXPECT(!in_flash("first-pass"));                         // replaced
 
-    EXPECT(air_put("air", "managers", "others", 6));
-    EXPECT(air_save_peer(3) && air_get("air", "managers", buf, sizeof buf) == 0);
+    EXPECT(air_save_peer(3));
     EXPECT(air_saved(buf, sizeof buf, &peer) == strlen(SECOND) && peer == 3);
 
     // Areas of the services
@@ -71,6 +95,8 @@ void app_main(void) {
     EXPECT(!in_flash("second-pass"));
     size_t len = sizeof buf;
     EXPECT(nvs_get_blob(other, "key", buf, &len) == ESP_OK && !strcmp((char *)buf, NODE_KEY));
+    nvs_close(other);
+    lose_power();
     printf(failed ? "%d checks failed\n" : "passed\n", failed);
     fflush(stdout);
     _Exit(failed != 0);

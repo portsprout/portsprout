@@ -47,8 +47,10 @@ def sha256(data):
 
 
 def number(version):
-    """Whether this is the version of a release. A build from a working tree has "dev" in it."""
+    """Whether this is the version of a release. A build from a working tree has "dev" in it.
+    Each of the three numbers fits in 64 bits, as sprout reads them."""
     return (VERSION.fullmatch(version) and len(version) < 32
+            and all(int(n) < 2 ** 64 for n in version.partition("-")[0].split("."))
             and "dev" not in re.split(r"[.-]", version))
 
 
@@ -93,7 +95,8 @@ def check(folder, dev=False):
     need(release["format"] == 1, "unknown format")
     need(release["product"] == PRODUCT, "another product")
     need(number(version) or dev and VERSION.fullmatch(version), f"{version} is not a release")
-    datetime.date.fromisoformat(release["date"])
+    date = release["date"]
+    need(datetime.date.fromisoformat(date).isoformat() == date, "a date in another form")
     need(release["notes"] == PAGE + version, "wrong link to the notes")
     need([i["service"] for i in release["images"]] == SERVICES, "not one image of each service")
     known = {MAIN, NOTICES}

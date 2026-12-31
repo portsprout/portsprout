@@ -529,10 +529,10 @@ index 9cdccbb..c025e02 100644
 -    return false;
 -}
 diff --git a/components/microlink/components/wireguard_lwip/src/wireguard-platform.h b/components/microlink/components/wireguard_lwip/src/wireguard-platform.h
-index 50f13b5..0c5e7ed 100644
+index 50f13b5..db72592 100644
 --- a/components/microlink/components/wireguard_lwip/src/wireguard-platform.h
 +++ b/components/microlink/components/wireguard_lwip/src/wireguard-platform.h
-@@ -40,18 +40,38 @@
+@@ -40,18 +40,39 @@
  // Peers are allocated statically inside the device structure to avoid malloc
  // Increased from 1 to support multiple Tailscale peers (10 peers for larger networks)
  /* Follow MicroLink's peer-table size so every tracked peer can get a tunnel
@@ -569,12 +569,13 @@ index 50f13b5..0c5e7ed 100644
 +// Handshake task (see wireguardif.c). The stack is allocated for each batch of
 +// handshakes and freed after it. pqh_initiator_finish() needs 25.7 KB of it.
 +#define WIREGUARD_HANDSHAKE_STACK	(28 * 1024)
++#define WIREGUARD_HANDSHAKE_TASK	"wg_hs"
 +#define WIREGUARD_HANDSHAKE_PRIO	(5) // Below the tasks that move packets
 +
  //
  // Your platform integration needs to provide implementations of these functions
  //
-@@ -68,8 +88,4 @@ void wireguard_random_bytes(void *bytes, size_t size);
+@@ -68,8 +89,4 @@ void wireguard_random_bytes(void *bytes, size_t size);
  // The remote end of the Wireguard tunnel will use this value in handshake replay detection
  void wireguard_tai64n_now(uint8_t *output);
  
@@ -1621,7 +1622,7 @@ index cba90bf..a5f96eb 100644
  bool wireguard_base64_decode(const char *str, uint8_t *out, size_t *outlen);
  
 diff --git a/components/microlink/components/wireguard_lwip/src/wireguardif.c b/components/microlink/components/wireguard_lwip/src/wireguardif.c
-index edd84a9..b01f78a 100644
+index edd84a9..fab50d1 100644
 --- a/components/microlink/components/wireguard_lwip/src/wireguardif.c
 +++ b/components/microlink/components/wireguard_lwip/src/wireguardif.c
 @@ -34,6 +34,7 @@
@@ -2021,7 +2022,7 @@ index edd84a9..b01f78a 100644
  static size_t get_source_addr_port(const ip_addr_t *addr, u16_t port, uint8_t *buf, size_t buflen) {
  	size_t result = 0;
  
-@@ -838,83 +802,581 @@ static void wireguardif_send_handshake_cookie(struct wireguard_device *device, c
+@@ -838,83 +802,598 @@ static void wireguardif_send_handshake_cookie(struct wireguard_device *device, c
  	}
  }
  
@@ -2412,7 +2413,8 @@ index edd84a9..b01f78a 100644
 +	wireguardif_send_keepalive(device, peer, id);
 +	wireguardif_mark_link_up(device->netif);
 +}
-+
+ 
+-			result = wireguard_check_mac2(device, data, sizeof(struct message_handshake_response) - (WIREGUARD_COOKIE_LEN), source_buf, source_len, msg->mac2);
 +// The handlers are not inlined, so that their stack frames do not add up.
 +static void __attribute__((noinline)) wireguardif_handle_rx(struct wireguard_device *device, const struct wireguard_handshake_rx *rx) {
 +	if (((const uint8_t *)rx->p->payload)[0] == MESSAGE_HANDSHAKE_INITIATION) {
@@ -2423,18 +2425,17 @@ index edd84a9..b01f78a 100644
 +	pbuf_free(rx->p);
 +}
  
--			result = wireguard_check_mac2(device, data, sizeof(struct message_handshake_response) - (WIREGUARD_COOKIE_LEN), source_buf, source_len, msg->mac2);
-+static void wireguardif_handshake_task(void *arg) {
-+	struct wireguard_device *device = (struct wireguard_device *)arg;
-+	for (;;) {
-+		struct wireguard_handshake_rx rx = {0};
-+		struct wireguard_peer *peer = NULL;
- 
 -			if (!result) {
 -				// mac2 is invalid (cookie may have expired) or not present
 -				// 5.3 Denial of Service Mitigation & Cookies
 -				// If the responder receives a message with a valid msg.mac1 yet with an invalid msg.mac2, and is under load, it may respond with a cookie reply message
 -				wireguardif_send_handshake_cookie(device, msg->mac1, msg->sender, addr, port);
++static void wireguardif_handshake_task(void *arg) {
++	struct wireguard_device *device = (struct wireguard_device *)arg;
++	for (;;) {
++		struct wireguard_handshake_rx rx = {0};
++		struct wireguard_peer *peer = NULL;
++
 +		wg_state_lock();
 +		if (device->handshake_rx_count > 0) {
 +			rx = device->handshake_rx[0];
@@ -2471,13 +2472,17 @@ index edd84a9..b01f78a 100644
 +	struct pbuf *dropped[WIREGUARD_HANDSHAKE_QUEUE];
 +	int count;
 +
++	// The stack of a finished task stays allocated until the idle task runs. A
++	// second one would double the memory, so wait for the next periodic call.
++	const bool stack_in_use = xTaskGetHandle(WIREGUARD_HANDSHAKE_TASK) != NULL;
++
 +	wg_state_lock();
-+	bool start = !device->handshake_task_running && !device->handshake_task_stop;
++	bool start = !device->handshake_task_running && !device->handshake_task_stop && !stack_in_use;
 +	if (start) {
 +		device->handshake_task_running = true;
 +	}
 +	wg_state_unlock();
-+	if (!start || xTaskCreate(wireguardif_handshake_task, "wg_hs", WIREGUARD_HANDSHAKE_STACK, device, WIREGUARD_HANDSHAKE_PRIO, NULL) == pdPASS) {
++	if (!start || xTaskCreate(wireguardif_handshake_task, WIREGUARD_HANDSHAKE_TASK, WIREGUARD_HANDSHAKE_STACK, device, WIREGUARD_HANDSHAKE_PRIO, NULL) == pdPASS) {
 +		return;
 +	}
 +
@@ -2498,6 +2503,19 @@ index edd84a9..b01f78a 100644
 +		pbuf_free(dropped[x]);
 +	}
 +	ESP_LOGW(WG_TAG, "No memory for the handshake task, will retry");
++}
++
++// Starts what had to wait for the stack of the previous task
++static void wireguardif_resume_handshakes(struct wireguard_device *device) {
++	wg_state_lock();
++	bool waiting = device->handshake_rx_count > 0;
++	for (int x = 0; x < WIREGUARD_MAX_PEERS; x++) {
++		waiting |= device->peers[x].valid && device->peers[x].initiation_requested;
++	}
++	wg_state_unlock();
++	if (waiting) {
++		wireguardif_run_handshakes(device);
++	}
 +}
 +
 +// Takes ownership of p if it returns true.
@@ -2651,7 +2669,7 @@ index edd84a9..b01f78a 100644
  	struct message_transport_data *msg_data;
  
  	uint8_t type = wireguard_get_message_type(data, len);
-@@ -923,98 +1385,40 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
+@@ -923,98 +1402,40 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
  	// default: printing here blocks the datapath on the UART for every packet.
  	WG_DEBUG("[WG_RX] type=%d (%s) len=%u from %s:%u",
  		type,
@@ -2766,7 +2784,7 @@ index edd84a9..b01f78a 100644
  			break;
  
  		default:
-@@ -1025,54 +1429,21 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
+@@ -1025,54 +1446,21 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
  	pbuf_free(p);
  }
  
@@ -2834,7 +2852,7 @@ index edd84a9..b01f78a 100644
  }
  
  static err_t wireguardif_lookup_peer(struct netif *netif, u8_t peer_index, struct wireguard_peer **out) {
-@@ -1096,7 +1467,7 @@ static err_t wireguardif_lookup_peer(struct netif *netif, u8_t peer_index, struc
+@@ -1096,7 +1484,7 @@ static err_t wireguardif_lookup_peer(struct netif *netif, u8_t peer_index, struc
  	return result;
  }
  
@@ -2843,7 +2861,7 @@ index edd84a9..b01f78a 100644
  	struct wireguard_peer *peer;
  	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
  	if (result == ERR_OK) {
-@@ -1117,8 +1488,7 @@ err_t wireguardif_connect(struct netif *netif, u8_t peer_index) {
+@@ -1117,8 +1505,7 @@ err_t wireguardif_connect(struct netif *netif, u8_t peer_index) {
  		}
  		wg_state_unlock();
  		if (have_endpoint) {
@@ -2853,7 +2871,7 @@ index edd84a9..b01f78a 100644
  		} else {
  			result = ERR_ARG;
  		}
-@@ -1151,23 +1521,88 @@ err_t wireguardif_peer_is_up(struct netif *netif, u8_t peer_index, ip_addr_t *cu
+@@ -1151,23 +1538,88 @@ err_t wireguardif_peer_is_up(struct netif *netif, u8_t peer_index, ip_addr_t *cu
  	return result;
  }
  
@@ -2950,7 +2968,7 @@ index edd84a9..b01f78a 100644
  void wireguardif_shutdown(struct netif *netif) {
  	if (!netif || !netif->state) {
  		return;
-@@ -1198,6 +1633,41 @@ void wireguardif_free(struct netif *netif) {
+@@ -1198,6 +1650,41 @@ void wireguardif_free(struct netif *netif) {
  	mem_free(device);
  }
  
@@ -2992,7 +3010,7 @@ index edd84a9..b01f78a 100644
  err_t wireguardif_update_endpoint(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, u16_t port) {
  	struct wireguard_peer *peer;
  	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
-@@ -1256,12 +1726,10 @@ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t
+@@ -1256,12 +1743,10 @@ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t
  
  				// The slot is free (valid == false), so nothing else uses it; it is
  				// published below, under the state lock, once fully set up.
@@ -3005,7 +3023,7 @@ index edd84a9..b01f78a 100644
  				if (init_ok) {
  
  					peer->connect_ip = p->endpoint_ip;
-@@ -1305,7 +1773,7 @@ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t
+@@ -1305,7 +1790,7 @@ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t
  
  static bool should_send_initiation(struct wireguard_peer *peer) {
  	bool result = false;
@@ -3014,7 +3032,7 @@ index edd84a9..b01f78a 100644
  		if (peer->send_handshake) {
  			result = true;
  		} else if (peer->curr_keypair.valid && !peer->curr_keypair.initiator && wireguard_expired(peer->curr_keypair.keypair_millis, REJECT_AFTER_TIME - peer->keepalive_interval)) {
-@@ -1384,10 +1852,11 @@ static bool wireguardif_service_peer(struct wireguard_device *device, struct wir
+@@ -1384,10 +1869,11 @@ static bool wireguardif_service_peer(struct wireguard_device *device, struct wir
  	}
  	keepalive = should_send_keepalive(peer);
  	initiate = should_send_initiation(peer);
@@ -3027,7 +3045,7 @@ index edd84a9..b01f78a 100644
  	}
  	if (initiate) {
  		if (LOG_LOCAL_LEVEL >= ESP_LOG_DEBUG && esp_log_level_get(WG_TAG) >= ESP_LOG_DEBUG) {
-@@ -1403,7 +1872,7 @@ static bool wireguardif_service_peer(struct wireguard_device *device, struct wir
+@@ -1403,7 +1889,7 @@ static bool wireguardif_service_peer(struct wireguard_device *device, struct wir
  			       ip_str, peer->port, connect_str, peer->connect_port,
  			       peer->active, peer->send_handshake);
  		}
@@ -3036,7 +3054,25 @@ index edd84a9..b01f78a 100644
  	}
  
  	wg_state_lock();
-@@ -1458,11 +1927,8 @@ void wireguardif_periodic(struct netif *netif) {
+@@ -1422,6 +1908,8 @@ static void wireguardif_tmr(void *arg) {
+ 	// Reschedule this timer
+ 	sys_timeout(WIREGUARDIF_TIMER_MSECS, wireguardif_tmr, device);
+ 
++	wireguardif_resume_handshakes(device);
++
+ 	// Check periodic things
+ 	bool link_up = false;
+ 	for (x=0; x < WIREGUARD_MAX_PEERS; x++) {
+@@ -1443,6 +1931,8 @@ void wireguardif_periodic(struct netif *netif) {
+ 	struct wireguard_device *device = (struct wireguard_device *)netif->state;
+ 	int x;
+ 
++	wireguardif_resume_handshakes(device);
++
+ 	// Perform the same work as wireguardif_tmr but from the caller's task context,
+ 	// avoiding heavy crypto (X25519, ChaCha20-Poly1305) on the lwIP TCPIP thread.
+ 	bool link_up = false;
+@@ -1458,11 +1948,8 @@ void wireguardif_periodic(struct netif *netif) {
  
  err_t wireguardif_init(struct netif *netif) {
  	err_t result;
@@ -3050,7 +3086,7 @@ index edd84a9..b01f78a 100644
  	}
  	struct wireguardif_init_data *init_data;
  	struct wireguard_device *device;
-@@ -1473,9 +1939,6 @@ err_t wireguardif_init(struct netif *netif) {
+@@ -1473,9 +1960,6 @@ err_t wireguardif_init(struct netif *netif) {
  	LWIP_ASSERT("netif != NULL", (netif != NULL));
  	LWIP_ASSERT("state != NULL", (netif->state != NULL));
  
@@ -3060,7 +3096,7 @@ index edd84a9..b01f78a 100644
  	if (netif && netif->state) {
  
  		// The init data is passed into the netif_add call as the 'state' - we will replace this with our private state data
-@@ -1589,6 +2052,7 @@ err_t wireguardif_init(struct netif *netif) {
+@@ -1589,6 +2073,7 @@ err_t wireguardif_init(struct netif *netif) {
  	} else {
  		result = ERR_ARG;
  	}
@@ -3068,7 +3104,7 @@ index edd84a9..b01f78a 100644
  	return result;
  }
  
-@@ -1618,6 +2082,14 @@ void wireguardif_set_ip_filter(struct netif *netif, wireguard_ip_filter_fn rx_al
+@@ -1618,6 +2103,14 @@ void wireguardif_set_ip_filter(struct netif *netif, wireguard_ip_filter_fn rx_al
  	}
  }
  
@@ -3083,7 +3119,7 @@ index edd84a9..b01f78a 100644
  void wireguardif_set_derp_output(struct netif *netif, wireguard_derp_output_fn fn, void *ctx) {
  	LWIP_ASSERT("netif != NULL", (netif != NULL));
  	LWIP_ASSERT("state != NULL", (netif->state != NULL));
-@@ -1657,9 +2129,11 @@ void wireguardif_detach_outputs(struct netif *netif) {
+@@ -1657,9 +2150,11 @@ void wireguardif_detach_outputs(struct netif *netif) {
  	struct wireguard_device *device = (struct wireguard_device *)netif->state;
  	// Pointers first, then contexts: a sender that already loaded a pointer
  	// sees either the old context (still alive when this is called) or NULL.
@@ -3095,7 +3131,7 @@ index edd84a9..b01f78a 100644
  	__atomic_store_n(&device->derp_output_ctx, NULL, __ATOMIC_RELEASE);
  	__atomic_store_n(&device->udp_output_pbuf_ctx, NULL, __ATOMIC_RELEASE);
  	__atomic_store_n(&device->udp_output_ctx, NULL, __ATOMIC_RELEASE);
-@@ -1701,8 +2175,7 @@ err_t wireguardif_connect_derp(struct netif *netif, u8_t peer_index) {
+@@ -1701,8 +2196,7 @@ err_t wireguardif_connect_derp(struct netif *netif, u8_t peer_index) {
  		peer->handshake_attempts = 0;
  		wg_state_unlock();
  		// Now start handshake immediately
@@ -7855,10 +7891,10 @@ index 7097b4f..2318804 100644
  #define xSemaphoreGive(m)        host_mutex_give(m)
 diff --git a/test/host/include/freertos/task.h b/test/host/include/freertos/task.h
 new file mode 100644
-index 0000000..c714cb7
+index 0000000..0743e1d
 --- /dev/null
 +++ b/test/host/include/freertos/task.h
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,48 @@
 +/* Host-test stand-in for FreeRTOS tasks, see FreeRTOS.h. */
 +#pragma once
 +#include <stdlib.h>
@@ -7870,6 +7906,9 @@ index 0000000..c714cb7
 +
 +/* Set by a test to make xTaskCreate() fail as if the heap was exhausted */
 +extern _Atomic int host_no_memory_for_tasks;
++/* Set by a test as if the idle task had not yet removed the previous task */
++extern _Atomic int host_task_not_removed;
++#define xTaskGetHandle(name) ((TaskHandle_t)(size_t)(host_task_not_removed != 0))
 +
 +#ifdef HOST_THREADS
 +#include <pthread.h>
@@ -8616,10 +8655,10 @@ index 0000000..b840f8b
 +go test ./device -count=1 -v -run 'TestPQDevice'
 diff --git a/test/host/test_derp.c b/test/host/test_derp.c
 new file mode 100644
-index 0000000..750924a
+index 0000000..06446db
 --- /dev/null
 +++ b/test/host/test_derp.c
-@@ -0,0 +1,276 @@
+@@ -0,0 +1,277 @@
 +/*
 + * The DERP task against a scripted relay: malformed and hostile frames, and
 + * relays that disappear. The real ml_derp.c is included below. Time only passes
@@ -8641,6 +8680,7 @@ index 0000000..750924a
 +#define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); failures++; } } while (0)
 +
 +_Atomic int host_no_memory_for_tasks;
++_Atomic int host_task_not_removed;
 +void (*host_unlocked)(void);
 +
 +static struct microlink_s ml_storage, *const ml = &ml_storage;
@@ -10616,10 +10656,10 @@ index 0000000..ec65ed9
 +}
 diff --git a/test/host/test_wg_hybrid.c b/test/host/test_wg_hybrid.c
 new file mode 100644
-index 0000000..b345a9d
+index 0000000..5a6ed32
 --- /dev/null
 +++ b/test/host/test_wg_hybrid.c
-@@ -0,0 +1,387 @@
+@@ -0,0 +1,412 @@
 +/*
 + * The hybrid-only handshake around the Rust library: policy, retry bit, DERP
 + * paths, replay and rate limits, cookies, and running out of memory.
@@ -10913,6 +10953,30 @@ index 0000000..b345a9d
 +	stop();
 +}
 +
++/* Only one handshake task holds a stack at a time. Nothing is lost meanwhile. */
++static void test_previous_task_not_removed(void) {
++	start();
++	allow(&a);
++	allow(&b);
++	host_task_not_removed = 1;
++	CHECK(wireguardif_connect(&a.netif, a.peer, false) == ERR_OK);
++	wireguardif_periodic(&a.netif);
++	CHECK(a.sent == 0);
++	host_task_not_removed = 0;
++	wireguardif_periodic(&a.netif);
++	CHECK(a.sent == 1);
++
++	host_task_not_removed = 1;
++	deliver(&b, &a.out[0]);
++	CHECK(b.sent == 0 && b.dev->handshake_rx_count == 1);
++	host_task_not_removed = 0;
++	wireguardif_periodic(&b.netif);
++	CHECK(b.sent == 1 && b.dev->handshake_rx_count == 0);
++	deliver(&a, &b.out[0]);
++	CHECK(state(&a) == WIREGUARDIF_PEER_HYBRID_ESTABLISHED);
++	stop();
++}
++
 +static void test_flood_and_cookies(void) {
 +	struct packet flood;
 +	unsigned replies, rejected;
@@ -10998,6 +11062,7 @@ index 0000000..b345a9d
 +	test_policy();
 +	test_retry_and_derp();
 +	test_no_memory();
++	test_previous_task_not_removed();
 +	test_flood_and_cookies();
 +	test_forged_responses();
 +	if (failures) {
@@ -11229,10 +11294,10 @@ index 979f61e..a3e64d0 100644
  
 diff --git a/test/host/wg_host.h b/test/host/wg_host.h
 new file mode 100644
-index 0000000..68d41fb
+index 0000000..0376379
 --- /dev/null
 +++ b/test/host/wg_host.h
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,162 @@
 +/*
 + * What wireguardif.c needs around it on a host PC: just enough lwIP, a clock and
 + * an RNG. Include it in exactly one file of a test program.
@@ -11264,6 +11329,7 @@ index 0000000..68d41fb
 +#define REQUIRE(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s (cannot continue)\n", __FILE__, __LINE__, #cond); exit(1); } } while (0)
 +
 +_Atomic int host_no_memory_for_tasks;
++_Atomic int host_task_not_removed;
 +#ifndef HOST_THREADS
 +void (*host_unlocked)(void);
 +#endif

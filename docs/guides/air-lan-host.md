@@ -1,42 +1,33 @@
 # Route one LAN host with Portsprout Air
 
-An option of [Portsprout Air](../../firmware/air/README.md) gives tailnet peers access
-to one IPv4 address on the board's Wi-Fi network, on listed TCP and UDP ports. The
-[architecture](../architecture/tailscale-client.md#route-to-one-lan-host) describes what
-it forwards.
+The Tailscale image of [Portsprout Air](../../firmware/air/README.md) can give tailnet
+peers access to one IPv4 address on the board's Wi-Fi network, on up to eight listed TCP
+and UDP ports. The [architecture](../architecture/tailscale-client.md#route-to-one-lan-host)
+describes what it forwards.
 
-**Status:** the first two checks in [step 4](#4-check) passed on one board in a tailnet. The
-others were tested on a computer and in QEMU only. Use a lab network that you administer.
+**Status: incomplete.** The firmware stores and applies the route, but no tool in this
+repository can send it to the board yet. Step 1 therefore needs a client of your own. The
+stored route was tested on a computer only. An earlier version, with the address
+built in, passed the first two checks in [step 4](#4-check) on one board. Use a lab network
+that you administer.
 
 | Placeholder | Meaning |
 | --- | --- |
-| `<LAN_HOST>` | IPv4 address of the host, reserved in the router's DHCP server |
+| `<LAN_HOST>` | Private IPv4 address of the host, reserved in the router's DHCP server |
 | `<PORT>` | A TCP port of that host to allow |
 | `<OTHER_PORT>` | An open TCP port of that host that must stay blocked |
 | `<CLIENT>` | Tailscale login or tag that gets access |
 
-## 1. Build
+## 1. Store the route
 
-Write the address to a file outside the repository. Images built with it contain the
-address, so keep them private too.
+A manager of the board sends request `R` to TCP port 7777 of its tailnet address. The
+[record](../../firmware/air/README.md#record-of-the-route) has the address, the ports, and
+the name and gateway of the Wi-Fi network that the board reports in its answer. The board
+has to be on that network. It answers, restarts, and then offers the route.
 
-```text
-CONFIG_ML_HOST_ROUTER=y
-CONFIG_ML_HOST_ROUTE="<LAN_HOST>/32"
-CONFIG_ML_HOST_ROUTE_PORTS="tcp:<PORT>"
-```
-
-Up to eight ports can be listed, such as `"tcp:443, udp:53"`. From `firmware/air`, with
-the paths of that file and of a private build directory:
-
-```sh
-idf.py -B "$PRIVATE_BUILD" -D SDKCONFIG="$PRIVATE_BUILD/sdkconfig" \
-  -D IDF_TARGET=esp32c3 \
-  -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;$PRIVATE_FILE" build
-```
-
-An address or a list that is empty or invalid turns the route off. The board logs that
-at startup and still joins the tailnet.
+Sending that name and gateway confirms the network. Check first that the board is in the
+right place: it cannot tell your network from one with a copied name and gateway address.
+After the router was replaced the route is closed, until a manager confirms the new one.
 
 ## 2. Limit access
 
@@ -51,15 +42,9 @@ Before the route is approved, add a grant for it in the tailnet policy:
 ```
 
 Grants are additive. A broader rule also applies, but the board forwards only the ports
-in its own list. Keep the access of the reserved peer to the board, which updates need.
+in its own list. Keep the access of the managers to the board, which changes need.
 
-## 3. Install and approve
-
-Install the image over the tailnet from the reserved peer, or by USB:
-
-```sh
-airctl -board "$BOARD_IP" -update "$PRIVATE_BUILD/portsprout_air.bin"
-```
+## 3. Approve
 
 In the admin console, open the board under **Machines**, choose **Edit subnet routes**
 and approve `<LAN_HOST>/32`. No other route should be offered. On a Linux client, run
@@ -79,7 +64,9 @@ a stopped service does not look like a working rule.
 | From the LAN, connect to a peer with the board as gateway | No connection |
 | Remove the grant during a transfer | The transfer stops |
 | Withdraw the approval during a transfer | The transfer stops |
+| Remove the port from the record during a transfer | The transfer stops |
 | Block the board's internet access for more than five minutes, with a client on the LAN | The route stops, then returns |
+| Move the board to another Wi-Fi network, and back | The route stops, then returns |
 
 A client on the same LAN that accepts routes also reaches the host through the board, not
 directly.
@@ -89,5 +76,6 @@ counters with the reason of each refusal, without addresses.
 
 ## 5. Remove
 
-Withdraw the approval in the admin console and delete the grant. Then install an image
-built without the private file.
+Send a record that is off, or an empty one. The route closes at once. Then withdraw the
+approval in the admin console and delete the grant: the board offers the address until it
+restarts, and the console remembers the approval.

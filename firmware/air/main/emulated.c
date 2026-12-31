@@ -17,6 +17,7 @@
 #include "lwip/dns.h"
 
 static bool got_ip;
+static uint32_t network_changes;
 
 // Without the UART driver, whose receive interrupts are not reliable in QEMU.
 int __wrap_air_usb_read(uint8_t *buf, size_t len, uint32_t ms) {
@@ -40,6 +41,7 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data) {
     ip_addr_t server = IPADDR4_INIT(((ip_event_got_ip_t *)data)->ip_info.gw.addr);
     dns_setserver(0, &server);
     got_ip = true;
+    network_changes++;
 }
 // The smallest free stack of each task, for the choice of its size.
 static void report(void *arg) {
@@ -71,6 +73,7 @@ bool __wrap_air_wifi_start(const uint8_t *ssid, size_t ssid_len, const uint8_t *
 }
 bool __wrap_air_wifi_up(void) { return got_ip; }
 int __wrap_air_rssi(void) { return 0; }
+uint32_t __wrap_air_network_changes(void) { return network_changes; }
 esp_netif_t *__wrap_air_network(char name[32], size_t *len) {
     if (!got_ip) return NULL;
     *len = strlen(strcpy(name, "emulated"));

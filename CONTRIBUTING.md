@@ -58,7 +58,7 @@ osv-scanner scan source --recursive .
 the WireGuard image with [wgtest](tools/wgtest/README.md), which includes an emulator. The
 [README of sprout](tools/sprout/README.md#test) describes its test on a real board.
 The last step of [the workflow](.github/workflows/checks.yml) has the commands for a change
-to the MicroLink patch: its host tests, and an image with the route to one LAN host.
+to the MicroLink patch: its host tests, and a check of the forwarding code in the image.
 
 ## Open a pull request
 

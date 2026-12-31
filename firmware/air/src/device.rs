@@ -118,6 +118,7 @@ fn join(credentials: &[u8], stored: bool) -> Phase {
 /// Called after a connection to Wi-Fi has ended or was not possible.
 #[unsafe(no_mangle)]
 extern "C" fn air_wifi_failed(worked: bool) {
+    service::network_left();
     let networks = unsafe { &mut *core::ptr::addr_of_mut!(NETWORKS) };
     if networks.failed(worked)
         && let Some((s, p)) = networks.current()
@@ -251,6 +252,10 @@ extern "C" fn air_main() -> ! {
             } else {
                 Phase::Failed
             };
+        }
+
+        if phase == Phase::Online {
+            service::check_network();
         }
 
         // About once a second when idle, and at once when the state changes.

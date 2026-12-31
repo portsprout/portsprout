@@ -153,6 +153,9 @@ pub fn ip() -> u32 {
 pub fn login_url(_: &mut [u8]) -> usize {
     0
 }
+/// This service has no route that depends on the Wi-Fi network.
+pub fn network_left() {}
+pub fn check_network() {}
 pub fn route(request: &[u8], _confirmed: bool, out: &mut [u8]) -> usize {
     super::route::unsupported(request, out)
 }

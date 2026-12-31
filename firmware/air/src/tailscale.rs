@@ -4,14 +4,23 @@ use super::device::Flash;
 use super::route;
 use core::ffi::c_int;
 use core::ptr::addr_of_mut;
+use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
 // Exports the C interface that MicroLink calls.
 use pq_handshake as _;
 
 unsafe extern "C" {
-    fn air_ts_start(priority_peer: u32, auth_key: *const u8) -> bool;
+    fn air_ts_start(priority_peer: u32, auth_key: *const u8, host_route: u32) -> bool;
     fn air_ts_state() -> c_int;
     fn air_ts_ip() -> u32;
     fn air_ts_url(buf: *mut u8, len: usize) -> usize;
+    fn air_network_changes() -> u32;
+    fn air_ts_lock();
+    fn air_ts_unlock();
+    fn air_ts_route_host() -> u32;
+    fn air_ts_route_allow(ports: *const route::Port, n: c_int, gateway: &[u8; 6]);
+    fn air_ts_route_pause();
+    fn air_ts_route_close();
+    fn air_ts_route_report(out: &mut [u32; 5 + route::COUNTERS]);
     fn air_ts_network(address: &mut [u32; 3], router: &mut [u8; 6], name: &mut [u8; 32]) -> usize;
 }
 
@@ -26,6 +35,7 @@ pub fn save() -> bool {
 }
 /// The node identity is kept.
 pub fn forget() {
+    unsafe { air_ts_route_close() }
     Flash.erase(TAILSCALE);
 }
 
@@ -44,7 +54,7 @@ pub fn start(peer: u32) -> bool {
     let key = unsafe { &mut *addr_of_mut!(KEY) };
     // A key that cannot be read leaves the login link.
     let _ = Flash.get(TAILSCALE, AUTH_KEY, &mut key[..MAX_AUTH_KEY]);
-    unsafe { air_ts_start(peer, key.as_ptr()) }
+    unsafe { air_ts_start(peer, key.as_ptr(), route::host(&Flash)) }
 }
 pub fn state() -> c_int {
     unsafe { air_ts_state() }
@@ -69,11 +79,77 @@ fn network() -> Option<route::Network> {
         name_len,
     })
 }
+
+struct MicroLink;
+
+impl route::Router for MicroLink {
+    fn host(&self) -> u32 {
+        unsafe { air_ts_route_host() }
+    }
+    fn allow(&mut self, ports: &[route::Port], gateway: &[u8; 6]) {
+        unsafe { air_ts_route_allow(ports.as_ptr(), ports.len() as c_int, gateway) }
+    }
+    fn pause(&mut self) {
+        unsafe { air_ts_route_pause() }
+    }
+    fn close(&mut self) {
+        unsafe { air_ts_route_close() }
+    }
+    fn report(&self) -> route::Report {
+        let mut out = [0; 5 + route::COUNTERS];
+        unsafe { air_ts_route_report(&mut out) };
+        let [
+            approved,
+            control_alive,
+            control_age,
+            host_age,
+            connections,
+            ..,
+        ] = out;
+        route::Report {
+            approved: approved != 0,
+            control_alive: control_alive != 0,
+            control_age,
+            host_age,
+            connections: connections as u16,
+            counters: *out.last_chunk().unwrap(),
+        }
+    }
+}
+
+/// The record and the router change together, and one task at a time changes them. The
+/// connection can end at any moment. What was found out before that must not open the
+/// route on the next network, so the changes are counted.
+fn with_network<T>(f: impl FnOnce(Option<route::Network>) -> T) -> T {
+    unsafe { air_ts_lock() };
+    let before = unsafe { air_network_changes() };
+    let out = f(network());
+    if unsafe { air_network_changes() } != before {
+        unsafe { air_ts_route_pause() };
+    }
+    unsafe { air_ts_unlock() };
+    out
+}
+
+/// Called on the task that handles the events of the radio, before it joins a network again.
+pub fn network_left() {
+    unsafe { air_ts_route_pause() }
+}
+
+/// Called by the main task all the time.
+pub fn check_network() {
+    static SEEN: AtomicU32 = AtomicU32::new(0);
+    let now = unsafe { air_network_changes() };
+    if now != SEEN.load(Relaxed) {
+        with_network(|n| route::network_changed(n.as_ref(), &Flash, &mut MicroLink));
+        SEEN.store(now, Relaxed);
+    }
+}
+
 /// Answers a manager. An image that is not confirmed only reads.
 pub fn route(request: &[u8], confirmed: bool, out: &mut [u8]) -> usize {
-    let board = route::Board {
-        confirmed,
-        network: network(),
-    };
-    route::answer(request, &board, &mut Flash, out)
+    with_network(|network| {
+        let board = route::Board { confirmed, network };
+        route::answer(request, &board, &mut Flash, &mut MicroLink, out)
+    })
 }

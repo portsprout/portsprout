@@ -1,8 +1,8 @@
 # Portsprout Air
 
 Firmware for an ESP32-C3 with 4 MB flash and no PSRAM. It joins a VPN as an end node
-and offers a small test service. By default it does not forward traffic. There is one
-image per service:
+and offers a small test service. It forwards nothing unless a manager has stored a
+[route](#route-to-one-lan-host). There is one image per service:
 
 | Image | State |
 | --- | --- |
@@ -123,16 +123,31 @@ works with every version of the firmware, also if the program does not start. Se
 
 ## Route to one LAN host
 
-A build option of the Tailscale image lets peers reach one IPv4 address on the LAN, on
-listed ports. It has had a short test on hardware. See the
-[guide](../../docs/guides/air-lan-host.md).
+The Tailscale image can let peers reach one IPv4 address on the LAN, on up to eight listed
+TCP and UDP ports. The host and the ports are in a record in flash, so that they need no
+new build. Without a record that is on, the board offers no route and forwards nothing.
+
+**No tool in this repository can write the record yet.** The firmware has the request for
+it, described below. The [guide](../../docs/guides/air-lan-host.md) describes the other
+steps. The WireGuard image has no routes and answers so.
+
+| Change of the record | Effect |
+| --- | --- |
+| Off or empty | Ends all connections before the record is written |
+| A port less | Nothing passes while the record is written. Then only the connections of that port have ended |
+| A port more | At once. Other connections continue |
+| On, or another host | The board stores it, answers and restarts |
+
+If the board cannot store a change that takes something away, the route stays closed until
+the next start, and the previous record applies again after it.
+
+The board announces the host to the tailnet from the start on, also while the route is
+closed, and until the next start after it was turned off. Turning it off on the board does
+not withdraw the approval in the admin console.
 
 ### Record of the route
 
-The Tailscale image can store which host and ports a route should have, without a new
-build. **This version does not use the record**: it opens nothing and does not change the
-build option. The WireGuard image has no routes and answers so. The layout and the numbers
-of the rules are in [route.rs](src/route.rs). No tool in this repository offers this yet.
+The layout and the numbers of the rules are in [route.rs](src/route.rs).
 
 `R` without a body reads the record. With a body it replaces the whole record. The body has
 the same layout and starts with the generation of the record that it replaces, so that a
@@ -142,9 +157,9 @@ The answer, with big-endian numbers:
 | Offset | Bytes | Field |
 | --- | --- | --- |
 | 0 | 2 | Number of bytes that follow |
-| 2 | 1 | Result: 0 done, 2 refused by a rule, 3 the record has changed, 4 the image is not confirmed yet, 5 not stored, 6 this image has no routes |
+| 2 | 1 | Result: 0 done, 1 done and the board restarts, 2 refused by a rule, 3 the record has changed, 4 the image is not confirmed yet, 5 not stored, 6 this image has no routes |
 | 3 | 1 | The rule for result 2, otherwise 0 |
-| 4 | 1 | State: 0 empty, 1 off, 2 unreadable, 3 another network, 4 the network needs confirmation, 5 the address is not suitable here, 6 this image cannot open a route |
+| 4 | 1 | State of the route, see below |
 | 5 | 1 | The rule for states 2 and 5, otherwise 0 |
 | 6 | 33 | Length and name of the Wi-Fi network that the board is on now, padded with zeros. Length 0: none |
 | 39 | 6 | Hardware address of the gateway of that network. Zeros until the board knows it |
@@ -152,12 +167,36 @@ The answer, with big-endian numbers:
 | 49 | 4 | Seconds since a packet of the host was passed on. All bits set: never |
 | 53 | 2 | Open connections |
 | 55 | 1 | Number of counters |
-| 56 | 4 each | Counters. This version has none |
+| 56 | 4 each | Counters since the start, see below |
 | then | 2 | Length of the record |
 | then | 4 to 210 | The record, or only its generation if it is empty or unreadable |
 
 Later versions can have more counters, and more fields after the record. A client uses the
 three lengths and skips what it does not know.
+
+| State | Meaning |
+| --- | --- |
+| 0 | The record is empty |
+| 1 | It is off, or none of its services is on |
+| 2 | It cannot be read or is not understood |
+| 3 | The board is on another network, or on none |
+| 4 | The network has the right name, but [needs confirmation](#network-of-the-route) |
+| 5 | The address of the host is not suitable on this network |
+| 6 | This image has no routes |
+| 7 | The record applies after a restart |
+| 8 | The control server of the VPN was not heard from for 300 seconds, or not yet |
+| 9 | The route is not approved in the admin console |
+| 10 | Open |
+
+Only state 10 lets anything through. It does not mean that the host answers, or that the
+tailnet policy allows a certain peer. The time since a packet of the host and the counters
+help to find out.
+
+This version has 14 counters of packets: passed on to the host, passed on to the tunnel,
+refused by the policy of the tailnet for all traffic of the board, and then those that the
+router refused: closed, malformed, fragment, source outside the tailnet, port not listed,
+not approved or control server silent, policy of the tailnet, no such connection, table
+full, too big, and network not confirmed.
 
 The host has a private address. A record that is on must also fit the network that the
 board is on. One that is off can be stored anywhere. A record that this version does not

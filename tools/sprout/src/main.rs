@@ -1,0 +1,272 @@
+use std::io::{self, IsTerminal, Write, stdout};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitCode, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, TryRecvError, channel};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use ratatui::DefaultTerminal;
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+};
+use ratatui::crossterm::execute;
+use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+use sprout::app::{App, Effect, Key, Light};
+use sprout::files;
+use sprout::secret::Secret;
+use sprout::ui::{self, Palette};
+use sprout::usb::Usb;
+use sprout::wireguard::base64;
+use sprout::work::{self, Task};
+
+const HELP: &str = "\
+Flashes and sets up Portsprout boards over USB.
+
+Usage: sprout [--port PATH [--no-reset]]
+
+  --port PATH  Use this serial port and look for no other
+  --no-reset   The port has no reset lines, as with an emulator. The board is in
+               download mode, and starts its program when the port is closed
+  --help       Show this text
+  --version    Show the version";
+
+struct Options {
+    port: Option<String>,
+    no_reset: bool,
+}
+
+/// `Err` holds the text to print and whether it is an error.
+fn options(mut args: impl Iterator<Item = String>) -> Result<Options, (String, bool)> {
+    let mut o = Options {
+        port: None,
+        no_reset: false,
+    };
+    while let Some(arg) = args.next() {
+        match &arg[..] {
+            "--port" => {
+                let missing = || ("--port needs a path.".to_owned(), true);
+                o.port = Some(args.next().ok_or_else(missing)?);
+            }
+            "--no-reset" => o.no_reset = true,
+            "--help" | "-h" => return Err((HELP.into(), false)),
+            "--version" => return Err((format!("sprout {}", env!("CARGO_PKG_VERSION")), false)),
+            _ => return Err((format!("Unknown option {arg}. See sprout --help."), true)),
+        }
+    }
+    if o.no_reset && o.port.is_none() {
+        return Err(("--no-reset needs --port.".into(), true));
+    }
+    Ok(o)
+}
+
+fn main() -> ExitCode {
+    let options = match options(std::env::args().skip(1)) {
+        Ok(o) => o,
+        Err((text, false)) => {
+            println!("{text}");
+            return ExitCode::SUCCESS;
+        }
+        Err((text, true)) => {
+            eprintln!("{text}");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !stdout().is_terminal() {
+        eprintln!("sprout needs a terminal.");
+        return ExitCode::FAILURE;
+    }
+    // A signal ends the loop below, which restores the terminal.
+    let ended = Arc::new(AtomicBool::new(false));
+    for signal in [SIGHUP, SIGINT, SIGTERM] {
+        if let Err(e) = signal_hook::flag::register(signal, ended.clone()) {
+            eprintln!("sprout cannot handle signals: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
+    let mut terminal = match ratatui::try_init() {
+        Ok(t) => t,
+        Err(e) => {
+            eprintln!("sprout cannot use this terminal: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let _ = execute!(stdout(), DisableBracketedPaste);
+        hook(info);
+    }));
+    let _ = execute!(stdout(), EnableBracketedPaste);
+    let result = run(&mut terminal, options, &ended);
+    let _ = execute!(stdout(), DisableBracketedPaste);
+    ratatui::restore();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("sprout stopped: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(terminal: &mut DefaultTerminal, options: Options, ended: &AtomicBool) -> io::Result<()> {
+    let starts: Vec<PathBuf> = [std::env::current_dir(), std::env::current_exe()]
+        .into_iter()
+        .flatten()
+        .collect();
+    let palette = Palette::detect(|name| std::env::var(name).ok());
+    let (tasks, task_list) = channel();
+    let (news_sender, news) = channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let worker = thread::spawn({
+        let stop = stop.clone();
+        move || {
+            let mut device = Usb::new(options.port, options.no_reset);
+            work::run(&mut device, &task_list, &news_sender, &stop);
+        }
+    });
+
+    let clock = Instant::now();
+    let (mut app, effects) = App::new(files::built(&starts));
+    let mut quit = carry_out(effects, &mut app, &tasks, &stop);
+    let mut drawn = None;
+    while !quit {
+        let now = clock.elapsed();
+        app.tick(now);
+        loop {
+            let effects = match news.try_recv() {
+                Ok(n) => app.news(n),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    return Err(io::Error::other("the part that talks to the board failed"));
+                }
+            };
+            drawn = None;
+            quit |= carry_out(effects, &mut app, &tasks, &stop);
+        }
+        if ended.load(Ordering::Relaxed) {
+            stop.store(true, Ordering::Relaxed);
+            break;
+        }
+        let view = app.view();
+        let state = (view, now.as_secs());
+        if drawn.as_ref() != Some(&state) || state.0.light == Light::Pulse {
+            terminal.draw(|f| ui::draw(f, &state.0, palette, now.as_secs_f32()))?;
+            drawn = Some(state);
+        }
+        if event::poll(Duration::from_millis(50))? {
+            if let Some(key) = key(event::read()?) {
+                let effects = app.key(key);
+                quit |= carry_out(effects, &mut app, &tasks, &stop);
+            }
+            drawn = None;
+        }
+    }
+    // The worker ends its step and starts the program on the board.
+    let _ = tasks.send(Task::Leave);
+    let patience = Instant::now();
+    while !worker.is_finished() && patience.elapsed() < Duration::from_secs(5) {
+        thread::sleep(Duration::from_millis(20));
+    }
+    Ok(())
+}
+
+fn key(event: Event) -> Option<Key> {
+    let key = match event {
+        Event::Paste(text) => return Some(Key::Paste(Secret::new(text.into_bytes()))),
+        Event::Key(k) if k.kind != KeyEventKind::Release => k,
+        _ => return None,
+    };
+    let control = key.modifiers.contains(KeyModifiers::CONTROL);
+    Some(match key.code {
+        KeyCode::Char('c') if control => Key::Interrupt,
+        KeyCode::Char('u') if control => Key::Clear,
+        KeyCode::Char(_) if control => return None,
+        KeyCode::Char(c) => Key::Char(c),
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Esc => Key::Esc,
+        KeyCode::Up | KeyCode::BackTab => Key::Up,
+        KeyCode::Down | KeyCode::Tab => Key::Down,
+        KeyCode::Backspace => Key::Backspace,
+        _ => return None,
+    })
+}
+
+/// Returns whether the program ends.
+fn carry_out(effects: Vec<Effect>, app: &mut App, tasks: &Sender<Task>, stop: &AtomicBool) -> bool {
+    let mut quit = false;
+    for effect in effects {
+        match effect {
+            Effect::Do(task) => {
+                stop.store(false, Ordering::Relaxed);
+                // Without a worker the news channel reports it.
+                let _ = tasks.send(task);
+            }
+            Effect::Stop => stop.store(true, Ordering::Relaxed),
+            Effect::Quit => quit = true,
+            Effect::Browse(url) => app.outcome(match browse(&url.0) {
+                Ok(_) => "The link opens in your browser.",
+                Err(_) => "No browser was found. Copy the link instead.",
+            }),
+            Effect::Copy(url) => app.outcome(match copy(&url.0) {
+                Ok(text) => text,
+                Err(_) => "Copying failed. Select the link instead.",
+            }),
+            Effect::CopyKey(key) => app.outcome(match copy(&key) {
+                Ok(text) => text,
+                Err(_) => "Copying failed. Select the key instead.",
+            }),
+        }
+    }
+    quit
+}
+
+fn browse(url: &str) -> io::Result<Child> {
+    let program = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    Command::new(program)
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+}
+
+fn copy(text: &str) -> io::Result<&'static str> {
+    if cfg!(target_os = "macos") {
+        let mut child = Command::new("pbcopy").stdin(Stdio::piped()).spawn()?;
+        if let Some(mut input) = child.stdin.take() {
+            input.write_all(text.as_bytes())?;
+        }
+        child.wait()?;
+        return Ok("Copied.");
+    }
+    // The terminal puts it on the clipboard (OSC 52), also over SSH.
+    write!(stdout(), "\x1b]52;c;{}\x07", base64(text.as_bytes()))?;
+    stdout().flush()?;
+    Ok("Sent to the clipboard of the terminal.")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arguments() {
+        let parse = |a: &[&str]| options(a.iter().map(|s| s.to_string()));
+        assert!(parse(&["--port"]).is_err_and(|e| e.1));
+        assert!(parse(&["--no-reset"]).is_err_and(|e| e.1));
+        assert!(parse(&["--help"]).is_err_and(|e| !e.1));
+        let o = parse(&["--port", "/dev/example", "--no-reset"])
+            .ok()
+            .unwrap();
+        assert_eq!(
+            (o.port.as_deref(), o.no_reset),
+            (Some("/dev/example"), true)
+        );
+    }
+}

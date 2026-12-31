@@ -1,0 +1,1616 @@
+==== search, 80x24
+
+  Portsprout
+
+
+              Connect a board.
+
+              Use a USB cable that carries data.
+
+
+
+
+
+
+
+
+
+
+  Startup          · · · · · · · · ·
+  Settings         · · · · · ·
+  Slot A           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  Slot B           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  quit
+
+==== search, after some seconds, 80x24
+
+  Portsprout
+
+
+              Connect a board.
+
+              Use a USB cable that carries data.
+
+              Not found? Hold BOOT, press RESET, release BOOT.
+
+
+
+
+
+
+
+
+  Startup          · · · · · · · · ·
+  Settings         · · · · · ·
+  Slot A           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  Slot B           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  quit
+
+==== several boards, 80x24
+
+  Portsprout
+
+
+              Which board?
+
+              Board 1      /dev/example1
+              Board 2      /dev/example2
+
+
+
+
+
+
+
+
+
+  Startup          · · · · · · · · ·
+  Settings         · · · · · ·
+  Slot A           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  Slot B           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  quit
+
+==== reading, 80x24
+
+  Portsprout
+
+
+              Reading the board.
+
+              Its program pauses until you quit or write a new one.
+
+
+
+
+
+
+
+
+
+
+  Startup          · · · · · · · · ·
+  Settings         · · · · · ·
+  Slot A           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  Slot B           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  quit
+
+==== firmware, blank board, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+              Holds no program
+
+              Which service should the board run?
+
+              Tailscale    Joins your tailnet.
+                           You log in from this computer.
+              WireGuard    Connects to one WireGuard peer.
+                           You need a wg-quick file.
+              Image file   Any image on this computer.
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  quit
+
+==== image file, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+
+              Which image should the board run?
+
+              File          build/portsprout_air
+
+              The application image in a build folder of the firmware.
+
+
+
+
+
+
+
+  Startup   empty  · · · · · · · · ·
+  Settings  empty  · · · · · ·
+  Slot A    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  check    Esc  back
+
+==== image file, wrong, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+
+              Which image should the board run?
+
+              File          build/portsprout_air
+
+              There is no such file.
+
+
+
+
+
+
+
+  Startup   empty  · · · · · · · · ·
+  Settings  empty  · · · · · ·
+  Slot A    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  check    Esc  back
+
+==== wifi, passphrase too short, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+
+              Which Wi-Fi should the board join?
+
+              Name          example-wifi
+              Passphrase    •••••
+              Managed by
+
+              The passphrase has at least 8 characters.
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  next    ↑↓  move    Esc  back
+
+==== wifi, manager, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+
+              Which Wi-Fi should the board join?
+
+              Name          example-wifi
+              Passphrase    ••••••••••••••••
+              Managed by
+
+              Optional. The tailnet address of the computer that may
+              update the board later.
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  next    ↑↓  move    Esc  back
+
+==== review, blank board, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+
+              Write Tailscale to slot A?
+
+              The board holds no program.
+              The board stores its network when it starts.
+
+
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  write    Esc  back
+
+==== firmware, installed board, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+              Runs Portsprout Tailscale, build 01020304
+
+              Which service should the board run?
+
+              Tailscale    Joins your tailnet.
+                           You log in from this computer.
+              WireGuard    Connects to one WireGuard peer.
+                           You need a wg-quick file.
+              Image file   Any image on this computer.
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  keep   ▓ · · · · ·
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  quit
+
+==== firmware, installed board, 110x35
+
+   ███████████▄▄      ▄▄▄▄▄▄
+   ███▀█▀█▀█▀████     ██▀▀▀██               ██                                     ██
+   ███ ▀ ▀ ▀ █████    ██▄▄▄██ ▄████▄ ██▄██ ████ ▄█████ █████▄ ██▄██ ▄████▄ ██  ██ ████
+   ███▄     ▄████▀    ██▀▀▀▀  ██  ██ ██▀    ██  ▀█▄▄▄  ██  ██ ██▀   ██  ██ ██  ██  ██
+   █████████████▀     ██      ██▄▄██ ██     ██▄ ▄▄▄▄██ ██▄▄██ ██    ██▄▄██ ██▄▄██  ██▄
+   █████▀▀▀▀▀▀        ▀▀       ▀▀▀▀  ▀▀      ▀▀ ▀▀▀▀▀  ██▀▀▀  ▀▀     ▀▀▀▀   ▀▀▀▀▀   ▀▀
+   █▀▀                                                 ██
+
+
+   Board      ESP32-C3 revision 0.4, 4 MB flash
+              Runs Portsprout Tailscale, build 01020304
+
+   Which service should the board run?
+
+     Tailscale    Joins your tailnet.
+                  You log in from this computer.
+
+     WireGuard    Connects to one WireGuard peer.
+                  You need a wg-quick file.
+
+     Image file   Any image on this computer.
+
+
+
+
+
+    Enter  choose    ↑↓  move    Esc  quit
+
+
+   Startup  write   ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ░░   One block is 4 KB, in the slots 64 KB.
+   Settings keep    ▓▓ ·· ·· ·· ·· ··
+   Slot A   old     ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+   Slot B   write   ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+
+==== network, keep, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+
+              Which network should the board use?
+
+              Keep         Stays on example-wifi.
+                           The tailnet sees the same device.
+              Change       Replaces the stored network.
+                           The tailnet sees the same device.
+              Start over   Erases all settings on the board.
+                           The board joins the tailnet as a new device.
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  keep   ▓ · · · · ·
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  back
+
+==== network, start over, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+
+              Which network should the board use?
+
+              Keep         Stays on example-wifi.
+                           The tailnet sees the same device.
+              Change       Replaces the stored network.
+                           The tailnet sees the same device.
+              Start over   Erases all settings on the board.
+                           The board joins the tailnet as a new device.
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  back
+
+==== backup, installed board, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, already on the board
+
+              Save a backup of the flash first?
+
+              Save         Copies the whole flash to a file.
+                           Only you can read it. It can hold secrets.
+              Skip         The previous version stays in its slot.
+
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  keep   ▓ · · · · ·
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  back
+
+==== review, update, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, already on the board
+  Backup      none
+
+              Write Tailscale to slot B?
+
+              The previous version stays in slot A.
+              The settings stay as they are.
+
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  keep   ▓ · · · · ·
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+
+   Enter  write    Esc  back
+
+==== firmware, other program, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+              Runs another program, blink
+
+              Which service should the board run?
+
+              Tailscale    Joins your tailnet.
+                           You log in from this computer.
+              WireGuard    Connects to one WireGuard peer.
+                           You need a wg-quick file.
+              Image file   Any image on this computer.
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  quit
+
+==== backup, other program, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+
+              Save a backup of the flash first?
+
+              Save         Copies the whole flash to a file.
+                           Only you can read it. It can hold secrets.
+              Skip         Its program cannot be restored later.
+
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  back
+
+==== backup file, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+
+              Where should the backup go?
+
+              File          board.bin
+
+              It can hold passwords and keys. Do not share it.
+
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  save    Esc  back
+
+==== saving, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+
+              Saving the backup.
+
+              Keep the cable connected.
+              1,024 of 4,096 KB, about 18 seconds left
+
+
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  stop
+
+==== review, other program, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Write Tailscale to slot A?
+
+              This replaces the program on the board.
+              The board stores its network when it starts.
+
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  write    Esc  back
+
+==== writing, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Writing Tailscale to slot A.
+
+              Keep the cable connected.
+              640 of 1,065 KB, about 6 seconds left
+
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  █ █ █ █ █ █ █ █ █ █ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  stop
+
+==== writing, 110x35
+
+   ███████████▄▄      ▄▄▄▄▄▄
+   ███▀█▀█▀█▀████     ██▀▀▀██               ██                                     ██
+   ███ ▀ ▀ ▀ █████    ██▄▄▄██ ▄████▄ ██▄██ ████ ▄█████ █████▄ ██▄██ ▄████▄ ██  ██ ████
+   ███▄     ▄████▀    ██▀▀▀▀  ██  ██ ██▀    ██  ▀█▄▄▄  ██  ██ ██▀   ██  ██ ██  ██  ██
+   █████████████▀     ██      ██▄▄██ ██     ██▄ ▄▄▄▄██ ██▄▄██ ██    ██▄▄██ ██▄▄██  ██▄
+   █████▀▀▀▀▀▀        ▀▀       ▀▀▀▀  ▀▀      ▀▀ ▀▀▀▀▀  ██▀▀▀  ▀▀     ▀▀▀▀   ▀▀▀▀▀   ▀▀
+   █▀▀                                                 ██
+
+
+   Board      ESP32-C3 revision 0.4, 4 MB flash
+   Firmware   Tailscale, build 2c915f7d
+   Network    example-wifi, new
+   Backup     board.bin, readable only by you
+
+
+   Writing Tailscale to slot A.
+
+   Keep the cable connected.
+   640 of 1,065 KB, about 6 seconds left
+
+
+
+
+
+
+
+    Esc  stop
+
+
+   Startup  write   ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░   One block is 4 KB, in the slots 64 KB.
+   Settings empty   ·· ·· ·· ·· ·· ··
+   Slot A   write   ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+   Slot B   empty   ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+
+==== stop writing, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Stop writing?
+
+              The board may not start until it is written again.
+
+
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    write  █ █ █ █ █ █ █ █ █ █ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   s  stop    Esc  keep writing
+
+==== writing the startup area, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Writing the startup area.
+
+              Keep the cable connected.
+              This takes some seconds and cannot be stopped.
+
+
+
+
+
+  Startup   write  █ █ █ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    done   █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+
+
+==== starting, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              The board is starting.
+
+              This takes some seconds.
+
+
+
+
+
+
+  Startup   done   █ █ █ █ █ █ █ █ █
+  Settings  empty  · · · · · ·
+  Slot A    done   █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  quit
+
+==== joining, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Joining example-wifi.
+
+              This can take a minute.
+
+
+
+
+
+
+  Startup   done   █ █ █ █ █ █ █ █ █
+  Settings  new    ▓ ▓ ▓ ▓ ▓ ▓
+  Slot A    done   █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  quit
+
+==== wrong passphrase, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              The board cannot join example-wifi.
+
+              The network refused it. The passphrase is probably wrong.
+
+
+
+
+
+
+  Startup   done   █ █ █ █ █ █ █ █ █
+  Settings  new    ▓ ▓ ▓ ▓ ▓ ▓
+  Slot A    done   █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   w  enter it again    Esc  quit
+
+==== connecting, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Connecting to Tailscale.
+
+              This can take a minute.
+
+
+
+
+
+
+  Startup   done   █ █ █ █ █ █ █ █ █
+  Settings  new    ▓ ▓ ▓ ▓ ▓ ▓
+  Slot A    done   █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  quit
+
+==== login, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Open this link to add the board to your tailnet.
+
+              https://login.example.com/a/1f2e3d4c5b6a
+
+              Whoever opens it decides which tailnet the board joins.
+
+
+
+
+  Startup   done   █ █ █ █ █ █ █ █ █
+  Settings  new    ▓ ▓ ▓ ▓ ▓ ▓
+  Slot A    done   █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   o  open in browser    c  copy    Esc  quit
+
+==== online, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              The board is online.
+
+              Address      192.0.2.17
+              Signal       ▂▄▆  −63 dBm, good
+
+              It starts by itself wherever it has power and this network.
+
+
+
+  Startup   done   █ █ █ █ █ █ █ █ █
+  Settings  new    ▓ ▓ ▓ ▓ ▓ ▓
+  Slot A    done   █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   n  next board    Esc  quit
+
+==== online, 110x35
+
+   ███████████▄▄      ▄▄▄▄▄▄
+   ███▀█▀█▀█▀████     ██▀▀▀██               ██                                     ██
+   ███ ▀ ▀ ▀ █████    ██▄▄▄██ ▄████▄ ██▄██ ████ ▄█████ █████▄ ██▄██ ▄████▄ ██  ██ ████
+   ███▄     ▄████▀    ██▀▀▀▀  ██  ██ ██▀    ██  ▀█▄▄▄  ██  ██ ██▀   ██  ██ ██  ██  ██
+   █████████████▀     ██      ██▄▄██ ██     ██▄ ▄▄▄▄██ ██▄▄██ ██    ██▄▄██ ██▄▄██  ██▄
+   █████▀▀▀▀▀▀        ▀▀       ▀▀▀▀  ▀▀      ▀▀ ▀▀▀▀▀  ██▀▀▀  ▀▀     ▀▀▀▀   ▀▀▀▀▀   ▀▀
+   █▀▀                                                 ██
+
+
+   Board      ESP32-C3 revision 0.4, 4 MB flash
+   Firmware   Tailscale, build 2c915f7d
+   Network    example-wifi, new
+   Backup     board.bin, readable only by you
+
+
+   The board is online.
+
+   Address      192.0.2.17
+   Signal       ▂▄▆  −63 dBm, good
+
+   It starts by itself wherever it has power and this network.
+
+
+
+
+
+    n  next board    Esc  quit
+
+
+   Startup  done    ██ ██ ██ ██ ██ ██ ██ ██ ██   One block is 4 KB, in the slots 64 KB.
+   Settings new     ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓
+   Slot A   done    ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+   Slot B   empty   ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+
+==== online, weak, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              The board is online.
+
+              Address      192.0.2.17
+              Signal       ▂▄   −78 dBm, weak
+
+              Below −70 dBm large packets get lost. Move the board closer
+              to the access point.
+
+
+  Startup   done   █ █ █ █ █ █ █ █ █
+  Settings  new    ▓ ▓ ▓ ▓ ▓ ▓
+  Slot A    done   █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   n  next board    Esc  quit
+
+==== unplugged, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              The board was online when the cable was removed.
+
+              Address      192.0.2.17
+              Signal       ▂▄   −78 dBm, weak
+
+              It starts by itself wherever it has power and this network.
+
+
+
+  Startup   done   █ █ █ █ █ █ █ █ █
+  Settings  new    ▓ ▓ ▓ ▓ ▓ ▓
+  Slot A    done   █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   n  next board    Esc  quit
+
+==== next board, 80x24
+
+  Portsprout
+
+
+              Connect the next board.
+
+              You can remove this one.
+
+
+
+
+
+
+
+
+
+
+  Startup          · · · · · · · · ·
+  Settings         · · · · · ·
+  Slot A           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+  Slot B           · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  quit
+
+==== write failed, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+
+              The board stopped answering at 640 KB.
+
+              1  Check that the cable sits firmly.
+              2  Hold BOOT, press RESET, release BOOT.
+              3  Press Enter to write slot A again.
+
+              It may not start until this is done. Settings are intact.
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    failed █ █ █ █ █ █ █ █ █ █ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  write again    l  log    Esc  quit
+
+==== log, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    Tailscale, build 2c915f7d
+  Network     example-wifi, new
+
+              Log
+
+              0.0  Connecting to the board
+              0.0  Found an ESP32-C3 with 4 MB flash
+              0.0  Writing
+              0.0  Stopped: Lost
+
+
+
+
+  Startup   write  ░ ░ ░ ░ ░ ░ ░ ░ ░
+  Settings  empty  · · · · · ·
+  Slot A    failed █ █ █ █ █ █ █ █ █ █ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Esc  back
+
+==== firmware, nothing built, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+              Holds no program
+
+              Which service should the board run?
+
+              Tailscale    Not built here. You can choose an image file.
+              WireGuard    Not built here. You can choose an image file.
+              Image file   Any image on this computer.
+
+
+
+
+
+
+
+
+
+
+
+   Enter  choose    ↑↓  move    Esc  quit
+
+==== image file for a service, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+
+              Which WireGuard image should the board run?
+
+              File
+
+              The application image in a build folder of the firmware.
+
+
+
+
+
+
+
+
+
+
+
+
+   Enter  check    Esc  back
+
+==== firmware, other service, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+              Runs Portsprout Tailscale, build 01020304
+
+              Which service should the board run?
+
+              Tailscale    Joins your tailnet.
+                           You log in from this computer.
+              WireGuard    Connects to one WireGuard peer.
+                           You need a wg-quick file.
+              Image file   Any image on this computer.
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  quit
+
+==== other service, keep, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+
+              The board is set up for Tailscale.
+
+              Keep         Nothing is erased.
+                           Go back and choose Tailscale to update it.
+              Erase        Deletes its network, keys and identity.
+                           Only a backup can bring them back.
+
+              WireGuard cannot use these settings. Before anything is
+              erased you can save a backup.
+
+
+  Startup   keep   ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ·
+  Settings  keep   ▓ · · · · ·
+  Slot A    keep   ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    empty  · · · · · · · · · · · · · · · · · · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  back
+
+==== other service, erase, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+
+              The board is set up for Tailscale.
+
+              Keep         Nothing is erased.
+                           Go back and choose Tailscale to update it.
+              Erase        Deletes its network, keys and identity.
+                           Only a backup can bring them back.
+
+              WireGuard cannot use these settings. Before anything is
+              erased you can save a backup.
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  back
+
+==== other service, erase, 110x35
+
+   ███████████▄▄      ▄▄▄▄▄▄
+   ███▀█▀█▀█▀████     ██▀▀▀██               ██                                     ██
+   ███ ▀ ▀ ▀ █████    ██▄▄▄██ ▄████▄ ██▄██ ████ ▄█████ █████▄ ██▄██ ▄████▄ ██  ██ ████
+   ███▄     ▄████▀    ██▀▀▀▀  ██  ██ ██▀    ██  ▀█▄▄▄  ██  ██ ██▀   ██  ██ ██  ██  ██
+   █████████████▀     ██      ██▄▄██ ██     ██▄ ▄▄▄▄██ ██▄▄██ ██    ██▄▄██ ██▄▄██  ██▄
+   █████▀▀▀▀▀▀        ▀▀       ▀▀▀▀  ▀▀      ▀▀ ▀▀▀▀▀  ██▀▀▀  ▀▀     ▀▀▀▀   ▀▀▀▀▀   ▀▀
+   █▀▀                                                 ██
+
+
+   Board      ESP32-C3 revision 0.4, 4 MB flash
+   Firmware   WireGuard, build 8e40b316
+
+
+   The board is set up for Tailscale.
+
+     Keep         Nothing is erased.
+                  Go back and choose Tailscale to update it.
+
+     Erase        Deletes its network, keys and identity.
+                  Only a backup can bring them back.
+
+   WireGuard cannot use these settings. Before anything is
+   erased you can save a backup.
+
+
+
+    Enter  choose    ↑↓  move    Esc  back
+
+
+   Startup  write   ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ░░   One block is 4 KB, in the slots 64 KB.
+   Settings erase   ░░ ░░ ░░ ░░ ░░ ░░
+   Slot A   old     ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+   Slot B   write   ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+
+==== tunnel file, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+
+              Which tunnel should the board use?
+
+              File          tunnel.conf
+
+              A wg-quick file with PresharedKey and without PrivateKey.
+
+
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  check    Esc  back
+
+==== tunnel file, missing, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+
+              Which tunnel should the board use?
+
+              File          tunnel.conf
+
+              There is no such file.
+
+
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  check    Esc  back
+
+==== tunnel file, next try, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+
+              Which tunnel should the board use?
+
+              File          tunnel.conf
+
+              A wg-quick file with PresharedKey and without PrivateKey.
+
+
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  check    Esc  back
+
+==== wifi, manager outside the tunnel, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+
+              Which Wi-Fi should the board join?
+
+              Name          example-wifi
+              Passphrase    ••••••••••••
+              Managed by    192.0.2.1
+
+              This address is not in AllowedIPs of the file.
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  next    ↑↓  move    Esc  back
+
+==== backup, other service, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+
+              Save a backup of the flash first?
+
+              Save         Copies the whole flash to a file.
+                           It contains keys. Only you can read it.
+              Skip         The identity of Tailscale is lost.
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  back
+
+==== backup file, other service, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+
+              Where should the backup go?
+
+              File          ~/portsprout-backup.bin
+
+              It contains keys. Do not share it.
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  save    Esc  back
+
+==== review, other service, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Write WireGuard to slot B?
+
+              The program of Tailscale stays in slot A.
+              The settings of Tailscale are erased, also its keys.
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  write    Esc  back
+
+==== review, other service, 110x35
+
+   ███████████▄▄      ▄▄▄▄▄▄
+   ███▀█▀█▀█▀████     ██▀▀▀██               ██                                     ██
+   ███ ▀ ▀ ▀ █████    ██▄▄▄██ ▄████▄ ██▄██ ████ ▄█████ █████▄ ██▄██ ▄████▄ ██  ██ ████
+   ███▄     ▄████▀    ██▀▀▀▀  ██  ██ ██▀    ██  ▀█▄▄▄  ██  ██ ██▀   ██  ██ ██  ██  ██
+   █████████████▀     ██      ██▄▄██ ██     ██▄ ▄▄▄▄██ ██▄▄██ ██    ██▄▄██ ██▄▄██  ██▄
+   █████▀▀▀▀▀▀        ▀▀       ▀▀▀▀  ▀▀      ▀▀ ▀▀▀▀▀  ██▀▀▀  ▀▀     ▀▀▀▀   ▀▀▀▀▀   ▀▀
+   █▀▀                                                 ██
+
+
+   Board      ESP32-C3 revision 0.4, 4 MB flash
+   Firmware   WireGuard, build 8e40b316
+   Tunnel     198.51.100.2 to vpn.example.com
+   Network    example-wifi, new
+   Backup     board.bin, readable only by you
+
+
+   Write WireGuard to slot B?
+
+   The program of Tailscale stays in slot A.
+   The settings of Tailscale are erased, also its keys.
+
+
+
+
+
+
+    Enter  write    Esc  back
+
+
+   Startup  write   ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ░░   One block is 4 KB, in the slots 64 KB.
+   Settings erase   ░░ ░░ ░░ ░░ ░░ ░░
+   Slot A   old     ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+   Slot B   write   ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ░░ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+
+==== erasing the settings, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Erasing the settings.
+
+              Keep the cable connected.
+              This takes some seconds and cannot be stopped.
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    done   █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · · · · · ·
+
+
+
+==== connecting to the peer, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Connecting to the peer.
+
+              This can take a minute.
+
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    done   █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · · · · · ·
+
+   Esc  quit
+
+==== public key, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Add the board to its peer.
+
+              PublicKey    <public key>
+              PresharedKey the same as in your file
+              AllowedIPs   198.51.100.2/32
+
+              The board connects by itself once the peer knows it.
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    done   █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · · · · · ·
+
+   c  copy the key    Esc  quit
+
+==== public key, 110x35
+
+   ███████████▄▄      ▄▄▄▄▄▄
+   ███▀█▀█▀█▀████     ██▀▀▀██               ██                                     ██
+   ███ ▀ ▀ ▀ █████    ██▄▄▄██ ▄████▄ ██▄██ ████ ▄█████ █████▄ ██▄██ ▄████▄ ██  ██ ████
+   ███▄     ▄████▀    ██▀▀▀▀  ██  ██ ██▀    ██  ▀█▄▄▄  ██  ██ ██▀   ██  ██ ██  ██  ██
+   █████████████▀     ██      ██▄▄██ ██     ██▄ ▄▄▄▄██ ██▄▄██ ██    ██▄▄██ ██▄▄██  ██▄
+   █████▀▀▀▀▀▀        ▀▀       ▀▀▀▀  ▀▀      ▀▀ ▀▀▀▀▀  ██▀▀▀  ▀▀     ▀▀▀▀   ▀▀▀▀▀   ▀▀
+   █▀▀                                                 ██
+
+
+   Board      ESP32-C3 revision 0.4, 4 MB flash
+   Firmware   WireGuard, build 8e40b316
+   Tunnel     198.51.100.2 to vpn.example.com
+   Network    example-wifi, new
+   Backup     board.bin, readable only by you
+
+
+   Add the board to its peer.
+
+   PublicKey    <public key>
+   PresharedKey the same as in your file
+   AllowedIPs   198.51.100.2/32
+
+   The board connects by itself once the peer knows it.
+
+
+
+    c  copy the key    Esc  quit
+
+
+   Startup  write   ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ░░   One block is 4 KB, in the slots 64 KB.
+   Settings erase   ░░ ░░ ░░ ░░ ░░ ░░
+   Slot A   old     ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ▓▓ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+   Slot B   done    ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ██ ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ·· ··
+
+==== public key, copied, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              Add the board to its peer.
+
+              PublicKey    <public key>
+              PresharedKey the same as in your file
+              AllowedIPs   198.51.100.2/32
+
+              Copied.
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    done   █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · · · · · ·
+
+   c  copy the key    Esc  quit
+
+==== online, wireguard, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              The board is online.
+
+              Address      198.51.100.2
+              Signal       ▂▄▆  −63 dBm, good
+
+              It starts by itself wherever it has power and this network.
+              You can delete the file with the preshared key.
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    done   █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · · · · · ·
+
+   n  next board    Esc  quit
+
+==== online, wireguard, weak, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              The board is online.
+
+              Address      198.51.100.2
+              Signal       ▂▄   −78 dBm, weak
+
+              Below −70 dBm large packets get lost. Move the board closer
+              to the access point.
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    done   █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · · · · · ·
+
+   n  next board    Esc  quit
+
+==== error, wireguard, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Tunnel      198.51.100.2 to vpn.example.com
+  Network     example-wifi, new
+  Backup      board.bin, readable only by you
+
+              The board cannot write to its flash.
+
+              It connects only when this works. If it does not, use
+              another board.
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  erase  ░ ░ ░ ░ ░ ░
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · ·
+  Slot B    done   █ █ █ █ █ █ █ █ █ █ █ █ █ · · · · · · · · · · · · · · · · ·
+
+   Esc  quit
+
+==== network, wireguard, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+
+              Which network should the board use?
+
+              Keep         Stays on example-wifi.
+                           It keeps its key and its tunnel.
+              Start over   Erases all settings on the board.
+                           The peer needs its new public key.
+
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  keep   ▓ · · · · ·
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  choose    ↑↓  move    Esc  back
+
+==== silent peer, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Network     example-wifi, already on the board
+  Backup      none
+
+              The peer does not answer yet.
+
+              PublicKey    <public key>
+
+              Check that the peer is reachable and knows this key.
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  keep   ▓ · · · · ·
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   c  copy the key    Esc  quit
+
+==== tunnel file, again, 80x24
+
+  Portsprout
+
+  Board       ESP32-C3 revision 0.4, 4 MB flash
+  Firmware    WireGuard, build 8e40b316
+  Network     example-wifi, already on the board
+  Backup      none
+
+              Which tunnel should the board use?
+
+              File
+
+              The board starts over for this and gets a new public key.
+
+
+
+
+  Startup   write  ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ░
+  Settings  keep   ▓ · · · · ·
+  Slot A    old    ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ ▓ · · · · · · · · · · · · · · · · ·
+  Slot B    write  ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ ░ · · · · · · · · · · · · · · · · ·
+
+   Enter  check    Esc  quit
+

@@ -25,18 +25,24 @@ struct Age {
     version: String,
     /// Images from before the security version was introduced have none.
     security: Option<u32>,
+    /// With which options the image was built. They came later.
+    options: Option<u32>,
 }
 
 impl Age {
-    /// `start`: at least [`START`] bytes of an application. The security version follows
-    /// the descriptor, see `firmware/air/main/update.c`.
+    /// `start`: at least [`START`] bytes of an application. The security version and the
+    /// options follow the descriptor, see `firmware/air/main/update.c`.
     fn read(start: &[u8]) -> Self {
         let version = start[48..80].split(|&b| b == 0).next().unwrap_or_default();
-        let (mark, number) = start[DESCRIPTOR_END..DESCRIPTOR_END + 8].split_at(4);
-        let number = u32::from_le_bytes(number.try_into().unwrap());
+        let after = |magic: &[u8], at: usize| {
+            let (mark, number) = start[at..at + 8].split_at(4);
+            (mark == magic).then(|| u32::from_le_bytes(number.try_into().unwrap()))
+        };
+        let security = after(b"PSPR", DESCRIPTOR_END);
         Self {
             version: printable(version),
-            security: (mark == b"PSPR").then_some(number),
+            security,
+            options: security.and(after(b"PSPO", DESCRIPTOR_END + 8)),
         }
     }
 
@@ -130,6 +136,9 @@ impl Installer {
         line!(out, "build {}", release.build);
         line!(out, "size {}", release.size());
         age.tell(&mut out);
+        if let Some(options) = age.options {
+            line!(out, "options {options}");
+        }
         self.releases.push((release, age));
         out
     }

@@ -15,10 +15,14 @@ import unittest
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
 import boards  # noqa: E402
+import build as page_build  # noqa: E402
 import chrome  # noqa: E402
 import serve  # noqa: E402
 
-SPROUT = HERE.parent.parent.parent / "tools" / "sprout"
+TOOLS = HERE.parent.parent.parent / "tools"
+SPROUT = TOOLS / "sprout"
+# release.py and sprout read them in their tests too.
+EXAMPLES = TOOLS / "release" / "examples"
 SSID, PASSWORD = "Example Home", "not a secret"
 SLOT, OTHER_SLOT, SETTINGS = 0x20000, 0x200000, 0x9000
 KEYS = [base64.b64encode(bytes([n]) * 32).decode() for n in (1, 2)]
@@ -64,17 +68,18 @@ def build(place, *folders):
     return place
 
 
-def release(version, security, date):
+def release(version, security, date, options=8):
     """A folder with the files of an invented release."""
     place = folder / f"release-{version}"
     made = folder / f"made-{version}"
     number = int(hashlib.sha256(version.encode()).hexdigest()[:8], 16)
     subprocess.run([program, "images", made, f"version={version}", f"age={security}",
-                    f"build={number}"], check=True)
+                    f"options={options}", f"build={number}"], check=True)
     place.mkdir()
     images = []
     for name in ("portsprout_air", "portsprout_air_wireguard"):
-        about = {"service": name, "build": f"{number:08x}", "security": security}
+        about = {"service": name, "build": f"{number:08x}", "security": security,
+                 "options": options}
         for part, path in (("image", f"{name}.bin"), ("bootloader", "bootloader/bootloader.bin"),
                            ("table", "partition_table/partition-table.bin")):
             data = (made / name / path).read_bytes()
@@ -780,22 +785,54 @@ class Versions(Case):
 
     def test_the_order_of_versions(self):
         page = self.open()
-        order = ["0.1.0-alpha", "0.1.0-alpha.1", "0.1.0-alpha.beta", "0.1.0-beta.2",
-                 "0.1.0-beta.11", "0.1.0-rc-1.1", "0.1.0", "0.2.0", "0.10.0", "1.0.0"]
-        got = page.run(f"""import('./images.js').then(({{ compare }}) => {{
-            const all = {json.dumps(order)};
-            return all.map((a) => all.map((b) => Math.sign(compare(a, b))));
-        }})""")
-        size = range(len(order))
-        self.assertEqual(got, [[(a > b) - (a < b) for b in size] for a in size])
-        import build as page_build
-        self.assertEqual(sorted(order[::-1], key=page_build.order), order)
+        examples = json.loads((EXAMPLES / "versions.json").read_text())["releases"]
+        for order in (examples, [
+                "0.1.0-alpha", "0.1.0-alpha.1", "0.1.0-alpha.beta", "0.1.0-beta.2",
+                "0.1.0-beta.11", "0.1.0-rc-1.1", "0.1.0", "0.2.0", "0.10.0",
+                "1.0.0-9007199254740992", "1.0.0-9007199254740993", "1.0.0"]):
+            got = page.run(f"""import('./images.js').then(({{ compare }}) => {{
+                const all = {json.dumps(order)};
+                return all.map((a) => all.map((b) => Math.sign(compare(a, b))));
+            }})""")
+            size = range(len(order))
+            self.assertEqual(got, [[(a > b) - (a < b) for b in size] for a in size])
+            self.assertEqual(sorted(order[::-1], key=page_build.order), order)
+
+    def test_which_versions_are_releases(self):
+        examples = json.loads((EXAMPLES / "versions.json").read_text())
+        page = self.open()
+        for kind, versions in examples.items():
+            right = [kind == "releases"] * len(versions)
+            self.assertEqual(page.run(f"""import('./images.js').then(({{ isRelease }}) =>
+                {json.dumps(versions)}.map((v) => isRelease(v)))"""), right, versions)
+            self.assertEqual([page_build.is_release(v) for v in versions], right, versions)
+
+    def test_the_example_of_a_release(self):
+        example = page_build.description(EXAMPLES / "release.json")
+        place = self.copy_of_the_site()
+        (place / "releases.json").write_text(json.dumps(
+            {"format": 1, "releases": [example], "local": []}))
+        page = self.open(place=place)
+        got = page.run("""(async () => {
+            const [{ list }, { Rules }] = await Promise.all(
+                [import('./images.js'), import('./rules.js')]);
+            return list(await Rules.load(await (await fetch('rules.wasm')).arrayBuffer()));
+        })()""")
+        self.assertEqual(len(got), 2)
+        for image, said in zip(got, example["images"]):
+            self.assertEqual(
+                [image[k] for k in ("project", "build", "security", "version", "date", "notes")],
+                [*(said[k] for k in ("service", "build", "security")),
+                 *(example[k] for k in ("version", "date", "notes"))])
+            self.assertEqual(image["files"], [
+                {"path": f"images/0.2.0/{said[part]['file']}", "size": said[part]["size"],
+                 "sha256": said[part]["sha256"]} for part in ("bootloader", "table", "image")])
 
 
 class Build(unittest.TestCase):
-    def refused(self, reason, change):
+    def refused(self, reason, change, version="0.1.0"):
         place = pathlib.Path(tempfile.mkdtemp(dir=folder))
-        shutil.copytree(folder / "release-0.1.0", place / "release")
+        shutil.copytree(folder / f"release-{version}", place / "release")
         about = json.loads((place / "release" / "release.json").read_text())
         change(about, place / "release")
         (place / "release" / "release.json").write_text(json.dumps(about))
@@ -811,6 +848,11 @@ class Build(unittest.TestCase):
         for reason, change in [
             ("format 2", lambda a, _: a.update(format=2)),
             ("no version of a release", lambda a, _: a.update(version="0.1.0-dev")),
+            ("no version of a release", lambda a, _: a.update(version="0.1.0-rc.1-dev")),
+            ("another form", lambda a, _: a.update(date="20270115")),
+            ("does not say how", lambda a, _: a["images"][0].pop("options")),
+            ("an option that no release", lambda a, _: a["images"][0].update(options=9)),
+            ("not what its release.json says", lambda a, _: a["images"][0].update(options=0)),
             ("not what its release.json says", lambda a, _: a.update(version="0.1.1")),
             ("not what its release.json says", lambda a, _: a["images"][0].update(security=2)),
             ("not what its release.json says", lambda a, _: a["images"][0].update(build="0" * 8)),
@@ -819,6 +861,13 @@ class Build(unittest.TestCase):
         ]:
             with self.subTest(reason):
                 self.refused(reason, change)
+
+    def test_an_image_with_an_option_that_belongs_to_one_owner(self):
+        release("0.1.1", 1, "2026-11-03", options=9)
+        self.refused("an option that no release", lambda *_: None, "0.1.1")
+        # It does not help to say something else.
+        self.refused("not what its release.json says",
+                     lambda a, _: [i.update(options=8) for i in a["images"]], "0.1.1")
 
 
 class Refusals(Case):

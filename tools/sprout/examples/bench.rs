@@ -4,8 +4,8 @@
 //!     cargo run --example bench -- blank|tailscale|wireguard|other [NAME=VALUE ...]
 //!
 //! The first form writes an invented image of each service as a build folder. The second
-//! one prints the port of a board. `version`, `age` (the security version) and `build`
-//! describe the program. `chip`, `security`, `signal` and `block`, the milliseconds that a
+//! one prints the port of a board. `version`, `age` (the security version), `options` and
+//! `build` describe the program. `chip`, `security`, `signal` and `block`, the milliseconds that a
 //! block takes, change the behaviour of the board. Each line on the standard input names a
 //! file that gets a copy of the flash. An empty line on the output says that it is written.
 #[path = "../tests/board/mod.rs"]
@@ -26,7 +26,7 @@ impl Arguments {
         self.0.iter().find_map(value).unwrap_or(default)
     }
 
-    /// An image with the version and the security version of the arguments.
+    /// An image with the version, the security version and the options of the arguments.
     fn image(&self, project: &str, size: usize) -> Vec<u8> {
         let build: u32 = self.get("build", 0x0123_4567);
         let version: String = self.get("version", "0.1.0".into());
@@ -35,6 +35,8 @@ impl Arguments {
         put(&mut b, 48, version.as_bytes());
         put(&mut b, 288, b"PSPR");
         put(&mut b, 292, &self.get("age", 1u32).to_le_bytes());
+        put(&mut b, 296, b"PSPO");
+        put(&mut b, 300, &self.get("options", 0u32).to_le_bytes());
         let hash = Sha256::digest(&b[..end]);
         put(&mut b, end, &hash);
         b

@@ -18,7 +18,11 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPOSITORY = HERE.parent.parent
 TARGET = "wasm32-unknown-unknown"
 MARK = "    <!-- drawing -->\n"
-VERSION = re.compile(r"(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?")
+NUMBER = r"(?:0|[1-9]\d*)"
+IDENTIFIER = rf"(?:{NUMBER}|\d*[A-Za-z-][0-9A-Za-z-]*)"
+VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(-{IDENTIFIER}(\.{IDENTIFIER})*)?", re.A)
+# The ability to store a route. The others belong to one owner, see firmware/air/main/update.c.
+ALLOWED = 8
 ESPTOOL_SHA256 = "c2e3f3797d9f4f7b070d089ed7f9b07fa0caf87ab50cf284ea9aeeac40efca3d"
 FONTS = {
     "SpaceGrotesk_400Regular.ttf": "sans.ttf",
@@ -86,6 +90,13 @@ def shared():
     }
 
 
+def is_release(version):
+    """A build from a working tree has "dev" in its version. The image has room for 31
+    characters. tools/release/examples/versions.json has examples."""
+    return bool(VERSION.fullmatch(version)) and len(version) < 32 \
+        and "dev" not in re.split(r"[.-]", version)
+
+
 def order(version):
     """The precedence of Semantic Versioning."""
     numbers, _, more = version.partition("-")
@@ -98,33 +109,47 @@ def check(paths):
     answer = cargo("run", "--quiet", "--locked", "--example", "check", "--", *map(str, paths),
                    stdout=subprocess.PIPE, text=True).stdout
     said = dict(line.partition(" ")[::2] for line in answer.splitlines())
-    security = said.get("security")
-    return said["project"], said["build"], said["version"], security and int(security)
+    security, options = (int(said[k]) if k in said else None for k in ("security", "options"))
+    return said["project"], said["build"], said["version"], security, options
+
+
+def description(path):
+    """A release.json as tools/release writes it. Members that are not known here stay."""
+    about = json.loads(path.read_text())
+    if about.get("format") != 1:
+        sys.exit(f"error: {path} has format {about.get('format')}, which is not known here")
+    if not is_release(about["version"]):
+        sys.exit(f"error: {path} has no version of a release")
+    if datetime.date.fromisoformat(about["date"]).isoformat() != about["date"]:
+        sys.exit(f"error: {path} has a date in another form than 2027-02-20")
+    for image in about["images"]:
+        if type(image.get("security")) is not int or type(image.get("options")) is not int:
+            sys.exit(f"error: {path} does not say how an image was built")
+        if image["options"] & ~ALLOWED:
+            sys.exit(f"error: {path} has an image with an option that no release may have")
+        for part in ("bootloader", "table", "image"):
+            if not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9._-]*", image[part]["file"]):
+                sys.exit(f"error: {path} names a file outside of its folder")
+    return about
 
 
 def release(folder):
     """The description of a release and the files that it names."""
-    about = json.loads((folder / "release.json").read_text())
-    if about.get("format") != 1:
-        sys.exit(f"error: {folder} has format {about.get('format')}, which is not known here")
+    about = description(folder / "release.json")
     version = about["version"]
-    if not VERSION.fullmatch(version) or version.endswith("-dev"):
-        sys.exit(f"error: {folder} has no version of a release")
-    datetime.date.fromisoformat(about["date"])
     # Whoever passes on the images also has to pass on these.
     files = {f"images/{version}/NOTICES.txt": (folder / "NOTICES.txt").read_bytes()}
     for image in about["images"]:
         paths = []
         for part in ("bootloader", "table", "image"):
             name, size, checksum = (image[part][key] for key in ("file", "size", "sha256"))
-            if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
-                sys.exit(f"error: {folder} names a file outside of it")
             data = (folder / name).read_bytes()
             if (len(data), sha256(data)) != (size, checksum):
                 sys.exit(f"error: {folder / name} is not the file of its release.json")
             files[f"images/{version}/{name}"] = data
             paths.append(folder / name)
-        if check(paths) != (image["service"], image["build"], version, image["security"]):
+        said = image["service"], image["build"], version, image["security"], image["options"]
+        if check(paths) != said:
             sys.exit(f"error: {paths[-1]} is not what its release.json says")
     return about, files
 
@@ -139,7 +164,7 @@ def image(folder):
         "table": folder / "partition_table" / "partition-table.bin",
         "image": images[0],
     }
-    service, build, _, security = check(paths.values())
+    service, build, _, security, _ = check(paths.values())
     about, files = {"service": service, "build": build, "security": security}, {}
     for part, path in paths.items():
         data = path.read_bytes()

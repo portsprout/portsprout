@@ -2,9 +2,13 @@
 // it is chosen. build.py writes the list.
 const LIST = 'releases.json';
 const FORMAT = 1;
-const FILE = /^[\w.-]+$/;
+const FILE = /^[\w-][\w.-]*$/;
+const NUMBER = '(?:0|[1-9]\\d*)';
+const IDENTIFIER = `(?:${NUMBER}|\\d*[A-Za-z-][0-9A-Za-z-]*)`;
 /** Semantic Versioning without build metadata. */
-const VERSION = /^(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$/;
+const VERSION = new RegExp(
+  `^${NUMBER}(?:\\.${NUMBER}){2}(?:-${IDENTIFIER}(?:\\.${IDENTIFIER})*)?$`,
+);
 
 /** `kind`: none, offline, damaged or unknown, which is a format of a newer page. */
 export class ImageProblem extends Error {
@@ -14,8 +18,10 @@ export class ImageProblem extends Error {
   }
 }
 
-/** The number of a release. A build from a working tree ends with -dev and has none. */
-export const isRelease = (version) => VERSION.test(version) && !version.endsWith('-dev');
+/** The number of a release. A build from a working tree has "dev" in it. The image has room
+ *  for 31 characters. tools/release/examples/versions.json has examples. */
+export const isRelease = (version) => VERSION.test(version) && version.length < 32
+  && !version.split(/[.-]/).includes('dev');
 
 /** The precedence of Semantic Versioning, negative if `a` is older. */
 export function compare(a, b) {
@@ -25,7 +31,7 @@ export function compare(a, b) {
   });
   const one = (x, y) => {
     const [n, m] = [x, y].map((v) => /^\d+$/.test(v));
-    if (n && m) return Number(x) - Number(y);
+    if (n && m) return Number(BigInt(x) - BigInt(y));
     if (n !== m) return n ? -1 : 1;
     return x < y ? -1 : Number(x > y);
   };

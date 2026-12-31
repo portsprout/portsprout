@@ -94,6 +94,17 @@ fn the_services_are_those_of_sprout() {
 }
 
 #[test]
+fn an_image_says_its_options() {
+    let mut b = image("portsprout_air");
+    b[296..304].copy_from_slice(b"PSPO\x09\0\0\0");
+    let end = b.len() - 32;
+    let hash = Sha256::digest(&b[..end]);
+    b[end..].copy_from_slice(&hash);
+    let said = Installer::default().release(&image("bootloader"), &table(), &b);
+    assert!(said.ends_with("security 1\noptions 9\n"), "{said}");
+}
+
+#[test]
 fn files_that_must_not_be_written_are_refused() {
     let mut i = Installer::default();
     let (boot, table) = (image("bootloader"), table());

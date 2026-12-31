@@ -40,7 +40,8 @@ or empty folder. Each of the others is one of these:
 
 Without them the page says that it has nothing to install. The build refuses an image that
 sprout would refuse, and a release whose files differ from its `release.json` or say
-something else about themselves.
+something else about themselves. It also refuses a release with an image that has an option
+of one owner, such as a built-in route. Only the ability to store a route is allowed.
 
 A release brings the notices of its components. For a local build the page gets the
 [list of components](../../firmware/air/THIRD_PARTY.md) and not the license texts that it
@@ -51,6 +52,12 @@ names. Do not publish a page with a local build.
 `releases.json` holds `format`, `releases` with the contents of each `release.json`, the
 newest first, and `local` with the images of local builds. The files are in
 `images/<version>/` and `images/local/`.
+
+A version is that of a release if it follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html) without build metadata, has at most
+31 characters and does not contain the identifier `dev`, as in `0.2.0-rc.1-dev`. The tests
+of the page and of its build read the [examples](../../tools/release/examples) of the release
+format.
 
 The page proposes the newest version without a suffix. Older versions and pre-releases are
 behind "Choose another version". Before anything is written, the page loads the bootloader,

@@ -107,7 +107,18 @@ fn services_are_added_changed_and_removed() {
     let on: Vec<_> = lines(&now).into_iter().map(|l| l.1).collect();
     assert_eq!(on, [false, false, true]);
 
+    change(&r, Edit::On).unwrap();
+    change(&r, Edit::Enable(names(&["wiki"]))).unwrap();
+    let now = change(&r, Edit::Off).unwrap();
+    assert!(lines(&now).iter().all(|l| !l.1));
+    let now = change(&r, Edit::Enable(names(&["22"]))).unwrap();
+    let on: Vec<_> = lines(&now).into_iter().map(|l| l.1).collect();
+    assert_eq!(on, [false, false, true]);
+
     // One host only, so another one takes its place.
+    let plan = Plan::new(allow(OTHER, &["80"]), &now).unwrap();
+    assert_eq!(plan.replaced, Some(HOST));
+    assert!(plan.question("cabin").join("\n").contains("are removed"));
     let now = change(&r, allow(OTHER, &["80"])).unwrap();
     assert_eq!(now.route.as_ref().unwrap().host, OTHER);
     assert_eq!(lines(&now), [("  tcp 80".to_owned(), true)]);
@@ -192,9 +203,24 @@ fn another_network_needs_a_decision() {
             .join("\n")
             .contains("the network example-wifi.")
     );
+    // The permission to share a router does not move to another network.
+    let mut router = now.clone();
+    router.route.as_mut().unwrap().router = true;
+    let on = Plan::new(Edit::On, &router).unwrap();
+    assert!(!on.route.unwrap().router);
+    let again = Edit::Allow {
+        host: HOST,
+        services: Vec::new(),
+        router: true,
+    };
+    let again = Plan::new(again, &router).unwrap();
+    assert!(again.warnings()[0].contains("others reach its settings"));
     // The board moved between the question and the answer.
     here("example-wifi", ELSEWHERE);
     assert!(access::send(&r, &plan).is_err());
+    // A name cannot turn the direction of the text around it.
+    let now = here("cabin\u{202e}", ELSEWHERE);
+    assert!(now.summary().contains("cabin?"), "{}", now.summary());
     // No network, or a router that is not known yet
     for (name, router) in [("", [0; 6]), ("example-wifi", [0; 6])] {
         let now = here(name, router);
@@ -286,6 +312,7 @@ fn verifying_needs_evidence() {
     change(&r, allow(HOST, &["443=Web", "udp:53"])).unwrap();
     // What happens to an attempt on the shared port and on the other one: whether it is
     // connected, and which counters rise.
+    let tunnel = std::cell::Cell::new(true);
     let verify = |shared: (bool, &[usize]), other: (bool, &[usize])| {
         let reach = |a: SocketAddrV4| {
             assert_eq!(*a.ip(), HOST);
@@ -295,7 +322,7 @@ fn verifying_needs_evidence() {
                 board.route.as_mut().unwrap().counters[at] += 1;
             }
             match connected {
-                true => Ok(()),
+                true => Ok(tunnel.get()),
                 false => Err(std::io::ErrorKind::TimedOut.into()),
             }
         };
@@ -312,6 +339,10 @@ fn verifying_needs_evidence() {
     assert_eq!(verify((false, &[9]), (false, &[7])), (no, yes));
     // On the same LAN both ports are reached without the board.
     assert_eq!(verify((true, &[]), (true, &[])), (None, None));
+    // Somebody else uses the port through the board meanwhile.
+    tunnel.set(false);
+    assert_eq!(verify((true, &[0, 1]), (true, &[])), (None, None));
+    tunnel.set(true);
     // Nothing arrives.
     assert_eq!(verify((false, &[]), (false, &[])), (no, None));
     // Somebody else uses the board at the same time.
@@ -362,8 +393,14 @@ fn the_command() {
     // Taking away needs no question.
     let (ok, text) = sprout(&["disable", "web"]);
     assert!(ok && text.contains("(turned off)"), "{text}");
+    let (ok, text) = sprout(&["clear"]);
+    assert!(!ok && text.contains("needs --yes"), "{text}");
     let (ok, _) = sprout(&["clear", "--yes"]);
     assert!(ok);
+    let (ok, _) = sprout(&["allow", &host, "443=Web", "--yes"]);
+    assert!(ok);
+    let (ok, text) = sprout(&["remove", "web"]);
+    assert!(ok && text.contains("Nothing on the network"), "{text}");
     assert_eq!(
         board.lock().unwrap().route.as_ref().unwrap().record.len(),
         4

@@ -1,8 +1,7 @@
 //! The commands for a board that is reached over the network.
 use std::io::{self, IsTerminal, Read, Write, stdin, stdout};
-use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream};
+use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
@@ -513,7 +512,7 @@ fn share(board: &Remote, name: &str, edit: Option<Edit>, consent: Consent) -> Re
         return Ok(());
     };
     let plan = Plan::new(edit, &now)?;
-    if plan.opens || plan.route.is_none() {
+    if plan.asks {
         for line in plan.question(name) {
             println!("{line}");
         }
@@ -549,10 +548,7 @@ fn agrees() -> Result<bool, String> {
 }
 
 fn verify(board: &Remote) -> Result<(), String> {
-    let reach = |a: SocketAddrV4| {
-        TcpStream::connect_timeout(&SocketAddr::V4(a), Duration::from_secs(5)).map(drop)
-    };
-    let found = access::verify(board, reach)?;
+    let found = access::verify(board, |a| board.reach(a))?;
     for f in &found {
         let word = match f.good {
             Some(true) => "as expected",

@@ -11,11 +11,11 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
-use sprout::app::{App, Block, Effect, Key, Light, View};
+use sprout::app::{App, Block, Effect, Key, Stage, View};
 use sprout::device::{Fault, Port};
 use sprout::link::{Link, Report};
 use sprout::secret::Secret;
-use sprout::ui::{self, Palette};
+use sprout::ui::{self, Palette, Theme};
 use sprout::wireguard::base64;
 use sprout::work::{News, Task};
 
@@ -145,9 +145,20 @@ fn tunnelled(signal: i8) -> News {
     })
 }
 
-fn render(view: &View, size: (u16, u16), palette: Palette, seconds: f32) -> Buffer {
+fn render(view: &View, size: (u16, u16), palette: Palette) -> Buffer {
+    themed(
+        view,
+        size,
+        Theme {
+            palette,
+            light: false,
+        },
+    )
+}
+
+fn themed(view: &View, size: (u16, u16), theme: Theme) -> Buffer {
     let mut t = Terminal::new(TestBackend::new(size.0, size.1)).unwrap();
-    t.draw(|f| ui::draw(f, view, palette, seconds)).unwrap();
+    t.draw(|f| ui::draw(f, view, theme)).unwrap();
     t.backend().buffer().clone()
 }
 
@@ -324,12 +335,12 @@ const LARGE: [&str; 6] = [
 fn every_screen_looks_as_expected() {
     let mut text = String::new();
     for (name, view) in screens() {
-        for (size, layout) in [((80, 24), "80x24"), ((110, 35), "110x35")] {
+        for (size, layout) in [((80, 24), "80x24"), ((100, 30), "100x30")] {
             if size.0 > 80 && !LARGE.contains(&name) {
                 continue;
             }
             writeln!(text, "==== {name}, {layout}").unwrap();
-            for line in lines(&render(&view, size, Palette::None, 0.0)) {
+            for line in lines(&render(&view, size, Palette::None)) {
                 // The file holds nothing that looks like a key.
                 let line = line.replace(&base64(&[5; 32]), &format!("{:44}", "<public key>"));
                 writeln!(text, "{}", line.trim_end()).unwrap();
@@ -351,11 +362,11 @@ fn every_screen_looks_as_expected() {
 #[test]
 fn nothing_is_cut_or_painted_over() {
     for (name, view) in screens() {
-        for (size, end, keys) in [((80, 24), 17, 22), ((110, 35), 27, 27)] {
-            let got = lines(&render(&view, size, Palette::Indexed, 0.0));
+        for (size, end, keys) in [((80, 24), 17, 22), ((100, 30), 21, 28)] {
+            let got = lines(&render(&view, size, Palette::Indexed));
             assert!(got[end - 1].is_empty(), "{name}: {}", got[end - 1]);
             for (key, what) in &view.keys {
-                let cap = format!(" {key}  {what}");
+                let cap = format!("{key} {what}");
                 assert!(got[keys].contains(&cap), "{name}: {cap}");
             }
             let last = view.body.iter().rev().find_map(|b| match b {
@@ -371,7 +382,7 @@ fn nothing_is_cut_or_painted_over() {
 #[test]
 fn a_small_window_says_what_it_needs() {
     for size in [(79, 24), (80, 23), (20, 5), (3, 1), (1, 1)] {
-        let b = render(&Session::new().view(), size, Palette::Full, 0.0);
+        let b = render(&Session::new().view(), size, Palette::Full);
         let text = lines(&b).join(" ");
         if size.0 > 70 {
             assert!(text.contains("sprout needs 80 x 24."), "{text}");
@@ -380,31 +391,52 @@ fn a_small_window_says_what_it_needs() {
 }
 
 #[test]
-fn a_larger_window_centres_the_same_picture() {
+fn a_larger_window_keeps_everything_in_its_place() {
     let view = Session::review().view();
-    let small = render(&view, (110, 35), Palette::Full, 0.0);
-    let large = render(&view, (130, 45), Palette::Full, 0.0);
-    for y in 0..35 {
-        for x in 0..110 {
-            assert_eq!(small[(x, y)], large[(x + 10, y + 5)]);
+    let small = render(&view, (100, 30), Palette::Full);
+    let large = render(&view, (160, 50), Palette::Full);
+    for y in 2..28 {
+        for x in 0..100 {
+            assert_eq!(small[(x, y)], large[(x, y)]);
         }
     }
-    assert_eq!(large[(0, 0)].bg, Color::Rgb(0x19, 0x15, 0x29));
+    let (small, large) = (lines(&small), lines(&large));
+    assert_eq!(small[28], large[48]);
+}
+
+/// The background is that of the terminal, except below selected text, which then
+/// has a colour of its own.
+#[test]
+fn no_text_depends_on_the_guess_of_the_background() {
+    for (name, view) in screens() {
+        for palette in [Palette::Full, Palette::Indexed, Palette::Named] {
+            for light in [false, true] {
+                for cell in &themed(&view, (100, 30), Theme { palette, light }).content {
+                    let own = cell.bg != Color::Reset;
+                    assert!(!own || cell.fg != Color::Reset, "{name}, {palette:?}");
+                }
+            }
+        }
+    }
 }
 
 #[test]
 fn a_colourless_terminal_gets_no_colours() {
     for (name, view) in screens() {
-        for size in [(80, 24), (110, 35)] {
-            for cell in &render(&view, size, Palette::None, 0.0).content {
+        for size in [(80, 24), (100, 30)] {
+            for cell in &render(&view, size, Palette::None).content {
                 assert_eq!((cell.fg, cell.bg), (Color::Reset, Color::Reset), "{name}");
             }
         }
     }
     // Selection and map remain visible.
     let view = Session::with(blank_flash()).view();
-    let b = render(&view, (80, 24), Palette::None, 0.0);
-    let marked = |c: &ratatui::buffer::Cell| c.modifier.contains(Modifier::REVERSED);
+    let b = render(&view, (80, 24), Palette::None);
+    let line = lines(&b).into_iter().find(|l| l.contains('›')).unwrap();
+    assert!(line.contains("Tailscale"));
+    let field = Session::with(blank_flash()).enter().view();
+    let b = render(&field, (80, 24), Palette::None);
+    let marked = |c: &ratatui::buffer::Cell| c.modifier.contains(Modifier::UNDERLINED);
     assert!(b.content.iter().any(marked));
 }
 
@@ -427,26 +459,81 @@ fn the_number_of_colours_follows_the_environment() {
 }
 
 #[test]
-fn the_light_shows_the_state() {
-    let light = |view: &View, seconds| {
-        let b = render(view, (110, 35), Palette::Full, seconds);
-        match b[(19, 18)].bg {
-            Color::Rgb(_, g, _) => g,
-            other => panic!("{other:?}"),
-        }
+fn the_steps_show_the_way() {
+    let now = |s: &Session| {
+        let steps = s.view().steps;
+        let at = steps.iter().position(|s| s.stage == Stage::Now).unwrap();
+        let done = steps.iter().filter(|s| s.stage == Stage::Done);
+        (steps[at].name, done.map(|s| s.name).collect::<Vec<_>>())
     };
     let mut s = Session::new();
-    let off = light(&s.view(), 0.0);
-    s = Session::review();
-    let steady = light(&s.view(), 0.0);
-    assert_eq!(steady, light(&s.view(), 0.4));
+    assert_eq!(now(&s), ("Board", vec![]));
+    s = Session::with(blank_flash());
+    assert_eq!(now(&s), ("VPN", vec!["Board"]));
     s.enter();
-    assert_eq!(s.view().light, Light::Pulse);
-    let (low, high) = (light(&s.view(), 0.0), light(&s.view(), 0.5));
-    assert_eq!(low, steady);
-    s.news(News::Finished(Ok(()))).news(online(-50));
-    assert_eq!(light(&s.view(), 0.0), high);
-    assert!(high > steady && off != steady);
+    assert_eq!(now(&s), ("Wi-Fi", vec!["Board", "VPN"]));
+    s.wifi("example-wifi").enter();
+    assert_eq!(now(&s).0, "Install");
+    s.news(News::Finished(Ok(())));
+    assert_eq!(
+        now(&s),
+        ("Connect", vec!["Board", "VPN", "Wi-Fi", "Install"])
+    );
+    // The firmware stays installed while the passphrase is corrected.
+    s.news(News::Heard(Report::WifiDown(15)))
+        .key(Key::Char('w'));
+    assert_eq!(now(&s), ("Wi-Fi", vec!["Board", "VPN", "Install"]));
+    s.text("not a secret").enter().enter().news(online(-60));
+    assert_eq!(now(&s).0, "Done");
+}
+
+/// A picture of the window may be shared.
+#[test]
+fn privacy_hides_what_identifies_the_user() {
+    let name = "example-wifi";
+    let mut s = Session::with(blank_flash());
+    s.key(Key::Char('p')).enter().text(name).enter();
+    // In a field the same key is a letter.
+    s.text("password1").enter().text("100.64.0.15").enter();
+    let hidden = |s: &Session| {
+        let all = render(&s.view(), (100, 30), Palette::None);
+        let all = lines(&all).join("\n");
+        assert!(all.contains("Privacy on"));
+        for text in [name, "100.64.", "192.0.2", "login.example", "example.com"] {
+            assert!(!all.contains(text), "{text} in {all}");
+        }
+    };
+    hidden(&s);
+    s.enter().news(News::Finished(Ok(())));
+    assert_eq!(network_of(&s).passphrase.bytes(), b"password1");
+    for report in [
+        Report::Waiting,
+        Report::WifiDown(15),
+        Report::Connecting,
+        Report::Login(Link(URL.into())),
+    ] {
+        s.news(News::Heard(report));
+        hidden(&s);
+    }
+    // The link still works.
+    s.key(Key::Char('o'));
+    assert!(matches!(&s.effects[..], [Effect::Browse(l)] if l.0 == URL));
+    s.news(online(-60));
+    hidden(&s);
+    s.key(Key::Char('p'));
+    assert!(s.body().contains("192.0.2.17"));
+
+    let mut s = Session::with(wireguard_flash([1; 4]));
+    s.key(Key::Char('p')).down().enter();
+    hidden(&s);
+    s.down().enter().tunnel().wifi(name);
+    s.down().enter();
+    hidden(&s);
+    s.enter().news(News::Finished(Ok(())));
+    s.news(News::Heard(Report::Connecting));
+    s.news(News::Heard(Report::PublicKey([5; 32])));
+    hidden(&s);
+    assert!(!s.body().contains(&base64(&[5; 32])) && !s.body().contains("198.51.100"));
 }
 
 #[test]
@@ -572,14 +659,16 @@ fn escape_goes_back_through_the_answers_and_keeps_them() {
         titles,
         [
             "Save a backup of the flash first?",
-            "Which Wi-Fi should the board join?",
-            "Which service should the board run?"
+            "Which Wi-Fi should the board use?",
+            "How do you want to reach the board?"
         ]
     );
     s.enter().enter().enter().enter().enter();
     assert_eq!(s.title(), "Write Tailscale to slot A?");
-    assert!(format!("{:?}", s.view().receipt).contains("example-wifi, new"));
+    assert!(s.body().contains("example-wifi, new"));
     s.esc().esc().esc().esc();
+    assert!(s.effects.is_empty());
+    s.key(Key::Char('q'));
     assert!(matches!(s.effects[..], [Effect::Quit]));
 }
 
@@ -603,7 +692,7 @@ fn writing_stops_only_after_a_confirmation() {
     assert_eq!(s.title(), "Writing the startup area.");
     s.esc();
     assert_eq!(s.title(), "Writing the startup area.");
-    assert!(s.view().keys.is_empty());
+    assert_eq!(s.view().keys, [("p", "privacy")]);
 
     let mut s = Session::review();
     s.enter().news(News::Written(3));
@@ -748,7 +837,7 @@ fn long_input_fits_and_is_bounded() {
     s.text("192.0.2.1").enter();
     assert!(s.body().contains("This is not a tailnet address."));
     s.key(Key::Clear).text("100.64.0.15").enter();
-    let b = render(&s.view(), (80, 24), Palette::None, 0.0);
+    let b = render(&s.view(), (80, 24), Palette::None);
     assert!(
         lines(&b)
             .iter()
@@ -758,7 +847,7 @@ fn long_input_fits_and_is_bounded() {
     let mut s = Session::with(foreign_flash());
     let path = format!("/{}board.bin", "a-long-folder/".repeat(20));
     s.enter().wifi(long).enter().key(Key::Clear).text(&path);
-    let b = render(&s.view(), (80, 24), Palette::None, 0.0);
+    let b = render(&s.view(), (80, 24), Palette::None);
     assert!(
         lines(&b)
             .iter()
@@ -771,7 +860,7 @@ fn the_passphrase_never_appears() {
     let mut s = Session::with(foreign_flash());
     s.enter().text("example-wifi").enter().text("not a secret");
     let text = |s: &Session| {
-        let b = render(&s.view(), (110, 35), Palette::None, 0.0);
+        let b = render(&s.view(), (100, 30), Palette::None);
         lines(&b).join("\n") + &format!("{:?}", s.effects)
     };
     assert!(!text(&s).contains("not a secret"));
@@ -797,7 +886,7 @@ fn the_log_holds_neither_link_nor_address() {
 
 /// Everything that a user, a log or a crash report could show.
 fn everything(s: &Session) -> String {
-    let b = render(&s.view(), (110, 35), Palette::None, 0.0);
+    let b = render(&s.view(), (100, 30), Palette::None);
     lines(&b).join("\n") + &format!("{:?} {:?}", s.view(), s.effects)
 }
 
@@ -860,7 +949,7 @@ fn the_other_service_gives_up_its_settings_only_with_consent() {
     assert_eq!(s.words()[1], "keep");
     // The first choice leads back.
     s.enter();
-    assert_eq!(s.title(), "Which service should the board run?");
+    assert_eq!(s.title(), "How do you want to reach the board?");
     s.enter().down();
     assert_eq!(s.words()[1], "erase");
     // The network belongs to the other service as well.
@@ -885,7 +974,7 @@ fn the_other_service_gives_up_its_settings_only_with_consent() {
     // Going back and choosing the service of the board erases nothing.
     let mut s = Session::with(wireguard_flash([1; 4]));
     s.enter().down().enter();
-    assert_eq!(s.title(), "Which Wi-Fi should the board join?");
+    assert_eq!(s.title(), "Which Wi-Fi should the board use?");
     s.esc().esc().down().enter().enter().enter();
     assert_eq!(s.title(), "Write WireGuard to slot B?");
     assert_eq!(s.words()[1], "keep");

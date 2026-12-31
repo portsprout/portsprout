@@ -74,6 +74,12 @@ jobs:
           go vet .
           go test .
         working-directory: tools/airctl
+      - name: sprout
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+        working-directory: tools/sprout
 
   firmware:
     runs-on: ubuntu-latest

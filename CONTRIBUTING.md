@@ -40,6 +40,7 @@ host=$(rustc -vV | sed -n 's/^host: //p')
 (cd crates/wg-node && cargo fmt --check && cargo test --locked --target "$host")
 (cd firmware/air && cargo fmt --check && cargo test --locked --lib --target "$host")
 (cd tools/airctl && go vet . && go test .)
+(cd tools/sprout && cargo fmt --check && cargo test --locked)
 
 # With ESP-IDF activated
 cmake -S firmware/air/test -B /tmp/air-test && cmake --build /tmp/air-test
@@ -52,7 +53,8 @@ osv-scanner scan source --recursive .
 ```
 
 [Portsprout Air](firmware/air/README.md) describes the firmware build. Test a change to
-the WireGuard image with [wgtest](tools/wgtest/README.md), which includes an emulator.
+the WireGuard image with [wgtest](tools/wgtest/README.md), which includes an emulator. The
+[README of sprout](tools/sprout/README.md#test) describes its test on a real board.
 
 ## Open a pull request
 

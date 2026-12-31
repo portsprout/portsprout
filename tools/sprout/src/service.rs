@@ -32,7 +32,10 @@ pub static SERVICES: [Service; 2] = [
         greeting: "portsprout-air 1",
         keys: "microlink",
         name: "Tailscale",
-        summary: ["Joins your tailnet.", "You log in from this computer."],
+        summary: [
+            "You sign in with an account in the browser.",
+            "Easiest. Finds a way through most networks.",
+        ],
         access: Access::Login,
     },
     Service {
@@ -41,8 +44,8 @@ pub static SERVICES: [Service; 2] = [
         keys: "wg",
         name: "WireGuard",
         summary: [
-            "Connects to one WireGuard peer.",
-            "You need a wg-quick file.",
+            "Experimental. Uses a file from your server.",
+            "The server needs an address that can be reached.",
         ],
         access: Access::Peer,
     },

@@ -44,6 +44,9 @@ idf.py build
 
 ## Install
 
+[sprout](../../tools/sprout/README.md) guides through these steps for both images. The
+commands below do the same by hand.
+
 Flashing replaces the installed program. Back it up first. A backup can contain
 credentials: store it privately.
 

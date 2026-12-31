@@ -24,8 +24,8 @@ use sprout::flash::{Chip, Release};
 use sprout::usb::Usb;
 use sprout::work::{self, News, Task};
 
-const FIRMWARE: &str = "Which service should the board run?";
-const LOGIN: &str = "Open this link to add the board to your tailnet.";
+const FIRMWARE: &str = "How do you want to reach the board?";
+const LOGIN: &str = "Add the board to your Tailscale network.";
 const NEVER: usize = usize::MAX;
 
 /// Stops answering after some blocks, as if the cable was removed.

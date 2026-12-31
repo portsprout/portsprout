@@ -5,9 +5,9 @@ identifies the board, saves a backup, writes the firmware and gives the board it
 Wi-Fi network. For Tailscale it then shows the login link, for WireGuard the public
 key of the board, and in both cases the state of the connection.
 
-It has not been tried on a physical board. It is tested against a simulated board
-and, in Espressif's QEMU, against the ROM code of the ESP32-C3 and against both
-firmware images.
+It has been tried on one ESP32-C3 SuperMini from one macOS computer, see
+[Test](#test). Otherwise it is tested against a simulated board and, in Espressif's
+QEMU, against the ROM code of the ESP32-C3 and against both firmware images.
 
 `sprout` replaces neither the network update nor the diagnostics of
 [airctl](../airctl).
@@ -28,6 +28,8 @@ through the group `dialout` or `uucp`.
 | --- | --- |
 | `--port PATH` | Uses this serial port and looks for no other |
 | `--no-reset` | For a port without reset lines, such as an emulator in download mode |
+| `--private` | Starts with names, addresses and links hidden |
+| `--light`, `--dark` | The background of the terminal. By default `sprout` asks the terminal |
 
 Without `--port` it looks for the USB serial port that is built into the chip. The
 firmware list offers the newest image of each service in the `firmware/*/build*`
@@ -36,9 +38,13 @@ can be chosen by its path. The project name in an image tells which service it i
 image of another service than the chosen one is refused, and so is one with an unknown
 name.
 
-The full layout needs 110 x 35 characters and a terminal that sets
-`COLORTERM=truecolor`. A compact layout starts at 80 x 24. `NO_COLOR` removes all
-colours.
+The window needs 80 x 24 characters. From 100 x 30 the steps stand beside the question.
+The bottom line lists the keys that work at the moment. The background stays that of
+the terminal, and every state has a sign or a word besides its colour. `NO_COLOR`
+removes all colours.
+
+`p` hides the names of networks, addresses, serial numbers, public keys and login links
+on the screen. It does not hide the paths of files. In a field it is a letter.
 
 ## WireGuard
 
@@ -86,9 +92,8 @@ connect, unlike an update with `airctl`.
 ## Backup
 
 The backup is a copy of the whole flash. It contains the passphrase and the private
-keys of a board that has been set up. The file
-is readable only by its owner, and the suggested place is the home directory. To
-restore it, where `$PORT` is the serial port:
+keys of a board that has been set up. The file is readable only by its owner, and the
+suggested place is the home directory. To restore it, where `$PORT` is the serial port:
 
 ```sh
 esptool --chip esp32c3 --port "$PORT" write-flash 0 portsprout-backup.bin
@@ -118,11 +123,29 @@ cargo run -- --port "$SIMULATED_PORT" --no-reset
 ```
 
 The example prints the port of a simulated board: `blank`, `tailscale`, `wireguard` or
-`other`. `tests/qemu.rs` describes the tests with QEMU. `BLESS=1` rewrites the expected screens in `tests/screens.txt`.
+`other`. `tests/qemu.rs` describes the tests with QEMU. `BLESS=1` rewrites the expected
+screens in `tests/screens.txt`.
+
+`tests/hardware.rs` erases and writes a real board. Results of two runs with revision
+0.4, macOS, and images of 1,095,104 and 814,080 bytes. The signal was about −83 dBm
+before the first run and was not measured for the second:
+
+| Step | First run | Second run |
+| --- | --- | --- |
+| Identify the board, four times in each run | 4.0 s | 3.9 to 4.0 s |
+| Save and check 4 MB | 12.9 s | 12.7 s |
+| Write the Tailscale image and the startup area | 8.9 s | 10.0 s |
+| Write the WireGuard image, empty settings and the startup area | 8.1 s | 8.1 s |
+| From the start of the board to the login link, with a new network | 5.1 s | 5.1 s |
+
+Each run replaced WireGuard by Tailscale, updated it, and changed back to WireGuard. Two
+writes were cut off after 320 KB in the tool, not by removing the cable. One was
+continued. After the other the previous version started with its network. The login and
+the peer were not part of the test.
 
 ## Third-party components
 
 The code is under the [MIT license](../../LICENSE). `espflash` and its flasher stub
 write the flash (MIT or Apache-2.0), `ratatui` draws the screens (MIT). `serialport`
-is used unmodified under MPL-2.0. `assets/air.rgb` is derived from the
-[product concepts](../../design/README.md) of this project.
+is used unmodified under MPL-2.0. `rustix` (MIT, Apache-2.0 or Apache-2.0 with LLVM
+exception) reads the answer of the terminal.

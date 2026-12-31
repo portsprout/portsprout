@@ -154,14 +154,27 @@ enum Screen {
     Trouble(Trouble),
 }
 
-/// The status light on the picture of the product.
+/// Whether something works. The sign and the title say the same.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Light {
-    Off,
-    Steady,
-    /// Between steady and bright.
-    Pulse,
-    Bright,
+pub enum Sign {
+    Works,
+    Attention,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    Done,
+    Now,
+    Later,
+}
+
+/// One entry of the way from the board to the end.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    pub name: &'static str,
+    pub answer: String,
+    pub stage: Stage,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -188,6 +201,11 @@ pub enum Block {
     /// Label and a value to copy.
     Key(&'static str, String),
     Fact(&'static str, String),
+    /// How much is done.
+    Meter {
+        done: u32,
+        total: u32,
+    },
     Signal {
         bars: usize,
         text: String,
@@ -198,14 +216,14 @@ pub enum Block {
 /// Everything that is on the screen, without colours and positions.
 #[derive(Clone, Debug, PartialEq)]
 pub struct View {
-    pub receipt: Vec<(&'static str, String)>,
-    /// Second line of the last receipt entry.
-    pub detail: Option<String>,
+    pub steps: Vec<Step>,
+    pub sign: Option<Sign>,
     pub title: String,
     pub body: Vec<Block>,
     pub keys: Vec<(&'static str, &'static str)>,
     pub map: Option<Vec<Row>>,
-    pub light: Light,
+    /// Names, addresses and links are hidden.
+    pub private: bool,
 }
 
 pub struct App {
@@ -219,6 +237,7 @@ pub struct App {
     notice: Option<String>,
     log: Vec<String>,
     show_log: bool,
+    private: bool,
     board: Option<Board>,
     release: Option<Release>,
     network: NetworkChoice,
@@ -252,6 +271,7 @@ impl App {
             notice: None,
             log: Vec::new(),
             show_log: false,
+            private: false,
             board: None,
             release: None,
             network: NetworkChoice::Keep,
@@ -269,6 +289,20 @@ impl App {
             progress: Progress::default(),
         };
         (app, vec![Effect::Do(Task::Wait { finished: None })])
+    }
+
+    /// Hides what identifies the user or the board.
+    pub fn hide(&mut self) {
+        self.private = true;
+    }
+
+    /// `text`, or dots that do not tell its length.
+    fn shown(&self, text: &str) -> String {
+        if self.private && !text.is_empty() {
+            "•".repeat(8)
+        } else {
+            text.to_owned()
+        }
     }
 
     pub fn tick(&mut self, now: Duration) {
@@ -710,6 +744,13 @@ impl App {
 
     fn letter(&mut self, c: char) -> Vec<Effect> {
         match (&mut self.screen, c) {
+            (_, 'p') => {
+                self.private = !self.private;
+                Vec::new()
+            }
+            // The board is busy. Escape asks or stops.
+            (Screen::Writing { .. } | Screen::Saving { .. }, 'q') => Vec::new(),
+            (_, 'q') => vec![Effect::Quit],
             (
                 Screen::Writing {
                     asking: asking @ true,
@@ -761,8 +802,8 @@ impl App {
             | Screen::Login { .. }
             | Screen::PublicKey { .. }
             | Screen::Online { .. }
-            | Screen::Trouble(_)
-            | Screen::TunnelFile { installed: true }
+            | Screen::Trouble(_) => {}
+            Screen::TunnelFile { installed: true }
             | Screen::WiFi {
                 installed: true, ..
             } => return vec![Effect::Quit],
@@ -1224,13 +1265,13 @@ impl App {
 
     pub fn view(&self) -> View {
         let mut view = View {
-            receipt: self.receipt(),
-            detail: None,
+            steps: self.steps(),
+            sign: None,
             title: String::new(),
             body: Vec::new(),
-            keys: vec![("Esc", "quit")],
+            keys: vec![("q", "quit")],
             map: self.map(),
-            light: Light::Steady,
+            private: self.private,
         };
         if self.show_log {
             view.title = "Log".into();
@@ -1243,10 +1284,14 @@ impl App {
                 .map(|l| Block::Muted(l.clone()))
                 .collect();
             view.keys = vec![("Esc", "back")];
-            view.light = Light::Off;
             return view;
         }
         self.describe(&mut view);
+        if self.typing().is_none() {
+            // The way out stays last.
+            let at = view.keys.len() - usize::from(view.keys.last().is_some_and(|k| k.0 == "q"));
+            view.keys.insert(at, ("p", "privacy"));
+        }
         view
     }
 
@@ -1264,7 +1309,6 @@ impl App {
         };
         match &self.screen {
             Screen::Search { finished } => {
-                v.light = Light::Off;
                 if *finished {
                     v.title = "Connect the next board.".into();
                     v.body = vec![text("You can remove this one.")];
@@ -1278,11 +1322,13 @@ impl App {
                 }
             }
             Screen::Ports { list, at } => {
-                v.light = Light::Off;
                 v.title = "Which board?".into();
                 let list = list.iter().enumerate().map(|(i, p)| Choice {
                     name: format!("Board {}", i + 1),
-                    lines: [p.path.clone(), p.serial.clone().unwrap_or_default()],
+                    lines: [
+                        self.shown(&p.path),
+                        self.shown(p.serial.as_deref().unwrap_or_default()),
+                    ],
                 });
                 v.body = vec![Block::Choices {
                     list: list.collect(),
@@ -1297,8 +1343,7 @@ impl App {
                 )];
             }
             Screen::Firmware { at } => {
-                v.detail = self.board.as_ref().map(running);
-                v.title = "Which service should the board run?".into();
+                v.title = "How do you want to reach the board?".into();
                 let mut list: Vec<_> = SERVICES
                     .iter()
                     .enumerate()
@@ -1308,10 +1353,9 @@ impl App {
                     })
                     .collect();
                 list.push(choice("Image file", "Any image on this computer.", ""));
-                v.body = vec![Block::Choices { list, at: *at }];
-                if let Some(n) = &self.notice {
-                    v.body.extend([Block::Gap, text(n)]);
-                }
+                v.body = vec![Block::Choices { list, at: *at }, Block::Gap];
+                let board = self.board.as_ref().map_or(String::new(), describe);
+                v.body.push(notice(&board));
                 v.keys.splice(0..0, choose);
             }
             Screen::ImageFile { service } => {
@@ -1354,7 +1398,10 @@ impl App {
                 v.keys = vec![choose[0], choose[1], ("Esc", "back")];
             }
             Screen::Network { at } => {
-                let keep = format!("Stays on {}.", self.stored_network().unwrap_or_default());
+                let keep = format!(
+                    "Stays on {}.",
+                    self.shown(&self.stored_network().unwrap_or_default())
+                );
                 v.title = "Which network should the board use?".into();
                 let list = self
                     .network_choices()
@@ -1388,7 +1435,7 @@ impl App {
                 v.keys = vec![("Enter", "check"), ("Esc", out)];
             }
             Screen::WiFi { at, installed } => {
-                v.title = "Which Wi-Fi should the board join?".into();
+                v.title = "Which Wi-Fi should the board use?".into();
                 let help = [
                     "2.4 GHz with WPA2. Capital letters matter.",
                     "The board stores it unencrypted in its flash.",
@@ -1401,9 +1448,9 @@ impl App {
                 v.body = vec![
                     Block::Fields {
                         list: vec![
-                            ("Name", self.ssid.clone()),
+                            ("Name", self.shown(&self.ssid)),
                             ("Passphrase", "•".repeat(self.passphrase_length())),
-                            ("Managed by", self.manager.clone()),
+                            ("Managed by", self.shown(&self.manager)),
                         ],
                         at: *at,
                     },
@@ -1485,6 +1532,11 @@ impl App {
                 v.title = "Saving the backup.".into();
                 v.body = vec![
                     text("Keep the cable connected."),
+                    Block::Gap,
+                    Block::Meter {
+                        done: *bytes,
+                        total,
+                    },
                     Block::Muted(self.pace(*bytes, total)),
                 ];
                 v.keys = vec![("Esc", "stop")];
@@ -1493,18 +1545,18 @@ impl App {
             Screen::Writing { asking } => self.describe_writing(v, *asking),
             Screen::Starting { report } => self.describe_start(v, report.as_ref()),
             Screen::Login { url } => {
-                v.title = "Open this link to add the board to your tailnet.".into();
-                let who = "Whoever opens it decides which tailnet the board joins.";
-                v.body = vec![Block::Link(url.0.clone()), Block::Gap, notice(who)];
-                v.keys = vec![("o", "open in browser"), ("c", "copy"), ("Esc", "quit")];
+                v.title = "Add the board to your Tailscale network.".into();
+                let who = "Whoever opens this link decides which network the board joins.";
+                v.body = vec![Block::Link(self.shown(&url.0)), Block::Gap, notice(who)];
+                v.keys = vec![("o", "open in the browser"), ("c", "copy"), ("q", "quit")];
             }
             Screen::PublicKey { key } => {
-                v.body = vec![Block::Key("PublicKey", base64(key))];
+                v.body = vec![Block::Key("PublicKey", self.shown(&base64(key)))];
                 let help = if let Some(t) = &self.tunnel {
                     v.title = "Add the board to its peer.".into();
                     let same = "the same as in your file".into();
                     v.body.push(Block::Fact("PresharedKey", same));
-                    let address = format!("{}/32", t.address);
+                    let address = self.shown(&format!("{}/32", t.address));
                     v.body.push(Block::Fact("AllowedIPs", address));
                     "The board connects by itself once the peer knows it."
                 } else {
@@ -1512,7 +1564,7 @@ impl App {
                     "Check that the peer is reachable and knows this key."
                 };
                 v.body.extend([Block::Gap, notice(help)]);
-                v.keys = vec![("c", "copy the key"), ("Esc", "quit")];
+                v.keys = vec![("c", "copy the key"), ("q", "quit")];
             }
             Screen::Online {
                 address: [a, b, c, d],
@@ -1520,7 +1572,10 @@ impl App {
                 unplugged,
             } => {
                 v.title = "The board is online.".into();
-                v.body = vec![Block::Fact("Address", format!("{a}.{b}.{c}.{d}"))];
+                v.body = vec![Block::Fact(
+                    "Address",
+                    self.shown(&format!("{a}.{b}.{c}.{d}")),
+                )];
                 if let Some(dbm) = *signal {
                     let word = if dbm < WEAK { "weak" } else { "good" };
                     v.body.push(Block::Signal {
@@ -1545,15 +1600,15 @@ impl App {
                     v.body
                         .push(muted("You can delete the file with the preshared key."));
                 }
-                v.light = if *unplugged {
-                    Light::Off
+                v.sign = Some(if *unplugged {
+                    Sign::Attention
                 } else {
-                    Light::Bright
-                };
-                v.keys = vec![("n", "next board"), ("Esc", "quit")];
+                    Sign::Works
+                });
+                v.keys = vec![("n", "set up another"), ("q", "quit")];
             }
             Screen::Trouble(t) => {
-                v.light = Light::Off;
+                v.sign = Some(Sign::Failed);
                 v.title.clone_from(&t.title);
                 if !t.steps.is_empty() {
                     v.body.extend([Block::Steps(t.steps.clone()), Block::Gap]);
@@ -1564,7 +1619,7 @@ impl App {
                     Again::BackupFile | Again::WiFi => "continue",
                     _ => "try again",
                 };
-                v.keys = vec![("Enter", again), ("l", "log"), ("Esc", "quit")];
+                v.keys = vec![("Enter", again), ("l", "log"), ("q", "quit")];
             }
         }
     }
@@ -1605,9 +1660,13 @@ impl App {
             () if self.has_peer() => "The board stores its network and its tunnel when it starts.",
             () => "The board stores its network when it starts.",
         };
-        v.body = vec![Block::Text(first), Block::Text(second.into())];
-        if let Some(n) = &self.notice {
-            v.body.extend([Block::Gap, Block::Text(n.clone())]);
+        v.body = self.answers();
+        v.body.push(Block::Gap);
+        match &self.notice {
+            Some(n) => v.body.push(Block::Text(n.clone())),
+            None => v
+                .body
+                .extend([Block::Text(first), Block::Text(second.into())]),
         }
         v.keys = vec![("Enter", "write"), ("Esc", "back")];
     }
@@ -1615,7 +1674,6 @@ impl App {
     fn describe_writing(&self, v: &mut View, asking: bool) {
         let Some(plan) = &self.plan else { return };
         let done = self.progress.done;
-        v.light = Light::Pulse;
         v.title = match plan.steps.get(done).map(|s| s.area) {
             Some(flash::Area::Settings) => "Erasing the settings.".into(),
             Some(flash::Area::Slot(i)) => {
@@ -1636,6 +1694,11 @@ impl App {
         }
         v.body = vec![
             Block::Text("Keep the cable connected.".into()),
+            Block::Gap,
+            Block::Meter {
+                done: self.written(),
+                total: plan.image,
+            },
             Block::Muted(match &self.notice {
                 Some(n) => n.clone(),
                 None if self.can_stop() => self.pace(self.written(), plan.image),
@@ -1649,7 +1712,7 @@ impl App {
     }
 
     fn describe_start(&self, v: &mut View, report: Option<&Report>) {
-        let name = self.network_name();
+        let name = self.shown(&self.network_name());
         let waited = self.now - self.since;
         let (title, text) = match report {
             None | Some(Report::Ready { .. }) => (
@@ -1666,7 +1729,7 @@ impl App {
                     }
                     _ => "It keeps trying.",
                 };
-                v.keys = vec![("w", "enter it again"), ("Esc", "quit")];
+                v.keys = vec![("w", "enter it again"), ("q", "quit")];
                 (format!("The board cannot join {name}."), why.to_owned())
             }
             Some(Report::Waiting) => (format!("Joining {name}."), "This can take a minute.".into()),
@@ -1729,56 +1792,106 @@ impl App {
         text
     }
 
-    fn receipt(&self) -> Vec<(&'static str, String)> {
-        let Some(board) = &self.board else {
-            return Vec::new();
+    /// The way to a board that is online. An answer appears once its question has
+    /// been left behind.
+    fn steps(&self) -> Vec<Step> {
+        let peer = self.has_peer();
+        let (now, installed) = match &self.screen {
+            Screen::Search { .. } | Screen::Ports { .. } | Screen::Reading => (0, false),
+            Screen::Firmware { .. }
+            | Screen::ImageFile { .. }
+            | Screen::OtherService { .. }
+            | Screen::TunnelFile { installed: false } => (1, false),
+            Screen::TunnelFile { installed: true } => (1, true),
+            // A WireGuard board keeps its tunnel together with its network.
+            Screen::Network { .. } => (if peer { 1 } else { 2 }, false),
+            Screen::WiFi { installed, .. } => (2, *installed),
+            Screen::OldSettings { .. }
+            | Screen::Backup { .. }
+            | Screen::BackupFile
+            | Screen::Saving { .. }
+            | Screen::Review
+            | Screen::Writing { .. } => (3, false),
+            Screen::Starting { .. } | Screen::Login { .. } | Screen::PublicKey { .. } => (4, true),
+            Screen::Online { .. } => (5, true),
+            Screen::Trouble(t) => match t.again {
+                Again::WiFi => (4, true),
+                Again::Search if self.plan.is_some() => (4, true),
+                _ if self.board.is_some() => (3, false),
+                _ => (0, false),
+            },
         };
-        let (major, minor) = board.chip.revision;
-        let mb = board.chip.flash >> 20;
-        let mut lines = vec![(
-            "Board",
-            format!("ESP32-C3 revision {major}.{minor}, {mb} MB flash"),
-        )];
-        // An answer appears once its question has been left behind.
-        let asked = match &self.screen {
-            Screen::Firmware { .. } | Screen::ImageFile { .. } => 0,
-            Screen::OtherService { .. }
-            | Screen::Network { .. }
-            | Screen::TunnelFile { installed: false } => 1,
-            Screen::WiFi {
-                installed: false, ..
-            } => 2,
-            Screen::OldSettings { .. } | Screen::Backup { .. } | Screen::BackupFile => 3,
-            Screen::Saving { .. } => 3,
-            _ => 4,
+        let answer = |i: usize| {
+            let release = self.release.as_ref();
+            match i {
+                0 => "ESP32-C3".to_owned(),
+                1 => release.map_or("", |r| r.service.name).to_owned(),
+                2 => shorten(&self.shown(&self.network_name()), 21),
+                3 => release.map_or(String::new(), |r| format!("Build {}", r.build)),
+                4 if peer => "Peer answers".into(),
+                4 => "Signed in".into(),
+                _ => String::new(),
+            }
         };
-        if let (Some(r), true) = (&self.release, asked >= 1) {
-            lines.push(("Firmware", format!("{}, build {}", r.service.name, r.build)));
+        ["Board", "VPN", "Wi-Fi", "Install", "Connect", "Done"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| {
+                let stage = if i == now {
+                    Stage::Now
+                } else if i < now || i == 3 && installed {
+                    Stage::Done
+                } else {
+                    Stage::Later
+                };
+                let answer = if stage == Stage::Done {
+                    answer(i)
+                } else {
+                    String::new()
+                };
+                Step {
+                    name,
+                    answer,
+                    stage,
+                }
+            })
+            .collect()
+    }
+
+    /// What was chosen, for the last look before the writing.
+    fn answers(&self) -> Vec<Block> {
+        let mut list = Vec::new();
+        if let Some(r) = &self.release {
+            let text = format!("{}, build {}", r.service.name, r.build);
+            list.push(Block::Fact("Firmware", text));
         }
-        if let (Some(t), true) = (&self.tunnel, asked >= 2 && !self.keeps_network()) {
-            let host = shorten(&t.host, 34);
-            lines.push(("Tunnel", format!("{} to {host}", t.address)));
+        if let Some(t) = self.tunnel.as_ref().filter(|_| !self.keeps_network()) {
+            let address = self.shown(&t.address.to_string());
+            let host = shorten(&self.shown(&t.host), 26);
+            list.push(Block::Fact("Tunnel", format!("{address} to {host}")));
         }
-        let name = self.network_name();
-        if asked >= 3 && !name.is_empty() {
-            let how = if self.keeps_network() {
-                "already on the board"
-            } else {
-                "new"
+        let how = if self.keeps_network() {
+            "already on the board"
+        } else {
+            "new"
+        };
+        let name = self.shown(&self.network_name());
+        if !name.is_empty() {
+            list.push(Block::Fact("Wi-Fi", format!("{name}, {how}")));
+        }
+        if !self.keeps_network() {
+            let who = match &self.manager[..] {
+                "" => "Only over USB".into(),
+                address => format!("From {} and over USB", self.shown(address)),
             };
-            lines.push(("Network", format!("{name}, {how}")));
+            list.push(Block::Fact("Updates", who));
         }
         match &self.backup {
-            BackupState::Saved(p) if asked >= 4 => {
-                lines.push((
-                    "Backup",
-                    format!("{}, readable only by you", shorten(p, 28)),
-                ));
-            }
-            BackupState::Skipped if asked >= 4 => lines.push(("Backup", "none".into())),
-            _ => {}
+            BackupState::Saved(p) => list.push(Block::Fact("Backup", shorten(p, 44))),
+            BackupState::Skipped => list.push(Block::Fact("Backup", "None".into())),
+            BackupState::Open => {}
         }
-        lines
+        list
     }
 
     fn map(&self) -> Option<Vec<Row>> {
@@ -1827,15 +1940,18 @@ enum Field {
     Tunnel,
 }
 
-fn running(board: &Board) -> String {
-    match &board.program {
-        Program::Nothing => "Holds no program".into(),
+fn describe(board: &Board) -> String {
+    let (major, minor) = board.chip.revision;
+    let mb = board.chip.flash >> 20;
+    let program = match &board.program {
+        Program::Nothing => "It holds no program.".into(),
         Program::Portsprout { service, build } => {
-            format!("Runs Portsprout {}, build {build}", service.name)
+            format!("It runs {}, build {build}.", service.name)
         }
-        Program::Other(Some(name)) => format!("Runs another program, {name}"),
-        Program::Other(None) => "Runs another program".into(),
-    }
+        Program::Other(Some(name)) => format!("It runs another program, {name}."),
+        Program::Other(None) => "It runs another program.".into(),
+    };
+    format!("ESP32-C3 revision {major}.{minor} with {mb} MB of flash. {program}")
 }
 
 fn load_error(e: LoadError) -> String {

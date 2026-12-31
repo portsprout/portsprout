@@ -121,7 +121,7 @@ impl Drop for Tool {
     }
 }
 
-const FIRMWARE: &str = "Which service should the board run?";
+const FIRMWARE: &str = "How do you want to reach the board?";
 const REVIEW: &str = "Write Tailscale to slot A?";
 
 #[test]
@@ -131,7 +131,7 @@ fn a_blank_board_gets_online() {
     t.until(FIRMWARE).enter();
     t.text("example-wifi").enter().text("not a secret").enter();
     t.enter().until(REVIEW).enter();
-    t.until("Open this link to add the board to your tailnet.");
+    t.until("Add the board to your Tailscale network.");
     t.key(Key::Char('o')).until("The board is online.");
     assert_eq!(t.links, ["https://login.example.com/a/1f2e3d4c5b6a"]);
     assert!(t.body().contains("192.0.2.17") && t.body().contains("−63 dBm, good"));

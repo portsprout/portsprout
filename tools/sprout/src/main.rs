@@ -1,3 +1,5 @@
+mod background;
+
 use std::io::{self, IsTerminal, Write, stdout};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -13,10 +15,10 @@ use ratatui::crossterm::event::{
 };
 use ratatui::crossterm::execute;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-use sprout::app::{App, Effect, Key, Light};
+use sprout::app::{App, Effect, Key};
 use sprout::files;
 use sprout::secret::Secret;
-use sprout::ui::{self, Palette};
+use sprout::ui::{self, Palette, Theme};
 use sprout::usb::Usb;
 use sprout::wireguard::base64;
 use sprout::work::{self, Task};
@@ -24,17 +26,22 @@ use sprout::work::{self, Task};
 const HELP: &str = "\
 Flashes and sets up Portsprout boards over USB.
 
-Usage: sprout [--port PATH [--no-reset]]
+Usage: sprout [--port PATH [--no-reset]] [--private] [--light | --dark]
 
   --port PATH  Use this serial port and look for no other
   --no-reset   The port has no reset lines, as with an emulator. The board is in
                download mode, and starts its program when the port is closed
+  --private    Start with names, addresses and links hidden
+  --light      The terminal has a light background. By default sprout asks it
+  --dark       The terminal has a dark background
   --help       Show this text
   --version    Show the version";
 
 struct Options {
     port: Option<String>,
     no_reset: bool,
+    private: bool,
+    light: Option<bool>,
 }
 
 /// `Err` holds the text to print and whether it is an error.
@@ -42,6 +49,8 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, (String, b
     let mut o = Options {
         port: None,
         no_reset: false,
+        private: false,
+        light: None,
     };
     while let Some(arg) = args.next() {
         match &arg[..] {
@@ -50,6 +59,9 @@ fn options(mut args: impl Iterator<Item = String>) -> Result<Options, (String, b
                 o.port = Some(args.next().ok_or_else(missing)?);
             }
             "--no-reset" => o.no_reset = true,
+            "--private" => o.private = true,
+            "--light" => o.light = Some(true),
+            "--dark" => o.light = Some(false),
             "--help" | "-h" => return Err((HELP.into(), false)),
             "--version" => return Err((format!("sprout {}", env!("CARGO_PKG_VERSION")), false)),
             _ => return Err((format!("Unknown option {arg}. See sprout --help."), true)),
@@ -116,6 +128,11 @@ fn run(terminal: &mut DefaultTerminal, options: Options, ended: &AtomicBool) -> 
         .flatten()
         .collect();
     let palette = Palette::detect(|name| std::env::var(name).ok());
+    let light = match options.light {
+        Some(light) => light,
+        None => palette != Palette::None && background::is_light().unwrap_or(false),
+    };
+    let theme = Theme { palette, light };
     let (tasks, task_list) = channel();
     let (news_sender, news) = channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -129,6 +146,9 @@ fn run(terminal: &mut DefaultTerminal, options: Options, ended: &AtomicBool) -> 
 
     let clock = Instant::now();
     let (mut app, effects) = App::new(files::built(&starts));
+    if options.private {
+        app.hide();
+    }
     let mut quit = carry_out(effects, &mut app, &tasks, &stop);
     let mut drawn = None;
     while !quit {
@@ -151,8 +171,8 @@ fn run(terminal: &mut DefaultTerminal, options: Options, ended: &AtomicBool) -> 
         }
         let view = app.view();
         let state = (view, now.as_secs());
-        if drawn.as_ref() != Some(&state) || state.0.light == Light::Pulse {
-            terminal.draw(|f| ui::draw(f, &state.0, palette, now.as_secs_f32()))?;
+        if drawn.as_ref() != Some(&state) {
+            terminal.draw(|f| ui::draw(f, &state.0, theme))?;
             drawn = Some(state);
         }
         if event::poll(Duration::from_millis(50))? {

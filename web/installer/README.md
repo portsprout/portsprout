@@ -1,0 +1,129 @@
+# Installer page
+
+A web page that installs Portsprout on an ESP32-C3 board over USB, from the browser and
+without other software. It identifies the board, offers a backup, writes the firmware,
+gives the board its Wi-Fi network and shows the login link of Tailscale or the public key
+for WireGuard. Everything else, such as updates over the network, is in
+[sprout](../../tools/sprout/README.md).
+
+**Status:** experimental and not published. It has been tested with simulated and emulated
+boards only, see [Test](#test). No real board has been tried.
+
+## Who has to be trusted
+
+Whoever controls the host of the page controls what is installed on the boards of its
+visitors, and sees what they type if the page is changed. The page compares each image
+with the SHA-256 in `manifest.json`, which comes from the same host. This finds damaged
+files. It does not show who made them.
+
+**The images are not signed yet.** Before the page is offered to others, images need a
+signature with a key that the host does not have, and a way to check it that does not
+depend on the host.
+
+## Build
+
+The page needs the pinned Rust toolchain and Python 3.9 or later. With a
+[build of the firmware](../../firmware/air/README.md#build) for each service, from the
+root of the repository:
+
+```sh
+python3 web/installer/build.py /tmp/installer firmware/air/build /tmp/air-wireguard
+python3 web/installer/serve.py /tmp/installer
+```
+
+This serves the page on `http://localhost:8080`. The first argument of `build.py` is a new
+or empty folder. The others are build folders of the firmware, with one image each. The
+build refuses an image that sprout would refuse. Without a build folder the page says that
+it has no software to install.
+
+Whoever publishes images also has to pass on the
+[notices of their components](../../firmware/air/THIRD_PARTY.md). The build adds this list
+and not the license texts that it names.
+
+## Host
+
+The folder holds static files. Any host can serve it that uses HTTPS and sends the headers
+in `_headers`, a format that Cloudflare Pages and Netlify read. Other hosts need the same
+headers in their own configuration. `index.html` repeats the content security policy, except
+for `frame-ancestors`, which works only as a header.
+
+| Header | Effect |
+| --- | --- |
+| `Content-Security-Policy` | Only files of the page itself. No inline script or style, no form, no frame, and no text as HTML (Trusted Types). `wasm-unsafe-eval` allows the page to compile `rules.wasm` |
+| `Permissions-Policy` | Serial ports for the page itself only |
+| `Strict-Transport-Security` | HTTPS for a year |
+| Others | No sniffing of types, no referrer, isolation from other origins, no old copies |
+
+The page loads all images at the start and nothing after that, so that it also works when
+the computer goes offline.
+
+## Browsers
+
+The page needs Web Serial: Chrome or Edge from version 89, Firefox from version 151, on a
+computer. Another browser gets an explanation and a link to sprout. Only headless Chrome
+has been tested.
+
+If the page is closed after the board was identified, the board stays in download mode
+until it is restarted with its RST button or its cable.
+
+## What is written
+
+The rules are the modules of sprout, compiled to WebAssembly: checks of the image, the
+layout of the flash, [the order of writing](../../tools/sprout/README.md#what-is-written),
+the frames and the WireGuard file. Differences from sprout:
+
+- The backup goes to the download folder of the browser, with the usual permissions of a
+  file. Only the user can tell whether it was saved.
+- The page registers no computer that may manage the board. It can be updated over USB
+  only, until sprout installs it with one.
+- The board can only get images of the manifest.
+
+## Secrets
+
+- The Wi-Fi password and the preshared key go to the USB port and nowhere else. They are
+  not stored or logged. The page overwrites its own copies when the board has them. Copies
+  in the browser, such as the value of the field, cannot be overwritten.
+- The page uses no cookies, no storage, no accounts, no analytics and no other host.
+- Text from the board is shown as text only. The login link opens only if it is HTTPS.
+- A backup can contain passwords and private keys.
+
+## Test
+
+```sh
+(cd web/installer/rules && cargo test --locked)
+(cd web/installer/test && python3 -m unittest)
+```
+
+The second command needs Chrome, whose path `CHROME` can give. It builds the page with
+invented images and goes through it in headless Chrome. `test/serial.js` takes the place of
+`navigator.serial` and fails like the browser, for example without a click of the user.
+Behind it are the reset logic of the USB port and the simulated board of sprout. The
+commands to the board are checked for what a real chip refuses: sizes, checksums, order,
+and commands of the flasher stub before it runs.
+
+With QEMU, the board runs the ROM code of the ESP32-C3 and gets a real image. QEMU has no
+radio, so that the image and the bootloader of a build with `-D AIR_EMULATED=ON` take their
+place before the first start. This takes several minutes:
+
+```sh
+QEMU=qemu-system-riscv32 AIR_BUILD=/tmp/air-wireguard AIR_EMULATED=/tmp/air-emulated \
+    python3 -m unittest test_page.Emulator
+```
+
+Not covered: the USB port of a real board, its resets, the timing of its flash, the window
+of the browser that lists the ports, and other browsers.
+
+## Parts
+
+| Path | Contents |
+| --- | --- |
+| `rules/` | The modules of sprout with an interface for the page |
+| `page/board.js` | The port: flash through esptool-js, talk with the program |
+| `page/flow.js` | The state of the installation, without words or elements |
+| `page/pages.js` | The words for each state |
+| `page/view.js`, `way.js`, `style.css` | Layout, drawing and style |
+| `vendor/esptool-js/` | The [flashing library](vendor/esptool-js/README.md) of Espressif |
+
+The code is under the [MIT license](../../LICENSE), esptool-js under Apache-2.0. The
+[fonts](../../design/README.md#fonts) are under the SIL Open Font License 1.1. The build
+copies the license texts next to the page.

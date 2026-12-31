@@ -1,0 +1,26 @@
+[package]
+name = "installer-rules"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+description = "The rules of sprout for the installer in the browser"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+sha2 = { version = "0.11", default-features = false }
+
+[profile.dev]
+debug = false
+
+[profile.test]
+debug = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

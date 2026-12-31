@@ -216,6 +216,9 @@ at all access points of one network.
 - With another name, another gateway or one that it does not know yet, the route is closed.
   Back on the confirmed network no new confirmation is needed.
 - A replaced router needs a new confirmation.
+- The board learns of another gateway from its ARP messages. If the access point is moved to
+  another LAN while the Wi-Fi connection stays up, the address from before can count for up to
+  five minutes.
 - This protects against accidents. It does not stop somebody who copies the name and the
   hardware address.
 

@@ -1637,6 +1637,38 @@ fn the_route_follows_the_network() {
     }
 }
 
+/// One failed read, for example without memory, does not cost the route.
+#[test]
+fn a_record_that_cannot_be_read_for_a_moment() {
+    let mut m = with_route(&web(1));
+    let mut router = Sim::started(&m);
+    let board = place();
+    let check = |m: &Memory| {
+        let read = route::network_changed(board.network.as_ref(), m, &mut router.clone());
+        (read, router.borrow().passes(&board))
+    };
+    let open = (true, vec![WEB, DNS]);
+    assert_eq!(check(&m), open);
+    m.unreadable = true;
+    assert_eq!(check(&m), (false, vec![]));
+    m.unreadable = false;
+    assert_eq!(check(&m), open);
+
+    // The same when a manager asks. A change is refused, because it cannot be compared.
+    m.unreadable = true;
+    for request in [&b""[..], &off(web(1))] {
+        let outcome = if request.is_empty() { DONE } else { CHANGED };
+        let answer = ask_running(request, &board, &mut m, &mut router);
+        assert_eq!(
+            answer,
+            Answer([outcome, 0, UNREADABLE, Rule::Length as u8], vec![0; 4])
+        );
+        assert_eq!(router.borrow().passes(&board), []);
+    }
+    m.unreadable = false;
+    assert_eq!(ask_running(b"", &board, &mut m, &mut router).0[2], OPEN);
+}
+
 #[test]
 fn the_state_says_what_the_vpn_still_needs() {
     let mut m = with_route(&web(1));

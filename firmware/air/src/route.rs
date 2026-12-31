@@ -296,21 +296,20 @@ fn generation(record: &[u8]) -> u32 {
     record.first_chunk().map_or(0, |g| u32::from_be_bytes(*g))
 }
 
-/// Reads the record. A missing one is empty, and 0 bytes are one that cannot be read.
-fn load(store: &impl Store, out: &mut [u8]) -> usize {
-    match store.get(TAILSCALE, NAME, out) {
-        Some(n @ 4..) => n,
-        short => {
-            out[..4].fill(0);
-            if short == Some(0) { 4 } else { 0 }
-        }
+/// Reads the record and returns its length. A missing one is empty. `None`: it cannot be
+/// read now, for example without memory, but it may be right.
+fn load(store: &impl Store, out: &mut [u8]) -> Option<usize> {
+    let n = store.get(TAILSCALE, NAME, out);
+    if n.is_none_or(|n| n < 4) {
+        out[..4].fill(0);
     }
+    n.map(|n| if n == 0 { 4 } else { n })
 }
 
 /// The address that the router announces from the start on. 0: none
 pub fn host(store: &impl Store) -> u32 {
     let mut buf = [0; MAX_LEN];
-    let n = load(store, &mut buf);
+    let n = load(store, &mut buf).unwrap_or(0);
     Record::on(&buf[..n]).map_or(0, |r| r.host.to_bits())
 }
 
@@ -335,7 +334,7 @@ fn replace(
         return (Outcome::Refused, rule);
     }
     let mut buf = [0; MAX_LEN];
-    let n = load(store, &mut buf);
+    let n = load(store, &mut buf).unwrap_or(0);
     let expected = generation(request);
     if generation(&buf[..n]) != expected {
         return (Outcome::Changed, None);
@@ -374,10 +373,15 @@ fn replace(
 
 /// Lets the router pass what the record allows here, or nothing.
 fn apply(
-    record: &[u8],
+    record: Option<&[u8]>,
     network: Option<&Network>,
     router: &mut impl Router,
 ) -> (State, Option<Rule>) {
+    let Some(record) = record else {
+        // Closed, the route would need a restart although the record can be right.
+        router.pause();
+        return (State::Unreadable, Some(Rule::Length));
+    };
     let Some(on) = Record::on(record) else {
         router.close();
         return match Record::parse(record) {
@@ -409,11 +413,17 @@ fn apply(
     }
 }
 
-/// Called when the board has joined or left a network, or has another address there.
-pub fn network_changed(network: Option<&Network>, store: &impl Store, router: &mut impl Router) {
+/// Called when the board has joined or left a network, or has another address there. Returns
+/// `false` if the record could not be read. Nothing passes then until a later call.
+pub fn network_changed(
+    network: Option<&Network>,
+    store: &impl Store,
+    router: &mut impl Router,
+) -> bool {
     let mut buf = [0; MAX_LEN];
     let n = load(store, &mut buf);
-    apply(&buf[..n], network, router);
+    apply(n.map(|n| &buf[..n]), network, router);
+    n.is_some()
 }
 
 /// Writes all that comes before a record of this length. Returns the length of both.
@@ -470,7 +480,7 @@ pub fn answer(
     let network = board.network.as_ref();
     let (start, record) = out[..MAX_ANSWER].split_at_mut(ANSWER_HEAD);
     let n = load(store, record);
-    let mut now = apply(&record[..n], network, router);
+    let mut now = apply(n.map(|n| &record[..n]), network, router);
     let report = router.report();
     if now.0 == State::Open && !report.control_alive {
         now.0 = State::ControlSilent;
@@ -478,8 +488,14 @@ pub fn answer(
         now.0 = State::NeedsApproval;
     }
     // Of a record that is not understood only the generation is passed on.
-    let n = if now.0 == State::Unreadable { 4 } else { n };
+    let n = n.filter(|_| now.0 != State::Unreadable).unwrap_or(4);
     head(start, result, now, network, Some(&report), n)
+}
+
+/// Whether the record behind this answer could not be read or not be understood.
+#[cfg_attr(any(test, feature = "wireguard"), allow(dead_code))]
+pub fn unreadable(answer: &[u8]) -> bool {
+    answer[4] == State::Unreadable as u8
 }
 
 /// Whether the board restarts after this answer.

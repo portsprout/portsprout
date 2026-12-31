@@ -89,9 +89,9 @@ pub fn save() -> bool {
     m.config_len > 0 && put(CONFIG, &m.config[..m.config_len])
 }
 
-/// Erases the private key, the preshared key and the Wi-Fi passphrase from flash.
-pub fn forget() {
-    Flash.erase(WIREGUARD);
+/// Erases the private key and the preshared key from flash. Returns whether they are gone.
+pub fn forget() -> bool {
+    Flash.erase(WIREGUARD)
 }
 
 /// Creates the private key on the first start. The radio has to run, because the

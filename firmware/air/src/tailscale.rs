@@ -4,7 +4,7 @@ use super::device::Flash;
 use super::route;
 use core::ffi::c_int;
 use core::ptr::addr_of_mut;
-use core::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 // Exports the C interface that MicroLink calls.
 use pq_handshake as _;
 
@@ -33,10 +33,16 @@ pub fn configure(_: &[u8]) -> bool {
 pub fn save() -> bool {
     true
 }
-/// The node identity is kept.
-pub fn forget() {
-    unsafe { air_ts_route_close() }
-    Flash.erase(TAILSCALE);
+/// The node identity is kept. Returns whether the rest is gone. The board restarts then, and
+/// until that nobody can store a route.
+pub fn forget() -> bool {
+    unsafe { air_ts_lock() };
+    unsafe { air_ts_route_close() };
+    let gone = Flash.erase(TAILSCALE);
+    if !gone {
+        unsafe { air_ts_unlock() };
+    }
+    gone
 }
 
 /// Called when the radio runs, before there is a network.
@@ -136,12 +142,21 @@ pub fn network_left() {
     unsafe { air_ts_route_pause() }
 }
 
+/// The record has to be read again although the network is the same.
+static UNREAD: AtomicBool = AtomicBool::new(false);
+
 /// Called by the main task all the time.
 pub fn check_network() {
     static SEEN: AtomicU32 = AtomicU32::new(0);
+    static CALLS: AtomicU32 = AtomicU32::new(0);
     let now = unsafe { air_network_changes() };
-    if now != SEEN.load(Relaxed) {
-        with_network(|n| route::network_changed(n.as_ref(), &Flash, &mut MicroLink));
+    let calls = CALLS.load(Relaxed).wrapping_add(1);
+    CALLS.store(calls, Relaxed);
+    // Again about once a second
+    let again = calls % 50 == 0 && UNREAD.load(Relaxed);
+    if again || now != SEEN.load(Relaxed) {
+        let read = with_network(|n| route::network_changed(n.as_ref(), &Flash, &mut MicroLink));
+        UNREAD.store(!read, Relaxed);
         SEEN.store(now, Relaxed);
     }
 }
@@ -150,6 +165,10 @@ pub fn check_network() {
 pub fn route(request: &[u8], confirmed: bool, out: &mut [u8]) -> usize {
     with_network(|network| {
         let board = route::Board { confirmed, network };
-        route::answer(request, &board, &mut Flash, &mut MicroLink, out)
+        let n = route::answer(request, &board, &mut Flash, &mut MicroLink, out);
+        if route::unreadable(out) {
+            UNREAD.store(true, Relaxed);
+        }
+        n
     })
 }

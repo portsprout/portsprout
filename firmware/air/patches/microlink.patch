@@ -4034,10 +4034,10 @@ index 0000000..b2864e3
 +#endif /* ML_PEER_DIR_H */
 diff --git a/components/microlink/include/ml_router.h b/components/microlink/include/ml_router.h
 new file mode 100644
-index 0000000..fdd9538
+index 0000000..f79f9df
 --- /dev/null
 +++ b/components/microlink/include/ml_router.h
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,164 @@
 +/*
 + * ml_router: a subnet router for one IPv4 host on the LAN.
 + *
@@ -4132,7 +4132,7 @@ index 0000000..fdd9538
 +    uint32_t to_lan, to_tunnel;             /* forwarded packets */
 +    uint32_t opened, reclaimed, revoked;    /* flows */
 +    uint32_t dropped[ML_ROUTER_DROPS];
-+    uint32_t flows;                         /* in the table now */
++    uint32_t flows;                         /* in the table, up to ml_router_get_state() */
 +} ml_router_stats_t;
 +
 +typedef struct {
@@ -4158,6 +4158,8 @@ index 0000000..fdd9538
 +/* Forward nothing until the next ml_router_allow(). Flows stay: for the time
 + * when the network of the device is not known. */
 +void ml_router_pause(void);
++/* Whether nothing is forwarded, because of a pause or without an address. */
++bool ml_router_paused(void);
 +/* End all flows and forget the address: off until the next ml_router_start(). */
 +void ml_router_close(void);
 +
@@ -4183,6 +4185,7 @@ index 0000000..fdd9538
 +/* Count a packet for the target that never reached the functions above. */
 +void ml_router_note_drop(ml_router_drop_t why);
 +void ml_router_get_stats(ml_router_stats_t *out);
++/* Also ends the flows whose time is over. */
 +void ml_router_get_state(uint32_t now_s, ml_router_state_t *out);
 +
 +struct netif;
@@ -7224,10 +7227,10 @@ index 0000000..a50858e
 +}
 diff --git a/components/microlink/src/ml_router.c b/components/microlink/src/ml_router.c
 new file mode 100644
-index 0000000..7f39af2
+index 0000000..0c6268e
 --- /dev/null
 +++ b/components/microlink/src/ml_router.c
-@@ -0,0 +1,477 @@
+@@ -0,0 +1,480 @@
 +/* ml_router: a subnet router for one IPv4 host. See ml_router.h. */
 +#include "ml_router.h"
 +#include "ml_filter.h"
@@ -7356,6 +7359,8 @@ index 0000000..7f39af2
 +    s_paused = true;
 +    UNLOCK();
 +}
++
++bool ml_router_paused(void) { return s_paused; }
 +
 +void ml_router_close(void) {
 +    LOCK();
@@ -7697,6 +7702,7 @@ index 0000000..7f39af2
 +
 +void ml_router_get_state(uint32_t now_s, ml_router_state_t *out) {
 +    LOCK();
++    expire(now_s);
 +    *out = (ml_router_state_t){
 +        .approved = s_approved,
 +        .control_alive = control_alive(now_s),
@@ -7707,10 +7713,10 @@ index 0000000..7f39af2
 +}
 diff --git a/components/microlink/src/ml_router_lwip.c b/components/microlink/src/ml_router_lwip.c
 new file mode 100644
-index 0000000..a927a86
+index 0000000..2e500f2
 --- /dev/null
 +++ b/components/microlink/src/ml_router_lwip.c
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,139 @@
 +/* ml_router between lwIP's interfaces. Everything here runs on tcpip_thread. */
 +#include "ml_router.h"
 +#include "ml_lwip_hook.h"
@@ -7800,8 +7806,9 @@ index 0000000..a927a86
 +    }
 +
 +    /* Tailnet addresses are only behind the tunnel. lwIP would route its ICMP
-+     * errors about such a packet there. */
-+    if ((lwip_ntohl(((const struct ip_hdr *)pkt)->src.addr) & 0xffc00000u) == 0x64400000u) {
++     * errors about such a packet there. A LAN that uses this range itself is
++     * never the one of the target, and works as it does without a route. */
++    if (!ml_router_paused() && (lwip_ntohl(((const struct ip_hdr *)pkt)->src.addr) & 0xffc00000u) == 0x64400000u) {
 +        ml_router_note_drop(ML_ROUTER_DROP_SOURCE);
 +        pbuf_free(p);
 +        return 1;
@@ -12573,10 +12580,10 @@ index 0000000..a37605b
 +}
 diff --git a/test/host/test_router.c b/test/host/test_router.c
 new file mode 100644
-index 0000000..4f9c2c1
+index 0000000..014cd84
 --- /dev/null
 +++ b/test/host/test_router.c
-@@ -0,0 +1,938 @@
+@@ -0,0 +1,945 @@
 +/*
 + * Host tests for ml_router, together with the real packet filter: what is
 + * forwarded, what is not, and that any input leaves the translation, the
@@ -13274,6 +13281,7 @@ index 0000000..4f9c2c1
 +    CHECK(peer_tcp(PEER, 5000, 443, ACK) == 40);        /* not from the target */
 +    ml_router_get_state(now, &s);
 +    CHECK(s.approved && s.control_alive && s.control_age_s == 7 && s.target_age_s == 7);
++    CHECK(!ml_router_paused() && flows() == 1);
 +    ml_router_set_approved(false);
 +    DROPS(ML_ROUTER_DROP_CONTROL, host_tcp(web, 443, ACK));
 +    ml_router_get_state(now, &s);
@@ -13287,6 +13295,12 @@ index 0000000..4f9c2c1
 +    ml_router_control_alive(now + 1);                   /* another task, a moment later */
 +    ml_router_get_state(now, &s);
 +    CHECK(s.control_alive && s.control_age_s == 0);
++    /* Without another packet too */
++    now += ML_ROUTER_TCP_OPEN_S;
++    ml_router_get_state(now, &s);
++    CHECK(flows() == 0);
++    ml_router_pause();
++    CHECK(ml_router_paused());
 +}
 +
 +/* ---- A full table ---- */

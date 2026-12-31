@@ -237,9 +237,12 @@ extern "C" fn air_main() -> ! {
                     };
                 }
                 kind::ROUTE if body.len() <= route::MAX_LEN => route_over_usb(body),
+                // After a failure the board does not restart, which tells that it has not
+                // erased everything.
                 kind::FORGET => {
-                    service::forget();
-                    unsafe { air_forget() }
+                    if service::forget() {
+                        unsafe { air_forget() }
+                    }
                 }
                 kind::USB_UPLINK if phase == Phase::Unprovisioned => {
                     // The radio also runs without a network: it feeds the

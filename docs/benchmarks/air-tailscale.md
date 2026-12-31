@@ -142,7 +142,7 @@ acknowledgements of the board is a hypothesis.
 
 Throughput did not decrease with uptime in either run. With 802.11b/g it was already
 0.28–0.36 Mbit/s 13 seconds after a start. The 1.6–1.8 Mbit/s of the first
-measurements was not reached again.
+measurements was reached again only in run 3 under [Endurance](#endurance).
 
 **Limits of the comparison.**
 
@@ -182,35 +182,40 @@ The rows above are from firmware before the memory changes. For later values see
 
 ## Endurance
 
-**Method.** Two runs on one board, one after the other, 802.11n without aggregated
+**Method.** Three runs on one board on the same day, 802.11n without aggregated
 reception. A sample has 20 ICMP requests and a status request through the tunnel.
-Every fifth sample adds two TCP transfers of 300 kB per direction. Run 2 has the
-change to the handshake described below.
+Every fifth sample adds two TCP transfers of 300 kB per direction. Runs 2 and 3 have
+the change to the handshake described below. Before run 3 the access point was set to a fixed
+channel, and the board was disconnected from power and started again.
 
-| Measure | Run 1 | Run 2 |
-| --- | --- | --- |
-| Duration, samples | 1 h 54 min, 100 | 43 min, 41 |
-| RSSI, dBm | −57 to −64 | −57 to −59 |
-| Restarts | 0 | 0 |
-| ICMP loss, average | 24.4% | 0.1% |
-| Samples with 0% and with 100% loss | 57, 17 | 40, 0 |
-| Status requests without an answer | 24 | 0 |
-| Round trip, median and 95th percentile | 227 ms, 1,991 ms | 159 ms, 248 ms |
-| TCP to the board, median and range, Mbit/s | 0.11 (0.07–0.16), n = 14 | 0.12 (0.09–0.24), n = 18 |
-| TCP from the board, median and range, Mbit/s | 0.10 (0.01–0.30), n = 18 | 0.18 (0.11–0.24), n = 18 |
-| TCP transfers that failed or timed out | 48 of 80 | 0 of 36 |
-| Lowest free heap | 8.7 KB | 56.7 KB |
-| Overlapping handshake tasks | 15 | 0 |
+| Measure | Run 1 | Run 2 | Run 3 |
+| --- | --- | --- | --- |
+| Duration, samples | 1 h 54 min, 100 | 43 min, 41 | 31 min, 31 |
+| RSSI, dBm | −57 to −64 | −57 to −59 | −62 to −67 |
+| Restarts | 0 | 0 | 0 |
+| ICMP loss, average | 24.4% | 0.1% | 0.2% |
+| Samples with 0% and with 100% loss | 57, 17 | 40, 0 | 30, 0 |
+| Status requests without an answer | 24 | 0 | 0 |
+| Round trip, median and 95th percentile | 227 ms, 1,991 ms | 159 ms, 248 ms | 8 ms, 19 ms |
+| TCP to the board, median and range, Mbit/s | 0.11 (0.07–0.16), n = 14 | 0.12 (0.09–0.24), n = 18 | 1.71 (1.50–1.80), n = 14 |
+| TCP from the board, median and range, Mbit/s | 0.10 (0.01–0.30), n = 18 | 0.18 (0.11–0.24), n = 18 | 1.47 (0.81–1.60), n = 14 |
+| TCP transfers that failed or timed out | 48 of 80 | 0 of 36 | 0 of 28 |
+| Lowest free heap | 8.7 KB | 56.7 KB | 75.3 KB |
+| Overlapping handshake tasks | 15 | 0 | 0 |
 
-Free memory did not decrease over time in either run. In run 1 the lowest value was
+Free memory did not decrease over time in any run. In run 1 the lowest value was
 45.2 KB for 36 minutes and fell while handshakes overlapped. A finished handshake task
 keeps its 28 KB until the idle task runs, and a second task could start before that.
 The firmware now waits until the memory is free. A host test covers the change.
 
 The Wi-Fi link was unstable in run 1 for a reason that was not found, and stable in
 run 2. The runs therefore do not show how much of the difference is due to the change.
-Throughput was lower than in the earlier series. Requests to the local address, outside
-the tunnel, also took more than 100 ms. The cause was not found.
+In runs 1 and 2 throughput was lower than in the earlier series, and requests to the
+local address, outside the tunnel, also took more than 100 ms. Run 3 reached the rates of
+the first measurements again, at a weaker signal. Runs 2
+and 3 used the same image, and both began within minutes of a restart, so the difference
+points to the Wi-Fi link. The effects of the fixed channel, the position of the board and
+other traffic were not separated.
 
 ## Updates over the tailnet
 
@@ -237,4 +242,5 @@ One run per case, RSSI −70 to −73 dBm.
 The board operates as a directly connected Tailscale node with a post-quantum
 handshake. It needs a strong signal and reduced transmit power. With this access point
 802.11n without aggregated reception avoids the loss that 802.11b/g shows under load.
-Throughput to the board stays below 1 Mbit/s and is limited below the tunnel.
+Throughput depends on the Wi-Fi link: with the same radio settings the medians of the
+endurance runs were between 0.1 and 1.7 Mbit/s.

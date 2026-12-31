@@ -21,14 +21,15 @@ to other devices yet.
 
 ## Measured results
 
-One ESP32-C3 at −58 to −64 dBm, 160 MHz, through Tailscale over Wi-Fi with the radio
+One ESP32-C3 at −57 to −67 dBm, 160 MHz, through Tailscale over Wi-Fi with the radio
 setting of the firmware:
 
 | Metric | Result |
 | --- | --- |
 | TCP from the board, short series | 0.6–1.2 Mbit/s |
 | TCP to the board, short series | 0.3–1.1 Mbit/s |
-| TCP in either direction, endurance runs, median | 0.1–0.2 Mbit/s |
+| TCP to the board, medians of three endurance runs | 0.11, 0.12, 1.71 Mbit/s |
+| TCP from the board, medians of the same runs | 0.10, 0.18, 1.47 Mbit/s |
 | UDP to the board at 1 Mbit/s | 0% lost in four runs |
 
 The method, the variation and the limitations are in

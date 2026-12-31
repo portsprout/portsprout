@@ -66,6 +66,50 @@ Peers select this handshake when the node reports capability version 152 or late
 See [Tailscale's documentation](https://tailscale.com/docs/concepts/post-quantum-cryptography)
 and [wireguard-go](https://github.com/tailscale/wireguard-go).
 
+## Route to one LAN host
+
+An option, off by default, lets peers reach one IPv4 address on the LAN. The
+[guide](../guides/air-lan-host.md) describes its use.
+
+MicroLink's own subnet router turns on IP forwarding and NAPT in lwIP. For a single
+host that forwards too much (from the source of ESP-IDF 6.1.1 and MicroLink):
+
+- Hosts on the LAN can send packets into the tunnel through the board.
+- There is no port list and no limit per peer. The table takes 16 KB of heap.
+- Open connections continue after the packet filter or the route changes.
+
+The option leaves both off and tracks connections itself:
+
+- A packet is forwarded only if its port is in the local list, the control plane has
+  approved the route and was heard from within 300 seconds, and the packet filter has a
+  rule for it. This applies to every packet of a connection, in both directions.
+- The address must be on the board's own network and must not be the board's.
+- The LAN cannot open connections. Replies need a tracked connection.
+- The source address is the board's. A connection belongs to one peer and ends when the
+  peer is removed or changes its key or address.
+- The table holds 32 connections, 16 per peer. When it is full, a connection that has
+  been idle for an eighth of its timeout is replaced. Otherwise the new one is refused.
+- ICMP, fragments, IP options and UDP replies over 1,280 bytes are dropped. The TCP
+  segment size is limited to 1,240 bytes.
+
+| Build | Static RAM | Flash |
+| --- | --- | --- |
+| Option on, 32 connections | +848 bytes, of which 20 per connection | +5.3 KB |
+| Option off | None | +64 bytes |
+
+Measured from the linked images against the same revision without the option. It uses no
+heap of its own.
+
+This is stricter than Tailscale's own client, whose filter accepts every TCP segment
+that does not open a connection
+([source](https://github.com/tailscale/tailscale/blob/v1.106.7/wgengine/filter/filter.go)).
+Unanswered TCP connections (60 s) and single UDP exchanges (30 s) time out earlier than
+RFC 5382 and RFC 4787 recommend.
+
+The tests cover the packet parser with one million random and mutated packets under
+AddressSanitizer, the path from a WireGuard peer to a LAN interface and back, and
+lwIP on an emulated ESP32-C3.
+
 ## Open limitations
 
 - Four peers have a slot at the same time. One can be reserved. The other known peers
@@ -74,3 +118,7 @@ and [wireguard-go](https://github.com/tailscale/wireguard-go).
 - The nearest relay region is a build option.
 - A port denied by the tailnet policy has not been tested from a real peer.
 - Handshake time and stack use have not been measured on the board.
+- The route to a LAN host has not been tested on hardware or in a tailnet. That the
+  control plane reports an approved route in the node's own `AllowedIPs` is taken from
+  the source of Tailscale's client.
+- A device that takes over the address of the LAN host receives its traffic.

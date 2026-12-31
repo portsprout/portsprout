@@ -1,5 +1,5 @@
 diff --git a/README.md b/README.md
-index a1e0a1e..fec0267 100644
+index a1e0a1e..84616c8 100644
 --- a/README.md
 +++ b/README.md
 @@ -67,8 +67,10 @@ control plane over TLS (PR #22).
@@ -15,7 +15,7 @@ index a1e0a1e..fec0267 100644
  
  The device shows up as **Linux** in the admin console (`Hostinfo.OS`).
  
-@@ -226,12 +228,13 @@ override the Kconfig defaults at runtime.
+@@ -226,15 +228,17 @@ override the Kconfig defaults at runtime.
  
  | Option | Default | Notes |
  |---|---|---|
@@ -31,7 +31,50 @@ index a1e0a1e..fec0267 100644
  | `ML_ZERO_COPY_WG` | n | High-throughput receive path on a raw lwIP PCB (contributed by dj-oyu). |
  | `ML_UDP_RX_TASK_PRIO` | 7 | UDP callback task priority. |
  | `ML_SUBNET_ROUTER` / `ML_ADVERTISE_ROUTES` | n / "" | Subnet router and exit node; turns on lwIP IP forwarding and NAPT. |
-@@ -482,7 +485,7 @@ paths, control-plane PINGs every 5 s), so the device is never fully idle while c
++| `ML_HOST_ROUTER` / `ML_HOST_ROUTE` / `ML_HOST_ROUTE_PORTS` | n / "" / "" | Route to one host on the LAN, on listed ports, without lwIP forwarding. |
+ | `ML_OTA_ROLLBACK` / `ML_OTA_CONFIRM_TIMEOUT_S` | y / 300 | With bootloader rollback: keep an OTA update only once it connects. |
+ | `ML_STOP_TIMEOUT_MS` | 30000 | How long `microlink_stop()` waits. |
+ | MicroLink log verbosity | Same as ESP-IDF | Compile-time level for MicroLink's own logs (`ML_LOG_LEVEL_WARN` / `_INFO` / `_DEBUG` / `_VERBOSE`). Warning saves about 17–23 KB of flash. Debug/Verbose messages also need `esp_log_level_set("<tag>", ...)` at run time. |
+@@ -392,6 +396,38 @@ clients: `tailscale set --accept-routes`, or select the device as exit node.
+   through the device as exit node over IPv4 and IPv6 (the internet saw the device's SLAAC address),
+   and LAN hosts reachable through an IPv6 /64 route.
+ 
++### One host on the LAN
++
++`CONFIG_ML_HOST_ROUTER=y` is a much narrower alternative: peers reach one IPv4 address on the LAN, on
++listed ports. lwIP's IP forwarding and NAPT stay off.
++
++```
++CONFIG_ML_HOST_ROUTER=y
++CONFIG_ML_HOST_ROUTE="192.0.2.10/32"
++CONFIG_ML_HOST_ROUTE_PORTS="tcp:443, udp:53"      # up to 8 single ports
++```
++
++- Every packet, in both directions and of open connections too, needs all of this: the port is in the
++  list, the control plane routes the address to this device, it was heard from within
++  `ML_HOST_ROUTE_STALE_S` (300 s), and the tailnet's packet filter has a rule for it. When one goes away,
++  or the peer does, its connections stop.
++- With an empty or invalid address or list, nothing is advertised or forwarded; the device itself still
++  joins the tailnet. Wider prefixes, IPv6, and loopback, link-local, multicast and tailnet addresses are invalid.
++- The address must be on the network of an Ethernet or Wi-Fi station interface, and not be the device's own.
++- The LAN cannot open connections into the tailnet. Only replies of a tracked connection get there.
++- Traffic leaves with the device's LAN address and a port from 32768 to 49151. The table holds
++  `ML_HOST_ROUTE_FLOWS` (32) connections of 20 bytes, at most `ML_HOST_ROUTE_PEER_FLOWS` (16) per peer. When
++  it is full, the connection idle the longest is replaced if that was for an eighth of its timeout;
++  otherwise the new one is refused.
++- Not forwarded: ICMP (ping, traceroute and errors), fragments, IP options and UDP replies over 1280
++  bytes. The TCP segment size is limited to 1240 bytes instead. Two timeouts are shorter than the RFCs ask
++  for: TCP that is not established (60 s) and UDP with a single exchange (30 s).
++- Any device on the LAN that takes over the address gets the traffic. Use TLS or SSH to authenticate the host.
++- `ml_router` logs its counters, without addresses, as warnings at most every 30 s.
++
++The code is in `ml_router.c` (host-tested, with a fuzz test) and `ml_router_lwip.c`. It takes lwIP's IPv4 input
++hook, so an application cannot set `ESP_IDF_LWIP_HOOK_FILENAME` itself.
++
+ ## Config web UI
+ 
+ Enable `CONFIG_ML_ENABLE_CONFIG_HTTPD` (off in all examples). The UI at `http://<vpn-ip>/` shows status
+@@ -482,7 +518,7 @@ paths, control-plane PINGs every 5 s), so the device is never fully idle while c
  | `AUTH_FAILED` state / registration refused | Auth key expired or single-use; the log shows the server's error. |
  | `Control plane health: …` warnings | Messages from the control server, e.g. an expired node key. Re-authorise the device or use a new key. |
  | Connected but unreachable, high latency | Wrong DERP region: set `CONFIG_ML_DERP_REGION`. Symmetric NAT (logged at boot) prevents direct paths. |
@@ -41,7 +84,7 @@ index a1e0a1e..fec0267 100644
  | Map response truncated or out of memory | Raise the H2/JSON buffer sizes or enable PSRAM. |
  | Cellular `SIM not detected` / no reply to AT | Wiring (TX/RX crossed), modem power supply, baud rate. |
 diff --git a/components/microlink/CMakeLists.txt b/components/microlink/CMakeLists.txt
-index a867393..bc9a9be 100644
+index a867393..6eb8281 100644
 --- a/components/microlink/CMakeLists.txt
 +++ b/components/microlink/CMakeLists.txt
 @@ -5,11 +5,13 @@ set(SRCS
@@ -58,7 +101,18 @@ index a867393..bc9a9be 100644
      "src/ml_routes.c"
      "src/ml_nat66.c"
      "src/ml_ota.c"
-@@ -81,6 +83,7 @@ idf_component_register(
+@@ -45,6 +47,10 @@ list(APPEND SRCS
+     ${WG_CRYPTO}
+ )
+ 
++if(CONFIG_ML_HOST_ROUTER)
++    list(APPEND SRCS "src/ml_router.c" "src/ml_router_lwip.c")
++endif()
++
+ set(REQUIRES
+     nvs_flash
+     esp_wifi
+@@ -81,11 +87,20 @@ idf_component_register(
      PRIV_INCLUDE_DIRS
          "${WG_DIR}"
          "${WG_DIR}/crypto/refc"
@@ -66,7 +120,20 @@ index a867393..bc9a9be 100644
      REQUIRES ${REQUIRES}
  )
  
-@@ -104,3 +107,45 @@ endif()
+ target_compile_definitions(${COMPONENT_LIB} PRIVATE WIREGUARD_CRYPTO_REFC=1)
+ 
++# ml_router sees IPv4 packets before lwIP does. An application with its own
++# ESP_IDF_LWIP_HOOK_FILENAME cannot use it as it is.
++if(CONFIG_ML_HOST_ROUTER)
++    idf_component_get_property(LWIP_LIB lwip COMPONENT_LIB)
++    target_include_directories(${LWIP_LIB} PRIVATE "${COMPONENT_DIR}/include")
++    target_compile_definitions(${LWIP_LIB} PRIVATE "ESP_IDF_LWIP_HOOK_FILENAME=\"ml_lwip_hook.h\"")
++endif()
++
+ # False positive of GCC's array-bounds check in x25519.c
+ set_source_files_properties("${WG_DIR}/crypto/refc/x25519.c"
+     PROPERTIES COMPILE_FLAGS "-Wno-stringop-overread")
+@@ -104,3 +119,45 @@ endif()
  if(NOT CONFIG_COMPILER_OPTIMIZATION_NONE)
      set_source_files_properties(src/nacl_box.c ${WG_CRYPTO} PROPERTIES COMPILE_OPTIONS "-O2")
  endif()
@@ -113,7 +180,7 @@ index a867393..bc9a9be 100644
 +    target_link_libraries(${COMPONENT_LIB} INTERFACE ${PQ_LIB})
 +endif()
 diff --git a/components/microlink/Kconfig b/components/microlink/Kconfig
-index 71ee2ad..0cfe71f 100644
+index 71ee2ad..b4b3e6d 100644
 --- a/components/microlink/Kconfig
 +++ b/components/microlink/Kconfig
 @@ -26,12 +26,28 @@ menu "MicroLink V2 Configuration"
@@ -200,6 +267,71 @@ index 71ee2ad..0cfe71f 100644
  
      config ML_SUBNET_ROUTER
          bool "Subnet router / exit node"
+@@ -209,6 +221,64 @@ menu "MicroLink V2 Configuration"
+             lwip_hook_ip6_input(). An application that needs the hook too
+             defines microlink_ip6_input_hook() instead (see microlink.h).
+ 
++    config ML_HOST_ROUTER
++        bool "Route to one host on the LAN"
++        depends on ML_PACKET_FILTER_ENFORCE && !ML_SUBNET_ROUTER
++        depends on !LWIP_IP_FORWARD && !LWIP_IPV6_FORWARD
++        default n
++        help
++            Let tailnet peers reach one IPv4 address on the LAN, on the TCP
++            and UDP ports listed below. Unlike ML_SUBNET_ROUTER this does not
++            turn on lwIP's IP forwarding and NAPT: MicroLink tracks each
++            connection itself and forwards nothing else. See ml_router.h.
++
++            The route has to be approved in the admin console (or by
++            autoApprovers), and the tailnet's packet filter has to allow the
++            traffic too.
++
++    config ML_HOST_ROUTE
++        string "Address"
++        depends on ML_HOST_ROUTER
++        default ""
++        help
++            An IPv4 address with /32, e.g. "192.0.2.10/32". It must be on the
++            network of the device's Wi-Fi or Ethernet interface. If this or
++            the list of ports is empty or invalid, nothing is advertised or
++            forwarded.
++
++    config ML_HOST_ROUTE_PORTS
++        string "Ports"
++        depends on ML_HOST_ROUTER
++        default ""
++        help
++            Up to 8 single ports with their protocol, separated by commas,
++            e.g. "tcp:443, udp:53".
++
++    config ML_HOST_ROUTE_FLOWS
++        int "Connections at the same time"
++        depends on ML_HOST_ROUTER
++        default 32
++        range 4 128
++        help
++            Each takes 20 bytes of static RAM. When all are in use, a
++            connection that has been idle for an eighth of its timeout is
++            dropped for a new one. If there is none, the new one is refused.
++
++    config ML_HOST_ROUTE_PEER_FLOWS
++        int "Connections at the same time from one peer"
++        depends on ML_HOST_ROUTER
++        default 16
++        range 1 128
++
++    config ML_HOST_ROUTE_STALE_S
++        int "Seconds without the control plane until routing stops"
++        depends on ML_HOST_ROUTER
++        default 300
++        range 150 86400
++        help
++            Without contact the packet filter may be out of date. Peers and
++            the device itself stay reachable.
++
+     config ML_OTA_ROLLBACK
+         bool "Keep an OTA-updated firmware only once it connects"
+         depends on BOOTLOADER_APP_ROLLBACK_ENABLE
 diff --git a/components/microlink/components/pq-handshake/include/pq_handshake.h b/components/microlink/components/pq-handshake/include/pq_handshake.h
 new file mode 100644
 index 0000000..538f826
@@ -3384,7 +3516,7 @@ index 6639ef3..e72b5a1 100644
      /* VPN IPs of peers with a usable WireGuard session (0 = none), written
       * only by wg_mgr with atomic stores and read by ml_wg_mgr_peer_is_up()
 diff --git a/components/microlink/include/ml_filter.h b/components/microlink/include/ml_filter.h
-index c13f2ef..b7fdf77 100644
+index c13f2ef..13d8128 100644
 --- a/components/microlink/include/ml_filter.h
 +++ b/components/microlink/include/ml_filter.h
 @@ -46,6 +46,15 @@ typedef struct {
@@ -3423,6 +3555,28 @@ index c13f2ef..b7fdf77 100644
  
  /*
   * Addresses the device accepts traffic for: its tailnet IP (host byte
+@@ -84,6 +99,21 @@ void ml_filter_set_local6(const uint8_t self6[16], bool exit_node, const ml_rout
+  */
+ bool ml_filter_check_inbound(const uint8_t *pkt, size_t len, uint32_t now_ms);
+ 
++/*
++ * Whether a rule allows this TCP or UDP traffic (addresses in host byte order).
++ * Unlike ml_filter_check_inbound() it lets nothing through for being part of
++ * something older, and it is false unless a policy is there and enforced. For a
++ * caller that tracks connections itself and asks for every packet.
++ */
++bool ml_filter_allows(uint32_t src, uint32_t dst, uint8_t proto, uint16_t dport);
++
++/**
++ * Whether the control plane has approved our route: it then adds exactly that
++ * prefix to the AllowedIPs of our own node in the MapResponse. False for an
++ * expired node.
++ */
++bool ml_filter_route_approved(const struct cJSON *self_node, const ml_route_t *route);
++
+ /* Outbound IPv4 packet into the tunnel (at least the first 28 bytes):
+  * records UDP flows so replies are accepted. */
+ void ml_filter_note_outbound(const uint8_t *pkt, size_t len, uint32_t now_ms);
 diff --git a/components/microlink/include/ml_json_slices.h b/components/microlink/include/ml_json_slices.h
 new file mode 100644
 index 0000000..75fd0a9
@@ -3601,6 +3755,23 @@ index 0000000..75fd0a9
 +}
 +
 +#endif
+diff --git a/components/microlink/include/ml_lwip_hook.h b/components/microlink/include/ml_lwip_hook.h
+new file mode 100644
+index 0000000..a642521
+--- /dev/null
++++ b/components/microlink/include/ml_lwip_hook.h
+@@ -0,0 +1,11 @@
++/* Included by lwIP (ESP_IDF_LWIP_HOOK_FILENAME) when CONFIG_ML_HOST_ROUTER is
++ * set. See ml_router_lwip.c. */
++#pragma once
++
++struct pbuf;
++struct netif;
++int ml_router_ip4_input(struct pbuf *p, struct netif *inp);
++#define LWIP_HOOK_IP4_INPUT ml_router_ip4_input
++/* The router's ports. The answer to a lookup of our own must not look like the
++ * reply to a peer. See free_port() in ml_router.c. */
++#define DNS_PORT_ALLOWED(port) ((port) >= 1024 && ((port) & 0xC000) != 0x8000)
 diff --git a/components/microlink/include/ml_map_rx.h b/components/microlink/include/ml_map_rx.h
 new file mode 100644
 index 0000000..252f2c9
@@ -3751,11 +3922,165 @@ index 0000000..b2864e3
 +bool ml_peer_dir_get(ml_peer_dir_t *dir, const uint8_t key[32], ml_known_peer_t *out);
 +
 +#endif /* ML_PEER_DIR_H */
+diff --git a/components/microlink/include/ml_router.h b/components/microlink/include/ml_router.h
+new file mode 100644
+index 0000000..d3f53f2
+--- /dev/null
++++ b/components/microlink/include/ml_router.h
+@@ -0,0 +1,140 @@
++/*
++ * ml_router: a subnet router for one IPv4 host on the LAN.
++ *
++ * Tailnet peers reach the configured address on the configured TCP and UDP
++ * ports, and nothing else. lwIP's IP forwarding and NAPT stay off: this is the
++ * only code that moves a packet between the tunnel and the LAN, so whatever it
++ * does not recognise is not forwarded.
++ *
++ * A packet from the tunnel is forwarded if
++ *   - it is a complete, unfragmented IPv4 packet without options,
++ *   - its source is a tailnet address (WireGuard has checked that it belongs
++ *     to the peer that sent it),
++ *   - the local list has its destination, protocol and port,
++ *   - the control plane has approved the route, its packet filter allows the
++ *     packet, and it has been heard from within CONFIG_ML_HOST_ROUTE_STALE_S,
++ *   - it belongs to a tracked flow, or opens one.
++ * It leaves with the device's LAN address and a mapped port as source. A
++ * packet from the LAN is forwarded only as the reply of a tracked flow, under
++ * the same conditions, which are checked for every packet.
++ *
++ * Not forwarded: ICMP, including errors about forwarded packets, fragments,
++ * and replies larger than the tunnel's MTU. The TCP segment size is limited in
++ * both directions, so TCP does not need them.
++ *
++ * The core works on packet bytes and is host-tested. The lwIP part is in
++ * ml_router_lwip.c.
++ */
++#pragma once
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++
++#ifdef ESP_PLATFORM
++#include "sdkconfig.h"
++#endif
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#ifdef CONFIG_ML_HOST_ROUTE_FLOWS
++#define ML_ROUTER_FLOWS CONFIG_ML_HOST_ROUTE_FLOWS
++#else
++#define ML_ROUTER_FLOWS 32
++#endif
++#ifdef CONFIG_ML_HOST_ROUTE_PEER_FLOWS
++#define ML_ROUTER_PEER_FLOWS CONFIG_ML_HOST_ROUTE_PEER_FLOWS
++#else
++#define ML_ROUTER_PEER_FLOWS 16
++#endif
++#ifdef CONFIG_ML_HOST_ROUTE_STALE_S
++#define ML_ROUTER_STALE_S CONFIG_ML_HOST_ROUTE_STALE_S
++#else
++#define ML_ROUTER_STALE_S 300
++#endif
++
++#define ML_ROUTER_MAX_PORTS  8
++#define ML_ROUTER_TUNNEL_MTU 1280
++/* Mapped ports: 16384 of them, below the range lwIP takes its own from */
++#define ML_ROUTER_PORT_LO    0x8000u
++
++/* Seconds without a packet after which a flow is forgotten */
++#define ML_ROUTER_TCP_OPENING_S     60      /* no answer to the SYN yet */
++#define ML_ROUTER_TCP_OPEN_S        7440    /* RFC 5382, REQ-5 */
++#define ML_ROUTER_TCP_HALF_CLOSED_S 240
++#define ML_ROUTER_TCP_CLOSED_S      10      /* both sides finished, or a reset */
++#define ML_ROUTER_UDP_S             30      /* one exchange */
++#define ML_ROUTER_UDP_STREAM_S      120     /* RFC 4787, REQ-5 */
++
++typedef struct {
++    uint32_t target;                        /* host byte order */
++    uint8_t  nports;
++    struct { uint16_t port; uint8_t proto; } ports[ML_ROUTER_MAX_PORTS];
++} ml_router_config_t;
++
++typedef enum {
++    ML_ROUTER_DROP_OFF,         /* not configured, or no usable LAN interface */
++    ML_ROUTER_DROP_MALFORMED,   /* also IP options and an expired TTL */
++    ML_ROUTER_DROP_FRAGMENT,
++    ML_ROUTER_DROP_SOURCE,      /* not a tailnet address */
++    ML_ROUTER_DROP_PORT,        /* protocol or port not in the local list */
++    ML_ROUTER_DROP_CONTROL,     /* route not approved, or control plane silent */
++    ML_ROUTER_DROP_FILTER,      /* denied by the tailnet's packet filter */
++    ML_ROUTER_DROP_STATE,       /* TCP segment that belongs to no connection */
++    ML_ROUTER_DROP_FULL,        /* no flow could be freed */
++    ML_ROUTER_DROP_TOO_BIG,
++    ML_ROUTER_DROPS
++} ml_router_drop_t;
++
++typedef struct {
++    uint32_t to_lan, to_tunnel;             /* forwarded packets */
++    uint32_t opened, reclaimed, revoked;    /* flows */
++    uint32_t dropped[ML_ROUTER_DROPS];
++    uint32_t flows;                         /* in the table now */
++} ml_router_stats_t;
++
++/* route: "192.0.2.10/32". ports: "tcp:443, udp:53", at most
++ * ML_ROUTER_MAX_PORTS. False if either is empty or anything in them is not
++ * acceptable; *out is then all zero. */
++bool ml_router_parse(const char *route, const char *ports, ml_router_config_t *out);
++
++/* Set the configuration and forget everything else. NULL turns routing off. */
++void ml_router_start(const ml_router_config_t *config);
++
++/* The configured address in host byte order, 0 when off. */
++uint32_t ml_router_target(void);
++
++/* From the control plane: whether it routes the address to this node, and that
++ * its filter is current. Neither is assumed before it has been said. */
++void ml_router_set_approved(bool approved);
++void ml_router_control_alive(uint32_t now_s);
++
++/* The peer with this address is gone, or has another address now. */
++void ml_router_forget_peer(uint32_t ip);
++
++/* Translate a packet in place. lan_ip: our address on the target's network, in
++ * host byte order. mtu: of the interface it leaves through. now_s: a clock
++ * that never goes back. random: 32 random bits.
++ * Returns the length to send, 0 if the packet must be dropped, or for a packet
++ * from the LAN -1 if it belongs to no flow. That one is left unchanged. */
++int ml_router_from_tunnel(uint8_t *pkt, size_t len, uint32_t lan_ip, uint16_t mtu,
++                          uint32_t now_s, uint32_t random);
++int ml_router_from_lan(uint8_t *pkt, size_t len, uint32_t lan_ip, uint16_t mtu,
++                       uint32_t now_s, uint32_t *peer);
++
++/* Count a packet for the target that never reached the functions above. */
++void ml_router_note_drop(ml_router_drop_t why);
++void ml_router_get_stats(ml_router_stats_t *out);
++
++struct netif;
++/* On tcpip_thread: start routing between this WireGuard netif and the LAN.
++ * NULL stops it. */
++void ml_router_attach(struct netif *wg);
++/* Log the counters, without addresses, if they have changed. */
++void ml_router_log_stats(void);
++
++#ifdef __cplusplus
++}
++#endif
 diff --git a/components/microlink/src/microlink.c b/components/microlink/src/microlink.c
-index 3dce3a1..1be1c0e 100644
+index 3dce3a1..25b986c 100644
 --- a/components/microlink/src/microlink.c
 +++ b/components/microlink/src/microlink.c
-@@ -54,67 +54,50 @@ static void generate_keypair(uint8_t *private_key, uint8_t *public_key) {
+@@ -8,6 +8,7 @@
+ 
+ #include "microlink_internal.h"
+ #include "ml_filter.h"
++#include "ml_router.h"
+ #include "ml_at_validate.h"
+ #include "esp_log.h"
+ #include "esp_random.h"
+@@ -54,67 +55,50 @@ static void generate_keypair(uint8_t *private_key, uint8_t *public_key) {
      x25519_base(public_key, private_key, 1);
  }
  
@@ -3859,7 +4184,25 @@ index 3dce3a1..1be1c0e 100644
  }
  
  /* ============================================================================
-@@ -1018,6 +1001,7 @@ esp_err_t microlink_get_peer_info(const microlink_t *ml, int index, microlink_pe
+@@ -493,6 +477,17 @@ microlink_t *microlink_init(const microlink_config_t *config) {
+         free(ml);
+         return NULL;
+     }
++#endif
++#ifdef CONFIG_ML_HOST_ROUTER
++    ml_router_config_t router;
++    if (ml_router_parse(CONFIG_ML_HOST_ROUTE, CONFIG_ML_HOST_ROUTE_PORTS, &router)) {
++        ml->routes[0] = (ml_route_t){ .net = router.target, .len = 32 };
++        nroutes = 1;
++        ml_router_start(&router);
++    } else {
++        ESP_LOGE(TAG, "ML_HOST_ROUTE or ML_HOST_ROUTE_PORTS is empty or invalid: nothing is routed");
++        ml_router_start(NULL);
++    }
+ #endif
+     ml->route_count = (uint8_t)nroutes;
+     ml->route6_count = (uint8_t)nroutes6;
+@@ -1018,6 +1013,7 @@ esp_err_t microlink_get_peer_info(const microlink_t *ml, int index, microlink_pe
      memcpy(info->public_key, p->public_key, 32);
      info->online = p->online;
      info->direct_path = p->has_direct_path;
@@ -3868,18 +4211,19 @@ index 3dce3a1..1be1c0e 100644
  }
  
 diff --git a/components/microlink/src/ml_coord.c b/components/microlink/src/ml_coord.c
-index 8ac0635..844b920 100644
+index 8ac0635..408d8a0 100644
 --- a/components/microlink/src/ml_coord.c
 +++ b/components/microlink/src/ml_coord.c
-@@ -23,6 +23,7 @@
+@@ -23,6 +23,8 @@
  
  #include "microlink_internal.h"
  #include "ml_filter.h"
++#include "ml_router.h"
 +#include "ml_json_slices.h"
  #include "x25519.h"
  #include "esp_log.h"
  #include "esp_timer.h"
-@@ -164,8 +165,11 @@ static int coord_raw_recv(microlink_t *ml, uint8_t *buf, size_t len) {
+@@ -164,8 +166,11 @@ static int coord_raw_recv(microlink_t *ml, uint8_t *buf, size_t len) {
      }
  }
  
@@ -3891,7 +4235,7 @@ index 8ac0635..844b920 100644
  #ifdef CONFIG_ML_CTRL_TLS
      ml_coord_tls_free(ml);
  #endif
-@@ -175,6 +179,27 @@ static void coord_close_conn(microlink_t *ml) {
+@@ -175,6 +180,27 @@ static void coord_close_conn(microlink_t *ml) {
      }
  }
  
@@ -3919,7 +4263,7 @@ index 8ac0635..844b920 100644
  static int coord_send(microlink_t *ml, const uint8_t *data, size_t len) {
      /* Set send timeout to prevent indefinite blocking (v1 uses MSG_DONTWAIT) */
      struct timeval snd_tv = { .tv_sec = 5, .tv_usec = 0 };
-@@ -384,20 +409,6 @@ static int noise_recv_payload(microlink_t *ml, ml_noise_state_t *noise,
+@@ -384,20 +410,6 @@ static int noise_recv_payload(microlink_t *ml, ml_noise_state_t *noise,
      return (int)pt_len;
  }
  
@@ -3940,7 +4284,7 @@ index 8ac0635..844b920 100644
  /* ============================================================================
   * State: DNS_RESOLVE + TCP_CONNECT
   * ========================================================================== */
-@@ -614,6 +625,8 @@ static int do_noise_handshake(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -614,6 +626,8 @@ static int do_noise_handshake(microlink_t *ml, ml_noise_state_t *noise) {
      /* Verify 101 Switching Protocols (status line only, not anywhere in the body) */
      if (strncmp((char *)resp, "HTTP/1.1 101", 12) != 0) {
          ESP_LOGE(TAG, "Noise upgrade rejected: %.200s", resp);
@@ -3949,7 +4293,7 @@ index 8ac0635..844b920 100644
          free(resp);
          return -1;
      }
-@@ -911,6 +924,118 @@ static void process_proactive_frames(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -911,6 +925,118 @@ static void process_proactive_frames(microlink_t *ml, ml_noise_state_t *noise) {
      ml->coord_st.extra_data_len = 0;
  }
  
@@ -4068,7 +4412,7 @@ index 8ac0635..844b920 100644
  /* ============================================================================
   * State: H2_PREFACE - Send HTTP/2 connection preface (Noise-encrypted)
   * ========================================================================== */
-@@ -951,14 +1076,13 @@ static int do_h2_preface(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -951,14 +1077,13 @@ static int do_h2_preface(microlink_t *ml, ml_noise_state_t *noise) {
      ESP_LOGI(TAG, "H2 preface sent (%d bytes, conn window=%luKB)",
               pos, (unsigned long)(ML_H2_BUFFER_SIZE / 1024));
  
@@ -4088,7 +4432,7 @@ index 8ac0635..844b920 100644
      }
  
      int64_t t_h2_done = esp_timer_get_time();
-@@ -1187,105 +1311,24 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -1187,105 +1312,24 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
  
      if (followup) coord_set_rcv_timeout(ml, ML_LOGIN_FOLLOWUP_WAIT_MS);
  
@@ -4139,9 +4483,17 @@ index 8ac0635..844b920 100644
 -                break;
 -            }
 -            scan += 9 + fl;
--        }
--    }
--
++    /* Read the RegisterResponse until its stream ends */
++    ml_map_rx_result_t rx = {0};
++    for (int i = 0; i < 200 && !rx.closed; i++) {
++        int got = lp_read_frame(ml, noise);
++        if (got == 0) break;   /* timeout */
++        if (got < 0 || lp_consume_h2(ml, noise, 1, &rx) < 0) {
++            return followup && !ml->coord_st.map_failed ? ML_REG_PENDING : -1;
+         }
+     }
++    lp_send_window_update(ml, noise, rx.data_bytes, 0);
+ 
 -    /* Parse H2 frames from accumulated buffer */
 -    bool got_end_stream = false;
 -    int fpos = 0;
@@ -4172,21 +4524,13 @@ index 8ac0635..844b920 100644
 -                if (f_flags & 0x01) got_end_stream = true;
 -            }
 -            if (f_type == 0x01 && (f_flags & 0x01)) got_end_stream = true;
-+    /* Read the RegisterResponse until its stream ends */
-+    ml_map_rx_result_t rx = {0};
-+    for (int i = 0; i < 200 && !rx.closed; i++) {
-+        int got = lp_read_frame(ml, noise);
-+        if (got == 0) break;   /* timeout */
-+        if (got < 0 || lp_consume_h2(ml, noise, 1, &rx) < 0) {
-+            return followup && !ml->coord_st.map_failed ? ML_REG_PENDING : -1;
-         }
+-        }
 -
 -        fpos += f_len;
-     }
+-    }
 -    (void)got_end_stream;  /* Currently unused for completion detection (suppress -Wunused-but-set-variable) */
 -    free(h2_resp);
-+    lp_send_window_update(ml, noise, rx.data_bytes, 0);
- 
+-
 -    /* Send connection-level WINDOW_UPDATE for RegisterResponse.
 -     * Stream 1 is closed (END_STREAM received), only update connection level. */
 -    if (resp_total > 0) {
@@ -4208,7 +4552,7 @@ index 8ac0635..844b920 100644
          if (followup) {
              ESP_LOGI(TAG, "Still waiting for the login");
              return ML_REG_PENDING;
-@@ -1295,55 +1338,16 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -1295,55 +1339,16 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
          return 0;
      }
  
@@ -4271,7 +4615,7 @@ index 8ac0635..844b920 100644
  
      /* The control plane reports auth problems in-band: a non-empty Error or
       * MachineAuthorized=false means the auth key was rejected (expired,
-@@ -1457,9 +1461,63 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -1457,9 +1462,63 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
   * State: FETCH_PEERS - Send MapRequest, parse MapResponse
   * ========================================================================== */
  
@@ -4295,8 +4639,7 @@ index 8ac0635..844b920 100644
 +    ml_json_slice v;
 +    return ml_json_find(map, name, &v) && ml_json_array_init(it, v);
 +}
- 
--static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
++
 +/* Hand an update to the wg_mgr task. The queue is short on boards without
 + * PSRAM, so give it time to empty. */
 +static bool queue_peer_update(microlink_t *ml, ml_peer_update_t *update) {
@@ -4306,7 +4649,8 @@ index 8ac0635..844b920 100644
 +    free(update);
 +    return false;
 +}
-+
+ 
+-static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
 +/* Cap and CapMap of a tailcfg.Node or PeerChange */
 +static void parse_peer_caps(const cJSON *peer, ml_peer_update_t *update) {
 +    const cJSON *cap = cJSON_GetObjectItemCaseSensitive(peer, "Cap");
@@ -4337,7 +4681,7 @@ index 8ac0635..844b920 100644
      /* Try all field names used by Tailscale (copied from v1 lines 3176-3184):
       *   "Peers"        - Full peer list (initial Stream=false response)
       *   "PeersChanged" - Incremental updates (Stream=true long-poll)
-@@ -1467,38 +1525,26 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
+@@ -1467,38 +1526,26 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
      static uint32_t s_netmap_gen = 0;
      bool full_list = false;          /* "Peers" = complete set; "PeersChanged" = delta */
      bool dropped_any = false;
@@ -4384,7 +4728,7 @@ index 8ac0635..844b920 100644
              continue;
          }
  
-@@ -1547,6 +1593,11 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
+@@ -1547,6 +1594,11 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
              update->disco_valid = parse_key32(hex, update->disco_key);
          }
  
@@ -4396,7 +4740,7 @@ index 8ac0635..844b920 100644
          /* VPN IP from Addresses */
          cJSON *addresses = cJSON_GetObjectItem(peer, "Addresses");
          if (addresses) update->has_ip6 = addresses_ip6(addresses, update->vpn_ip6);
-@@ -1609,31 +1660,23 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
+@@ -1609,31 +1661,23 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
          ESP_LOGI(TAG, "  Peer: %s (%s) derp=%d eps=%d",
                   update->hostname, ip_str, update->derp_region, update->endpoint_count);
  
@@ -4432,7 +4776,7 @@ index 8ac0635..844b920 100644
          }
      }
  
-@@ -1643,18 +1686,17 @@ check_removed:
+@@ -1643,18 +1687,17 @@ check_removed:
       * code only accepted nodekey strings, so every removal was ignored and a
       * deleted/revoked node kept WireGuard access until reboot. A nodekey string
       * is still accepted as a fallback. */
@@ -4457,7 +4801,7 @@ index 8ac0635..844b920 100644
  
              update->action = ML_PEER_REMOVE;
              if (is_id) {
-@@ -1675,10 +1717,7 @@ check_removed:
+@@ -1675,10 +1718,7 @@ check_removed:
                           update->public_key[2], update->public_key[3]);
              }
  
@@ -4469,7 +4813,7 @@ index 8ac0635..844b920 100644
          }
      }
  
-@@ -1686,11 +1725,9 @@ check_removed:
+@@ -1686,11 +1726,9 @@ check_removed:
       * by NodeID with optional DERPRegion / Endpoints / Online / Key / DiscoKey.
       * (The old code parsed it as an object keyed by nodekey, so every patch -
       * including online/offline transitions and key rotations - was ignored.) */
@@ -4483,7 +4827,7 @@ index 8ac0635..844b920 100644
              if (cJSON_IsObject(patch)) {
                  cJSON *pid = cJSON_GetObjectItem(patch, "NodeID");
                  if (!pid || !cJSON_IsNumber(pid)) continue;
-@@ -1715,6 +1752,9 @@ check_removed:
+@@ -1715,6 +1753,9 @@ check_removed:
                          update->disco_valid = parse_key32(hex, update->disco_key);
                      }
  
@@ -4493,7 +4837,7 @@ index 8ac0635..844b920 100644
                      /* Liveness transitions arrive here on the long-poll stream,
                       * so this is what keeps Online fresh between full peer
                       * lists. A patch is partial — an absent field means
-@@ -1767,14 +1807,14 @@ check_removed:
+@@ -1767,14 +1808,14 @@ check_removed:
                               i64_to_str(id_str, update->node_id), update->endpoint_count,
                               update->key_valid, update->disco_valid);
  
@@ -4512,23 +4856,39 @@ index 8ac0635..844b920 100644
  }
  
  /* Add Endpoints + EndpointTypes arrays to a MapRequest JSON object.
-@@ -1850,13 +1890,8 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
+@@ -1849,14 +1890,24 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
+     return count;
  }
  
- /* Ingest the self-node info (VPN IP / HomeDERP / KeyExpiry / Expired) from
+-/* Ingest the self-node info (VPN IP / HomeDERP / KeyExpiry / Expired) from
 - * a MapResponse. Shared parser called from both paths — the Stream=false
 - * one-shot fetch and the streaming_map_fetch initial netmap (extracted from
 - * do_fetch_peers). */
 -static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
 -    cJSON *node = cJSON_GetObjectItem(map_json, "Node");
 -    if (!node) return;
--
++/* An update with a self node always has all of it */
++static void update_route_approval(microlink_t *ml, const cJSON *node) {
++#ifdef CONFIG_ML_HOST_ROUTER
++    ml_router_set_approved(ml->route_count == 1 && ml_filter_route_approved(node, &ml->routes[0]));
++#else
++    (void)ml; (void)node;
++#endif
++}
+ 
++static void control_is_alive(void) {
++#ifdef CONFIG_ML_HOST_ROUTER
++    ml_router_control_alive((uint32_t)(ml_get_time_ms() / 1000));
++#endif
++}
++
++/* Ingest the self-node info (VPN IP / HomeDERP / KeyExpiry / Expired) from
 + * the initial netmap. */
 +static void parse_self_node(microlink_t *ml, const cJSON *node) {
      /* Extract VPN IP if not already set */
      if (ml->vpn_ip == 0) {
          cJSON *addresses = cJSON_GetObjectItem(node, "Addresses");
-@@ -1910,24 +1945,9 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
+@@ -1910,24 +1961,9 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
      /* Parse KeyExpiry (ISO 8601: "YYYY-MM-DDTHH:MM:SSZ") */
      cJSON *key_expiry = cJSON_GetObjectItem(node, "KeyExpiry");
      if (key_expiry && key_expiry->valuestring) {
@@ -4556,7 +4916,7 @@ index 8ac0635..844b920 100644
              char epoch_str[21];
              ESP_LOGI(TAG, "Key expiry: %s (epoch: %s)", key_expiry->valuestring,
                       i64_to_str(epoch_str, ml->key_expiry_epoch));
-@@ -1944,25 +1964,35 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
+@@ -1944,25 +1980,35 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
      }
  }
  
@@ -4608,7 +4968,7 @@ index 8ac0635..844b920 100644
  
          cJSON *rcode = cJSON_GetObjectItem(region_obj, "RegionCode");
          if (rcode && rcode->valuestring) {
-@@ -2023,31 +2053,18 @@ static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
+@@ -2023,31 +2069,18 @@ static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
          }
  
          ml->derp_region_count++;
@@ -4647,7 +5007,7 @@ index 8ac0635..844b920 100644
  
      /* Build MapRequest JSON */
      cJSON *root = cJSON_CreateObject();
-@@ -2110,254 +2127,7 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2110,254 +2143,7 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
      }
      free(h2_buf);
  
@@ -4903,7 +5263,7 @@ index 8ac0635..844b920 100644
  }
  
  /* ============================================================================
-@@ -2368,9 +2138,8 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2368,9 +2154,8 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
   * omit_peers=false is for streaming_map_fetch: when the initial peer fetch
   * is not done via Stream=false, the first stream message must carry the
   * full netmap (Peers + DERPMap), so OmitPeers is dropped. */
@@ -4914,7 +5274,7 @@ index 8ac0635..844b920 100644
      cJSON *root = cJSON_CreateObject();
      if (!root) return -1;
  
-@@ -2440,423 +2209,208 @@ static int do_start_long_poll(microlink_t *ml, ml_noise_state_t *noise, bool omi
+@@ -2440,423 +2225,209 @@ static int do_start_long_poll(microlink_t *ml, ml_noise_state_t *noise, bool omi
      return 0;
  }
  
@@ -5048,6 +5408,7 @@ index 8ac0635..844b920 100644
 +
 +    ok = map_member(map, "Node", &node) && ok;
 +    if (cJSON_IsObject(node)) {
++        update_route_approval(ml, node);
 +        if (initial) {
 +            parse_self_node(ml, node);
 +        } else {
@@ -5064,7 +5425,10 @@ index 8ac0635..844b920 100644
 -    /* With streaming_map_fetch, DERPMap updates also arrive on this stream. */
 -    if (ml->config.streaming_map_fetch) {
 -        parse_derp_map_from_map(ml, update_json);
--    }
++    /* With streaming_map_fetch, DERPMap updates also arrive on the long-poll. */
++    if (initial || ml->config.streaming_map_fetch) {
++        ok = parse_derp_map_from_map(ml, map) && ok;
+     }
 -    cJSON_Delete(update_json);
 -}
 -
@@ -5185,10 +5549,7 @@ index 8ac0635..844b920 100644
 -            r->stream5_closed = true;
 -        }
 -        pos += 9 + f_len;
-+    /* With streaming_map_fetch, DERPMap updates also arrive on the long-poll. */
-+    if (initial || ml->config.streaming_map_fetch) {
-+        ok = parse_derp_map_from_map(ml, map) && ok;
-     }
+-    }
 -    if (pos > 0) {
 -        memmove(ml->coord_st.lp.h2, ml->coord_st.lp.h2 + pos, ml->coord_st.lp.h2_len - pos);
 -        ml->coord_st.lp.h2_len -= pos;
@@ -5461,7 +5822,7 @@ index 8ac0635..844b920 100644
      return 0;
  }
  
-@@ -2873,6 +2427,7 @@ static int do_send_endpoint_update(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2873,6 +2444,7 @@ static int do_send_endpoint_update(microlink_t *ml, ml_noise_state_t *noise) {
          ESP_LOGD(TAG, "No STUN endpoints yet, skipping endpoint update");
          return 0;  /* Nothing to send */
      }
@@ -5469,7 +5830,7 @@ index 8ac0635..844b920 100644
  
      cJSON *root = cJSON_CreateObject();
      if (!root) return -1;
-@@ -2972,16 +2527,17 @@ static int poll_map_update(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2972,16 +2544,17 @@ static int poll_map_update(microlink_t *ml, ml_noise_state_t *noise) {
      int rf = lp_read_frame(ml, noise);
      if (rf <= 0) return rf;  /* 0 = no data yet, -1 = error / connection closed */
  
@@ -5491,7 +5852,7 @@ index 8ac0635..844b920 100644
          /* Reconnect now rather than waiting for the watchdog. */
          lp_reset(ml);
          return -1;
-@@ -2990,7 +2546,7 @@ static int poll_map_update(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2990,7 +2563,7 @@ static int poll_map_update(microlink_t *ml, ml_noise_state_t *noise) {
      /* Only traffic on stream 5 (what the server's Node.Online tracks) proves
       * the long-poll is alive; PING ACKs etc. on stream 0 don't reset the
       * caller's watchdog. */
@@ -5500,7 +5861,7 @@ index 8ac0635..844b920 100644
  }
  
  /* ============================================================================
-@@ -3005,6 +2561,8 @@ void ml_coord_task(void *arg) {
+@@ -3005,6 +2578,8 @@ void ml_coord_task(void *arg) {
      ml_coord_cmd_t cmd;
      uint64_t last_activity_ms = ml_get_time_ms();
      int reconnect_attempts = 0;
@@ -5509,7 +5870,7 @@ index 8ac0635..844b920 100644
  
      /* Noise protocol state - owned exclusively by this task */
      ml_noise_state_t noise = {0};
-@@ -3181,7 +2739,7 @@ void ml_coord_task(void *arg) {
+@@ -3181,7 +2756,7 @@ void ml_coord_task(void *arg) {
                   * (in the reverse order we would try to connect to DERP
                   * without a DERPMap and fail). */
                  if (do_start_long_poll(ml, &noise, false) < 0 ||
@@ -5518,15 +5879,24 @@ index 8ac0635..844b920 100644
                      ESP_LOGW(TAG, "Streaming MapRequest failed, will retry");
                      coord_close_conn(ml);
                      state = COORD_RECONNECTING;
-@@ -3256,6 +2814,7 @@ void ml_coord_task(void *arg) {
+@@ -3256,6 +2831,8 @@ void ml_coord_task(void *arg) {
              reconnect_attempts = 0;
              ml_ota_confirm();
              last_activity_ms = ml_get_time_ms();
 +            connected_ms = last_activity_ms;
++            control_is_alive();
  
              /* Notify app */
              if (ml->state_cb) {
-@@ -3498,9 +3057,26 @@ void ml_coord_task(void *arg) {
+@@ -3486,6 +3063,7 @@ void ml_coord_task(void *arg) {
+                 int poll_ret = poll_map_update(ml, &noise);
+                 if (poll_ret > 0) {
+                     last_activity_ms = now;  /* Reset watchdog */
++                    control_is_alive();
+                 } else if (poll_ret < 0) {
+                     ESP_LOGW(TAG, "Long-poll connection lost");
+                     state = COORD_RECONNECTING;
+@@ -3498,9 +3076,26 @@ void ml_coord_task(void *arg) {
  
          case COORD_RECONNECTING:
              {
@@ -5553,7 +5923,7 @@ index 8ac0635..844b920 100644
                  ESP_LOGI(TAG, "Reconnecting in %lu ms (attempt %d)",
                           (unsigned long)backoff_ms, reconnect_attempts + 1);
  
-@@ -3528,13 +3104,12 @@ void ml_coord_task(void *arg) {
+@@ -3528,13 +3123,12 @@ void ml_coord_task(void *arg) {
                          ml->state = ML_STATE_IDLE;
                          break;
                      }
@@ -5569,7 +5939,7 @@ index 8ac0635..844b920 100644
                  /* Reset Noise state for fresh handshake */
                  memset(&noise, 0, sizeof(noise));
  
-@@ -3547,9 +3122,8 @@ void ml_coord_task(void *arg) {
+@@ -3547,9 +3141,8 @@ void ml_coord_task(void *arg) {
      /* Cleanup */
      coord_close_conn(ml);
      memset(&noise, 0, sizeof(noise));
@@ -5894,7 +6264,7 @@ index 1ae0cf0..51e85a8 100644
      }
  
 diff --git a/components/microlink/src/ml_filter.c b/components/microlink/src/ml_filter.c
-index 7f93b71..6a4c0b2 100644
+index 7f93b71..3aee91a 100644
 --- a/components/microlink/src/ml_filter.c
 +++ b/components/microlink/src/ml_filter.c
 @@ -3,6 +3,7 @@
@@ -6143,6 +6513,36 @@ index 7f93b71..6a4c0b2 100644
  }
  
  static bool proto_allowed(const rule_t *r, uint8_t proto) {
+@@ -488,6 +547,14 @@ static bool policy_allows_locked(uint32_t src, uint32_t dst, uint8_t proto, bool
+     return false;
+ }
+ 
++bool ml_filter_allows(uint32_t src, uint32_t dst, uint8_t proto, uint16_t dport) {
++    FLT_LOCK();
++    bool ok = s_mode == ML_FILTER_MODE_ENFORCE && s_configured &&
++              policy_allows_locked(src, dst, proto, true, dport);
++    FLT_UNLOCK();
++    return ok;
++}
++
+ static bool in6(const uint8_t a[16], const range6_t *r) {
+     return memcmp(a, r->lo, 16) >= 0 && memcmp(a, r->hi, 16) <= 0;
+ }
+@@ -705,3 +772,14 @@ void ml_filter_get_stats(ml_filter_stats_t *out) {
+     *out = s_stats;
+     FLT_UNLOCK();
+ }
++
++bool ml_filter_route_approved(const struct cJSON *self_node, const ml_route_t *route) {
++    if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(self_node, "Expired"))) return false;
++    char want[20];
++    ml_routes_format(route, want, sizeof(want));
++    const cJSON *ip;
++    cJSON_ArrayForEach(ip, cJSON_GetObjectItemCaseSensitive(self_node, "AllowedIPs")) {
++        if (cJSON_IsString(ip) && strcmp(ip->valuestring, want) == 0) return true;
++    }
++    return false;
++}
 diff --git a/components/microlink/src/ml_map_rx.c b/components/microlink/src/ml_map_rx.c
 new file mode 100644
 index 0000000..6f63c0b
@@ -6559,11 +6959,591 @@ index 0000000..a50858e
 +    xSemaphoreGive(dir->lock);
 +    return entry != NULL;
 +}
+diff --git a/components/microlink/src/ml_router.c b/components/microlink/src/ml_router.c
+new file mode 100644
+index 0000000..c2bd99a
+--- /dev/null
++++ b/components/microlink/src/ml_router.c
+@@ -0,0 +1,450 @@
++/* ml_router: a subnet router for one IPv4 host. See ml_router.h. */
++#include "ml_router.h"
++#include "ml_filter.h"
++#include <string.h>
++
++#ifdef ESP_PLATFORM
++#include "freertos/FreeRTOS.h"
++#include "freertos/semphr.h"
++static StaticSemaphore_t s_lock_buf;
++static SemaphoreHandle_t s_lock;
++#define LOCK()   xSemaphoreTake(s_lock, portMAX_DELAY)
++#define UNLOCK() xSemaphoreGive(s_lock)
++#else
++#define LOCK()   do { } while (0)
++#define UNLOCK() do { } while (0)
++#endif
++
++#define PROTO_TCP 6
++#define PROTO_UDP 17
++
++#define FIN 0x01
++#define SYN 0x02
++#define RST 0x04
++#define ACK 0x10
++
++/* flow_t.seen */
++#define SEEN_REPLY    0x01      /* the target answered; for TCP with SYN-ACK */
++#define SEEN_MORE     0x02      /* UDP: the peer sent again after that */
++#define SEEN_FIN_PEER 0x04
++#define SEEN_FIN_LAN  0x08
++#define SEEN_RST      0x10
++
++typedef struct {
++    uint32_t peer, lan_ip;              /* host byte order */
++    uint32_t last;                      /* seconds */
++    uint16_t peer_port, target_port, mapped_port;
++    uint8_t  proto;                     /* 0: free */
++    uint8_t  seen;
++} flow_t;
++
++/* What the checks need from a packet */
++typedef struct {
++    size_t   len;
++    uint32_t src, dst;
++    uint16_t sport, dport;
++    uint8_t  proto, flags;
++} packet_t;
++
++static ml_router_config_t s_config;     /* target 0: off */
++static flow_t   s_flows[ML_ROUTER_FLOWS];
++static ml_router_stats_t s_stats;
++static bool     s_approved, s_heard;
++static uint32_t s_heard_at;
++
++static inline uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
++static inline uint32_t rd32(const uint8_t *p) { return (uint32_t)rd16(p) << 16 | rd16(p + 2); }
++static inline void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
++static inline void wr32(uint8_t *p, uint32_t v) { wr16(p, (uint16_t)(v >> 16)); wr16(p + 2, (uint16_t)v); }
++
++/* ---- Configuration ---- */
++
++static bool is_sep(char c) { return c == ',' || c == ' ' || c == '\t'; }
++
++/* A decimal number without sign or leading zero, at most max */
++static bool number(const char **s, uint32_t max, uint32_t *out) {
++    const char *p = *s;
++    uint32_t v = 0;
++    if (*p < '0' || *p > '9' || (*p == '0' && p[1] >= '0' && p[1] <= '9')) return false;
++    for (; *p >= '0' && *p <= '9'; p++) {
++        v = v * 10 + (uint32_t)(*p - '0');
++        if (v > max) return false;
++    }
++    *s = p;
++    *out = v;
++    return true;
++}
++
++/* An address that can belong to a single host on a LAN */
++static bool usable_target(uint32_t ip) {
++    return (ip >> 24) != 0 && (ip >> 24) != 127 &&  /* this network, loopback */
++           (ip & 0xFFC00000u) != 0x64400000u &&     /* 100.64.0.0/10, tailnet */
++           (ip & 0xFFFF0000u) != 0xA9FE0000u &&     /* 169.254.0.0/16, link-local */
++           (ip >> 28) < 0xE;                        /* multicast, reserved, broadcast */
++}
++
++static bool parse_route(const char *s, uint32_t *out) {
++    uint32_t ip = 0, part;
++    while (is_sep(*s)) s++;
++    for (int i = 0; i < 4; i++) {
++        if (!number(&s, 255, &part) || *s++ != (i < 3 ? '.' : '/')) return false;
++        ip = ip << 8 | part;
++    }
++    if (!number(&s, 32, &part) || part != 32) return false;
++    while (is_sep(*s)) s++;
++    *out = ip;
++    return *s == '\0' && usable_target(ip);
++}
++
++static bool parse_ports(const char *s, ml_router_config_t *c) {
++    for (;;) {
++        while (is_sep(*s)) s++;
++        if (!*s) return c->nports > 0;
++        uint8_t proto = strncmp(s, "tcp:", 4) == 0 ? PROTO_TCP : strncmp(s, "udp:", 4) == 0 ? PROTO_UDP : 0;
++        uint32_t port;
++        if (!proto) return false;
++        s += 4;
++        if (!number(&s, 65535, &port) || port == 0 || (*s && !is_sep(*s))) return false;
++        if (c->nports == ML_ROUTER_MAX_PORTS) return false;
++        c->ports[c->nports].proto = proto;
++        c->ports[c->nports++].port = (uint16_t)port;
++    }
++}
++
++bool ml_router_parse(const char *route, const char *ports, ml_router_config_t *out) {
++    memset(out, 0, sizeof(*out));
++    if (route && ports && parse_route(route, &out->target) && parse_ports(ports, out)) return true;
++    memset(out, 0, sizeof(*out));
++    return false;
++}
++
++void ml_router_start(const ml_router_config_t *config) {
++#ifdef ESP_PLATFORM
++    if (!s_lock) s_lock = xSemaphoreCreateMutexStatic(&s_lock_buf);
++#endif
++    LOCK();
++    memset(&s_config, 0, sizeof(s_config));
++    if (config && usable_target(config->target)) s_config = *config;
++    memset(s_flows, 0, sizeof(s_flows));
++    memset(&s_stats, 0, sizeof(s_stats));
++    s_approved = s_heard = false;
++    UNLOCK();
++}
++
++uint32_t ml_router_target(void) { return s_config.target; }
++
++/* ---- Control plane ---- */
++
++void ml_router_set_approved(bool approved) {
++    LOCK();
++    s_approved = approved;
++    UNLOCK();
++}
++
++void ml_router_control_alive(uint32_t now_s) {
++    LOCK();
++    s_heard = true;
++    s_heard_at = now_s;
++    UNLOCK();
++}
++
++void ml_router_forget_peer(uint32_t ip) {
++    LOCK();
++    for (int i = 0; i < ML_ROUTER_FLOWS; i++) {
++        if (s_flows[i].proto && s_flows[i].peer == ip) {
++            s_flows[i].proto = 0;
++            s_stats.revoked++;
++        }
++    }
++    UNLOCK();
++}
++
++/* ---- Packets ---- */
++
++static uint16_t fold(uint32_t sum) {
++    while (sum >> 16) sum = (sum & 0xFFFF) + (sum >> 16);
++    return (uint16_t)sum;
++}
++
++/* RFC 1624: the checksum at csum after a 16-bit word changed */
++static void csum_word(uint8_t *csum, uint16_t old, uint16_t new) {
++    wr16(csum, (uint16_t)~fold((uint32_t)(uint16_t)~rd16(csum) + (uint16_t)~old + new));
++}
++static void csum_long(uint8_t *csum, uint32_t old, uint32_t new) {
++    csum_word(csum, (uint16_t)(old >> 16), (uint16_t)(new >> 16));
++    csum_word(csum, (uint16_t)old, (uint16_t)new);
++}
++
++/* Fills *k and returns ML_ROUTER_DROPS if the packet can be translated, else
++ * why it cannot. Everything read later lies within what is checked here. */
++static ml_router_drop_t parse(const uint8_t *pkt, size_t len, packet_t *k) {
++    if (len < 28 || pkt[0] != 0x45) return ML_ROUTER_DROP_MALFORMED;
++    k->len = rd16(pkt + 2);             /* what follows is padding */
++    if (k->len < 28 || k->len > len) return ML_ROUTER_DROP_MALFORMED;
++    uint32_t sum = 0;
++    for (int i = 0; i < 20; i += 2) sum += rd16(pkt + i);
++    if (fold(sum) != 0xFFFF) return ML_ROUTER_DROP_MALFORMED;
++    if (rd16(pkt + 6) & 0xBFFF) return ML_ROUTER_DROP_FRAGMENT;     /* all but DF */
++    if (pkt[8] <= 1) return ML_ROUTER_DROP_MALFORMED;
++
++    k->proto = pkt[9];
++    k->src = rd32(pkt + 12);
++    k->dst = rd32(pkt + 16);
++    k->flags = 0;
++    if (k->proto == PROTO_TCP) {
++        if (k->len < 40) return ML_ROUTER_DROP_MALFORMED;
++        const size_t header = (size_t)(pkt[32] >> 4) * 4;
++        if (header < 20 || 20 + header > k->len) return ML_ROUTER_DROP_MALFORMED;
++        k->flags = pkt[33] & (FIN | SYN | RST | ACK);
++        /* Each segment opens, resets or acknowledges, and does not mix them */
++        if (!k->flags || k->flags == FIN || ((k->flags & SYN) && (k->flags & (FIN | RST))) ||
++            ((k->flags & RST) && (k->flags & FIN))) {
++            return ML_ROUTER_DROP_MALFORMED;
++        }
++    } else if (k->proto == PROTO_UDP) {
++        if (rd16(pkt + 24) != k->len - 20) return ML_ROUTER_DROP_MALFORMED;
++    } else {
++        return ML_ROUTER_DROP_PORT;
++    }
++    k->sport = rd16(pkt + 20);
++    k->dport = rd16(pkt + 22);
++    return k->sport && k->dport ? ML_ROUTER_DROPS : ML_ROUTER_DROP_MALFORMED;
++}
++
++/* A smaller segment size in the SYN than the tunnel can carry is left alone.
++ * Broken options are too: the receiver decides. */
++static void clamp_mss(uint8_t *pkt) {
++    const uint16_t max = ML_ROUTER_TUNNEL_MTU - 40;
++    size_t end = 20 + (size_t)(pkt[32] >> 4) * 4;
++    for (size_t i = 40; i < end && pkt[i] != 0;) {
++        if (pkt[i] == 1) { i++; continue; }
++        if (i + 1 >= end || pkt[i + 1] < 2 || i + pkt[i + 1] > end) return;
++        if (pkt[i] == 2 && pkt[i + 1] == 4) {
++            uint16_t mss = rd16(pkt + i + 2);
++            if (mss > max) {
++                wr16(pkt + i + 2, max);
++                /* At an odd offset its bytes lie in two words, swapped */
++                if (i & 1) csum_word(pkt + 36, __builtin_bswap16(mss), __builtin_bswap16(max));
++                else csum_word(pkt + 36, mss, max);
++            }
++        }
++        i += pkt[i + 1];
++    }
++}
++
++/* Replace the source (at = 12) or destination (at = 16) and its port. */
++static void translate(uint8_t *pkt, const packet_t *k, int at, uint32_t ip, uint16_t port) {
++    uint8_t *csum = pkt + (k->proto == PROTO_TCP ? 36 : 26), *pport = pkt + (at == 12 ? 20 : 22);
++    uint32_t old_ip = rd32(pkt + at);
++    if (k->proto == PROTO_TCP || rd16(csum) != 0) {     /* UDP: 0 is "none" */
++        csum_long(csum, old_ip, ip);
++        csum_word(csum, rd16(pport), port);
++        if (k->proto == PROTO_UDP && rd16(csum) == 0) wr16(csum, 0xFFFF);
++    }
++    wr16(pport, port);
++    csum_long(pkt + 10, old_ip, ip);
++    wr32(pkt + at, ip);
++    uint16_t ttl = rd16(pkt + 8);
++    wr16(pkt + 8, (uint16_t)(ttl - 0x100));
++    csum_word(pkt + 10, ttl, (uint16_t)(ttl - 0x100));
++    if (k->flags & SYN) clamp_mss(pkt);
++}
++
++/* ---- Flows ---- */
++
++static uint32_t timeout_of(const flow_t *f) {
++    if (f->proto == PROTO_UDP) {
++        return f->seen & SEEN_MORE ? ML_ROUTER_UDP_STREAM_S : ML_ROUTER_UDP_S;
++    }
++    const uint8_t fins = f->seen & (SEEN_FIN_PEER | SEEN_FIN_LAN);
++    if ((f->seen & SEEN_RST) || fins == (SEEN_FIN_PEER | SEEN_FIN_LAN)) return ML_ROUTER_TCP_CLOSED_S;
++    if (!(f->seen & SEEN_REPLY)) return ML_ROUTER_TCP_OPENING_S;
++    return fins ? ML_ROUTER_TCP_HALF_CLOSED_S : ML_ROUTER_TCP_OPEN_S;
++}
++
++static void expire(uint32_t now) {
++    for (int i = 0; i < ML_ROUTER_FLOWS; i++) {
++        if (s_flows[i].proto && now - s_flows[i].last >= timeout_of(&s_flows[i])) s_flows[i].proto = 0;
++    }
++}
++
++/* A free entry for a flow of this peer. When there is none, or the peer has
++ * its share, the flow idle for the longest gives way, but only after an eighth
++ * of its timeout, and in the second case only the peer's own. */
++static flow_t *flow_alloc(uint32_t peer, uint32_t now) {
++    flow_t *unused = NULL, *own = NULL, *any = NULL;
++    int own_count = 0;
++    for (int i = 0; i < ML_ROUTER_FLOWS; i++) {
++        flow_t *f = &s_flows[i];
++        if (!f->proto) {
++            unused = f;
++            continue;
++        }
++        const uint32_t idle = now - f->last;
++        const bool idle_enough = idle >= (timeout_of(f) + 7) / 8;
++        if (idle_enough && (!any || idle > now - any->last)) any = f;
++        if (f->peer != peer) continue;
++        own_count++;
++        if (idle_enough && (!own || idle > now - own->last)) own = f;
++    }
++    if (own_count < ML_ROUTER_PEER_FLOWS && unused) return unused;
++    flow_t *f = own_count < ML_ROUTER_PEER_FLOWS ? any : own;
++    if (f) {
++        f->proto = 0;
++        s_stats.reclaimed++;
++    }
++    return f;
++}
++
++static uint16_t free_port(uint8_t proto, uint32_t random) {
++    for (;; random++) {
++        const uint16_t port = (uint16_t)(ML_ROUTER_PORT_LO | (random & 0x3FFF));
++        bool taken = false;
++        for (int i = 0; i < ML_ROUTER_FLOWS; i++) {
++            taken |= s_flows[i].proto == proto && s_flows[i].mapped_port == port;
++        }
++        if (!taken) return port;
++    }
++}
++
++/* Both sides must agree: the control plane, and the list in the firmware. */
++static ml_router_drop_t permitted(uint32_t peer, uint8_t proto, uint16_t port, uint32_t now) {
++    bool listed = false;
++    for (int i = 0; i < s_config.nports; i++) {
++        listed |= s_config.ports[i].proto == proto && s_config.ports[i].port == port;
++    }
++    if (!listed) return ML_ROUTER_DROP_PORT;
++    /* Signed: another task may have written a time just after now */
++    if (!s_approved || !s_heard || (int32_t)(now - s_heard_at) >= ML_ROUTER_STALE_S) return ML_ROUTER_DROP_CONTROL;
++    if (!ml_filter_allows(peer, s_config.target, proto, port)) return ML_ROUTER_DROP_FILTER;
++    return ML_ROUTER_DROPS;
++}
++
++static int drop(ml_router_drop_t why) {
++    s_stats.dropped[why]++;
++    return 0;
++}
++
++static void revoke(flow_t *f) {
++    f->proto = 0;
++    s_stats.revoked++;
++}
++
++static int from_tunnel(uint8_t *pkt, size_t len, uint32_t lan_ip, uint16_t mtu,
++                       uint32_t now, uint32_t random) {
++    packet_t k;
++    if (!s_config.target || !lan_ip || lan_ip == s_config.target) return drop(ML_ROUTER_DROP_OFF);
++    ml_router_drop_t why = parse(pkt, len, &k);
++    if (why != ML_ROUTER_DROPS) return drop(why);
++    if (k.dst != s_config.target) return drop(ML_ROUTER_DROP_PORT);
++    if ((k.src & 0xFFC00000u) != 0x64400000u) return drop(ML_ROUTER_DROP_SOURCE);
++    if (k.len > mtu) return drop(ML_ROUTER_DROP_TOO_BIG);
++
++    expire(now);
++    flow_t *f = NULL;
++    for (int i = 0; i < ML_ROUTER_FLOWS && !f; i++) {
++        flow_t *g = &s_flows[i];
++        if (g->proto == k.proto && g->peer == k.src && g->peer_port == k.sport && g->target_port == k.dport) f = g;
++    }
++    why = permitted(k.src, k.proto, k.dport, now);
++    if (why != ML_ROUTER_DROPS) {
++        if (f) revoke(f);
++        return drop(why);
++    }
++    if (f && f->lan_ip != lan_ip) {     /* our address changed: the target knows the old one */
++        revoke(f);
++        f = NULL;
++    }
++    const bool opens = k.proto == PROTO_UDP || k.flags == SYN;
++    if (f && k.proto == PROTO_TCP) {
++        if (k.flags == SYN && timeout_of(f) == ML_ROUTER_TCP_CLOSED_S) f->seen = 0;     /* port used again */
++        /* Until the target answers there is nothing to acknowledge */
++        if (!(f->seen & SEEN_REPLY) && !opens && !(k.flags & RST)) return drop(ML_ROUTER_DROP_STATE);
++    }
++    if (!f) {
++        if (!opens) return drop(ML_ROUTER_DROP_STATE);
++        if (!(f = flow_alloc(k.src, now))) return drop(ML_ROUTER_DROP_FULL);
++        *f = (flow_t){ .peer = k.src, .lan_ip = lan_ip, .peer_port = k.sport, .target_port = k.dport,
++                       .mapped_port = free_port(k.proto, random) };
++        f->proto = k.proto;
++        s_stats.opened++;
++    }
++    f->last = now;
++    if (k.flags & RST) f->seen |= SEEN_RST;
++    if (k.flags & FIN) f->seen |= SEEN_FIN_PEER;
++    if (k.proto == PROTO_UDP && (f->seen & SEEN_REPLY)) f->seen |= SEEN_MORE;
++    translate(pkt, &k, 12, lan_ip, f->mapped_port);
++    s_stats.to_lan++;
++    return (int)k.len;
++}
++
++static int from_lan(uint8_t *pkt, size_t len, uint32_t lan_ip, uint16_t mtu, uint32_t now, uint32_t *peer) {
++    /* Enough to find the flow. What has none is not for us, whatever it is. */
++    if (!s_config.target || len < 24 || pkt[0] != 0x45 || (pkt[9] != PROTO_TCP && pkt[9] != PROTO_UDP) ||
++        (rd16(pkt + 6) & 0x1FFF) || rd32(pkt + 12) != s_config.target || rd32(pkt + 16) != lan_ip) {
++        return -1;
++    }
++    expire(now);
++    flow_t *f = NULL;
++    for (int i = 0; i < ML_ROUTER_FLOWS && !f; i++) {
++        flow_t *g = &s_flows[i];
++        if (g->proto == pkt[9] && g->mapped_port == rd16(pkt + 22) && g->target_port == rd16(pkt + 20) &&
++            g->lan_ip == lan_ip) {
++            f = g;
++        }
++    }
++    if (!f) return -1;
++
++    packet_t k;
++    ml_router_drop_t why = parse(pkt, len, &k);
++    if (why != ML_ROUTER_DROPS) return drop(why);
++    why = permitted(f->peer, f->proto, f->target_port, now);
++    if (why != ML_ROUTER_DROPS) {
++        revoke(f);
++        return drop(why);
++    }
++    if (k.len > mtu) return drop(ML_ROUTER_DROP_TOO_BIG);
++    if (k.proto == PROTO_TCP) {
++        /* The target may not open a connection, not even on a mapped port */
++        if (k.flags == SYN || (!(f->seen & SEEN_REPLY) && k.flags != (SYN | ACK) && !(k.flags & RST))) {
++            return drop(ML_ROUTER_DROP_STATE);
++        }
++        if (k.flags & RST) f->seen |= SEEN_RST;
++        if (k.flags & FIN) f->seen |= SEEN_FIN_LAN;
++    }
++    if (!(k.flags & RST)) f->seen |= SEEN_REPLY;
++    f->last = now;
++    *peer = f->peer;
++    translate(pkt, &k, 16, f->peer, f->peer_port);
++    s_stats.to_tunnel++;
++    return (int)k.len;
++}
++
++int ml_router_from_tunnel(uint8_t *pkt, size_t len, uint32_t lan_ip, uint16_t mtu,
++                          uint32_t now_s, uint32_t random) {
++    LOCK();
++    int n = from_tunnel(pkt, len, lan_ip, mtu, now_s, random);
++    UNLOCK();
++    return n;
++}
++
++int ml_router_from_lan(uint8_t *pkt, size_t len, uint32_t lan_ip, uint16_t mtu, uint32_t now_s, uint32_t *peer) {
++    LOCK();
++    int n = from_lan(pkt, len, lan_ip, mtu, now_s, peer);
++    UNLOCK();
++    return n;
++}
++
++void ml_router_note_drop(ml_router_drop_t why) {
++    LOCK();
++    drop(why);
++    UNLOCK();
++}
++
++void ml_router_get_stats(ml_router_stats_t *out) {
++    LOCK();
++    *out = s_stats;
++    out->flows = 0;
++    for (int i = 0; i < ML_ROUTER_FLOWS; i++) out->flows += s_flows[i].proto != 0;
++    UNLOCK();
++}
+diff --git a/components/microlink/src/ml_router_lwip.c b/components/microlink/src/ml_router_lwip.c
+new file mode 100644
+index 0000000..6eb5a6e
+--- /dev/null
++++ b/components/microlink/src/ml_router_lwip.c
+@@ -0,0 +1,118 @@
++/* ml_router between lwIP's interfaces. Everything here runs on tcpip_thread. */
++#include "ml_router.h"
++#include "ml_lwip_hook.h"
++#include "esp_log.h"
++#include "esp_random.h"
++#include "esp_timer.h"
++#include "lwip/ip4_addr.h"
++#include "lwip/prot/ip4.h"
++#include "lwip/netif.h"
++#include "lwip/opt.h"
++#include "lwip/pbuf.h"
++#include "wireguardif.h"
++#include <string.h>
++
++#if IP_FORWARD
++#error "ml_router is only safe without lwIP's own IP forwarding"
++#endif
++_Static_assert(WIREGUARDIF_MTU == ML_ROUTER_TUNNEL_MTU, "the TCP segment size follows from the tunnel MTU");
++
++static struct netif *s_wg;
++
++void ml_router_attach(struct netif *wg) { s_wg = ml_router_target() ? wg : NULL; }
++
++/* The interface with the target on its own network. None if the target is one
++ * of our own addresses, or that network's broadcast or network address. */
++static struct netif *lan_for(const ip4_addr_t *target) {
++    struct netif *netif, *lan = NULL;
++    NETIF_FOREACH(netif) {
++        const ip4_addr_t *ip = netif_ip4_addr(netif), *mask = netif_ip4_netmask(netif);
++        if (ip4_addr_cmp(ip, target)) return NULL;
++        if (netif == s_wg || !netif_is_up(netif) || !netif_is_link_up(netif) ||
++            !(netif->flags & NETIF_FLAG_ETHARP) || ip4_addr_isany_val(*ip) || ip4_addr_isany_val(*mask) ||
++            !ip4_addr_netcmp(target, ip, mask)) {
++            continue;
++        }
++        if (ip4_addr_isbroadcast(target, netif) || !(target->addr & ~mask->addr)) return NULL;
++        lan = netif;
++    }
++    return lan;
++}
++
++/* LWIP_HOOK_IP4_INPUT: every IPv4 packet, before lwIP looks at its header.
++ * Returns 1 if the packet was taken (and freed). */
++int ml_router_ip4_input(struct pbuf *p, struct netif *inp) {
++    struct netif *const wg = s_wg;
++    if (!wg || p->len < 20) return 0;
++    uint8_t *pkt = p->payload;
++    const uint32_t now_s = (uint32_t)(esp_timer_get_time() / 1000000);
++    const uint32_t target_nbo = lwip_htonl(ml_router_target());
++    int n = 0;
++
++    if (inp == wg) {
++        ip4_addr_t target = { .addr = target_nbo };
++        if (memcmp(pkt + 16, &target_nbo, 4) != 0) return 0;
++        struct netif *lan = lan_for(&target);
++        if (!lan || p->next) {
++            ml_router_note_drop(lan ? ML_ROUTER_DROP_MALFORMED : ML_ROUTER_DROP_OFF);
++        } else {
++            n = ml_router_from_tunnel(pkt, p->len, lwip_ntohl(netif_ip4_addr(lan)->addr), lan->mtu,
++                                      now_s, esp_random());
++        }
++        if (n > 0) {
++            pbuf_realloc(p, (u16_t)n);
++            /* wireguardif allocates with room for the link header */
++            lan->output(lan, p, &target);
++        }
++        pbuf_free(p);
++        return 1;
++    }
++
++    /* Tailnet addresses are only behind the tunnel. lwIP would route its ICMP
++     * errors about such a packet there. */
++    if ((lwip_ntohl(((const struct ip_hdr *)pkt)->src.addr) & 0xffc00000u) == 0x64400000u) {
++        ml_router_note_drop(ML_ROUTER_DROP_SOURCE);
++        pbuf_free(p);
++        return 1;
++    }
++
++    /* Replies come in one piece, addressed to us on both layers. */
++    if (p->next || (p->flags & (PBUF_FLAG_LLBCAST | PBUF_FLAG_LLMCAST)) ||
++        memcmp(pkt + 12, &target_nbo, 4) != 0) {
++        return 0;
++    }
++    uint32_t peer = 0;
++    n = ml_router_from_lan(pkt, p->len, lwip_ntohl(netif_ip4_addr(inp)->addr), ML_ROUTER_TUNNEL_MTU, now_s, &peer);
++    if (n < 0) return 0;
++    if (n > 0) {
++        ip4_addr_t to = { .addr = lwip_htonl(peer) };
++        pbuf_realloc(p, (u16_t)n);
++        wg->output(wg, p, &to);
++    }
++    pbuf_free(p);
++    return 1;
++}
++
++void ml_router_log_stats(void) {
++    static uint32_t logged_at, logged_sum;
++    const uint32_t now_s = (uint32_t)(esp_timer_get_time() / 1000000);
++    if (!s_wg || now_s - logged_at < 30) return;
++    logged_at = now_s;
++    ml_router_stats_t s;
++    ml_router_get_stats(&s);
++    const uint32_t *d = s.dropped;
++    uint32_t sum = s.to_lan + s.to_tunnel + s.revoked;
++    for (int i = 0; i < ML_ROUTER_DROPS; i++) sum += d[i];
++    if (sum == logged_sum) return;
++    logged_sum = sum;
++    ESP_LOGW("ml_router", "to LAN %lu, to tunnel %lu; flows %lu open, %lu opened, %lu reclaimed, %lu revoked",
++             (unsigned long)s.to_lan, (unsigned long)s.to_tunnel, (unsigned long)s.flows,
++             (unsigned long)s.opened, (unsigned long)s.reclaimed, (unsigned long)s.revoked);
++    ESP_LOGW("ml_router", "dropped: off %lu, malformed %lu, fragment %lu, source %lu, port %lu, control %lu, "
++                          "filter %lu, state %lu, full %lu, too big %lu",
++             (unsigned long)d[ML_ROUTER_DROP_OFF], (unsigned long)d[ML_ROUTER_DROP_MALFORMED],
++             (unsigned long)d[ML_ROUTER_DROP_FRAGMENT], (unsigned long)d[ML_ROUTER_DROP_SOURCE],
++             (unsigned long)d[ML_ROUTER_DROP_PORT], (unsigned long)d[ML_ROUTER_DROP_CONTROL],
++             (unsigned long)d[ML_ROUTER_DROP_FILTER], (unsigned long)d[ML_ROUTER_DROP_STATE],
++             (unsigned long)d[ML_ROUTER_DROP_FULL], (unsigned long)d[ML_ROUTER_DROP_TOO_BIG]);
++}
 diff --git a/components/microlink/src/ml_wg_mgr.c b/components/microlink/src/ml_wg_mgr.c
-index 1d7cea6..a7909fa 100644
+index 1d7cea6..8844182 100644
 --- a/components/microlink/src/ml_wg_mgr.c
 +++ b/components/microlink/src/ml_wg_mgr.c
-@@ -12,6 +12,7 @@
+@@ -12,9 +12,11 @@
   *            tailscale/disco/disco.go
   */
  
@@ -6571,7 +7551,11 @@ index 1d7cea6..a7909fa 100644
  #include "microlink_internal.h"
  #include "ml_filter.h"
  #include "ml_nat66.h"
-@@ -39,11 +40,20 @@
++#include "ml_router.h"
+ #include "ml_config_httpd.h"
+ #include "esp_log.h"
+ #include "esp_random.h"
+@@ -39,11 +41,20 @@
  #include "mbedtls/platform_util.h"
  #include <string.h>
  #include <errno.h>
@@ -6592,7 +7576,7 @@ index 1d7cea6..a7909fa 100644
  static const char *TAG = "ml_wg_mgr";
  
  /* Forward declarations */
-@@ -63,6 +73,12 @@ static const uint8_t DISCO_MAGIC[6] = { 'T', 'S', 0xf0, 0x9f, 0x92, 0xac };
+@@ -63,6 +74,12 @@ static const uint8_t DISCO_MAGIC[6] = { 'T', 'S', 0xf0, 0x9f, 0x92, 0xac };
  #define DISCO_TXID_LEN 12
  #define DISCO_NONCE_LEN 24
  
@@ -6605,7 +7589,7 @@ index 1d7cea6..a7909fa 100644
  /* Check if an IP (host byte order) is a LAN address */
  static inline bool is_lan_ip(uint32_t ip) {
      return ((ip >> 24) == 10) ||                       /* 10.x.x.x */
-@@ -165,47 +181,6 @@ static err_t wg_derp_output_cb(const uint8_t *peer_public_key,
+@@ -165,47 +182,6 @@ static err_t wg_derp_output_cb(const uint8_t *peer_public_key,
          return ERR_CONN;
      }
  
@@ -6653,7 +7637,27 @@ index 1d7cea6..a7909fa 100644
      esp_err_t err = ml_derp_queue_send(ml, peer_public_key, data, len);
      return (err == ESP_OK) ? ERR_OK : ERR_MEM;
  }
-@@ -457,6 +432,9 @@ static void wg_teardown_interface(microlink_t *ml) {
+@@ -354,6 +330,9 @@ static void wg_netif_bring_up_in_tcpip(void *arg) {
+      * are mapped back and routed into the tunnel. Needs the netif up. */
+     if (ctx->napt && !ip_napt_enable_netif(ctx->netif, 1)) ctx->napt_failed = true;
+ #endif
++#ifdef CONFIG_ML_HOST_ROUTER
++    ml_router_attach(ctx->netif);
++#endif
+ #ifdef CONFIG_ML_ROUTER_IPV6
+     if (ctx->ip6) {
+         /* Our tailnet IPv6 address, usable at once (no DAD over a point-to-
+@@ -414,6 +393,9 @@ typedef struct {
+ static void wg_netif_remove_in_tcpip(void *arg) {
+     wg_netif_down_ctx_t *ctx = (wg_netif_down_ctx_t *)arg;
+     struct netif *netif = ctx->netif;
++#ifdef CONFIG_ML_HOST_ROUTER
++    ml_router_attach(NULL);
++#endif
+ #ifdef CONFIG_ML_ROUTER_IPV6
+     ml_nat66_attach(NULL, NULL);
+ #endif
+@@ -457,6 +439,9 @@ static void wg_teardown_interface(microlink_t *ml) {
      struct netif *netif = (struct netif *)ml->wg_netif;
      if (!netif) return;
  
@@ -6663,7 +7667,7 @@ index 1d7cea6..a7909fa 100644
  #ifdef CONFIG_ML_ZERO_COPY_WG
      /* The zero-copy receive callback (tcpip_thread) reads ml->wg_netif and
       * feeds its device; remove the PCB first. wg_mgr is its only sender. */
-@@ -522,6 +500,21 @@ static bool v6fwd_active(const microlink_t *ml) {
+@@ -522,6 +507,21 @@ static bool v6fwd_active(const microlink_t *ml) {
  }
  #endif
  
@@ -6685,7 +7689,7 @@ index 1d7cea6..a7909fa 100644
  /* Add the peer's tailnet IPv6 /128 to its WireGuard peer (exit node only),
   * so its IPv6 passes the inner-source check and replies find it. */
  static void wg_peer_sync_ip6(microlink_t *ml, ml_peer_t *p) {
-@@ -576,6 +569,26 @@ static void wg_filter_tx_cb(void *ctx, const uint8_t *pkt, size_t len) {
+@@ -576,6 +576,26 @@ static void wg_filter_tx_cb(void *ctx, const uint8_t *pkt, size_t len) {
      ml_filter_note_outbound(pkt, len, (uint32_t)ml_get_time_ms());
  }
  
@@ -6712,7 +7716,7 @@ index 1d7cea6..a7909fa 100644
  static esp_err_t wg_init_interface(microlink_t *ml) {
      /* Convert our WG private key to base64 */
      char privkey_b64[64];
-@@ -696,6 +709,7 @@ static esp_err_t wg_init_interface(microlink_t *ml) {
+@@ -696,6 +716,7 @@ static esp_err_t wg_init_interface(microlink_t *ml) {
  
      /* Register output callbacks for magicsock mode */
      wireguardif_set_derp_output(netif, wg_derp_output_cb, ml);
@@ -6720,7 +7724,7 @@ index 1d7cea6..a7909fa 100644
  #if defined(CONFIG_ML_PACKET_FILTER_ENFORCE) || defined(CONFIG_ML_PACKET_FILTER_LOG) || \
      defined(CONFIG_ML_SUBNET_ROUTER)
      /* With forwarding on, the destination check in ml_filter is what stops
-@@ -793,16 +807,6 @@ static int find_peer_by_disco_key(microlink_t *ml, const uint8_t *disco_key) {
+@@ -793,16 +814,6 @@ static int find_peer_by_disco_key(microlink_t *ml, const uint8_t *disco_key) {
      return -1;
  }
  
@@ -6737,7 +7741,7 @@ index 1d7cea6..a7909fa 100644
  /* Merge an endpoint list into a peer, preserving per-endpoint last_ping_ms
   * for addresses that are still present (Tailscale's endpointState map isn't
   * wholesale-replaced on a netmap refresh). Returns true if the set changed. */
-@@ -832,15 +836,276 @@ static bool merge_endpoints(ml_peer_t *p, const ml_peer_update_t *update) {
+@@ -832,15 +843,292 @@ static bool merge_endpoints(ml_peer_t *p, const ml_peer_update_t *update) {
      return changed;
  }
  
@@ -6837,12 +7841,21 @@ index 1d7cea6..a7909fa 100644
 +    return idx;
 +}
 +
++static void forget_routed_flows(uint32_t vpn_ip) {
++#ifdef CONFIG_ML_HOST_ROUTER
++    ml_router_forget_peer(vpn_ip);
++#else
++    (void)vpn_ip;
++#endif
++}
++
 +/* Forget a peer completely: slot, directory and NVS cache */
 +static void forget_peer(microlink_t *ml, const uint8_t *public_key) {
 +    uint8_t key[32];
 +    memcpy(key, public_key, 32);    /* may point into what is removed */
 +    int idx = find_peer_by_key(ml, key);
 +    if (idx >= 0) {
++        forget_routed_flows(ml->peers[idx].vpn_ip);
 +        char ip_str[16];
 +        microlink_ip_to_str(ml->peers[idx].vpn_ip, ip_str);
 +        ESP_LOGI(TAG, "Peer removed: %s (%s)", ml->peers[idx].hostname, ip_str);
@@ -6850,9 +7863,12 @@ index 1d7cea6..a7909fa 100644
 +    }
 +    ml_peer_nvs_remove(key);
 +    ml_known_peer_t *known = ml_peer_dir_by_key(&ml->known_peers, key);
-+    if (known) ml_peer_dir_remove(&ml->known_peers, known);
++    if (known) {
++        forget_routed_flows(known->vpn_ip);
++        ml_peer_dir_remove(&ml->known_peers, known);
++    }
 +}
-+
+ 
 +/* Only with a plausible clock. Without one, the control plane still says
 + * which keys have expired. */
 +static bool key_has_expired(uint32_t key_expiry) {
@@ -6876,7 +7892,10 @@ index 1d7cea6..a7909fa 100644
 +static ml_known_peer_t *remember_peer(microlink_t *ml, const ml_peer_update_t *update) {
 +    ml_known_peer_t *known = ml_peer_dir_by_key(&ml->known_peers, update->public_key);
 +    ml_known_peer_t next = {0};
-+    if (known) next = *known;
++    if (known) {
++        next = *known;
++        if (update->vpn_ip && update->vpn_ip != known->vpn_ip) forget_routed_flows(known->vpn_ip);
++    }
 +    memcpy(next.public_key, update->public_key, 32);
 +    if (update->node_id) next.node_id = update->node_id;
 +    if (update->netmap_gen) next.netmap_gen = (uint16_t)update->netmap_gen;
@@ -6909,6 +7928,7 @@ index 1d7cea6..a7909fa 100644
 +            find_peer_by_key(ml, known->public_key) >= 0) {
 +            continue;
 +        }
++        forget_routed_flows(known->vpn_ip);
 +        ml_peer_dir_remove(&ml->known_peers, known);
 +        return ml_peer_dir_put(&ml->known_peers, &next);
 +    }
@@ -6980,7 +8000,7 @@ index 1d7cea6..a7909fa 100644
 +        wireguardif_release_waiting(netif, key, accept);
 +    }
 +}
- 
++
 +/* A full record from the control plane. Every peer goes into the directory, and
 + * into a slot as long as there are free ones. */
  static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
@@ -7015,7 +8035,7 @@ index 1d7cea6..a7909fa 100644
      /* Check if peer already exists */
      int idx = find_peer_by_key(ml, update->public_key);
      if (idx >= 0) {
-@@ -872,6 +1137,11 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
+@@ -872,6 +1160,11 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
                  persist = true;
              }
              if (update->online_valid) e->online = update->online;
@@ -7027,7 +8047,7 @@ index 1d7cea6..a7909fa 100644
              if (update->has_ip6 && (!e->has_ip6 || memcmp(e->vpn_ip6, update->vpn_ip6, 16) != 0)) {
                  memcpy(e->vpn_ip6, update->vpn_ip6, 16);
                  e->has_ip6 = true;
-@@ -888,95 +1158,22 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
+@@ -888,95 +1181,22 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
          if (installed) {
              ESP_LOGI(TAG, "Peer %s changed VPN IP, re-installing", update->hostname);
          }
@@ -7136,7 +8156,7 @@ index 1d7cea6..a7909fa 100644
      ml_peer_t *p = &ml->peers[idx];
      p->node_id = update->node_id;
      p->netmap_gen = update->netmap_gen;
-@@ -991,6 +1188,9 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
+@@ -991,6 +1211,9 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
      p->derp_region = update->derp_region;
      p->active = true;
      p->online = update->online;
@@ -7146,7 +8166,7 @@ index 1d7cea6..a7909fa 100644
  
      /* Copy endpoints. New peer, so nothing to preserve - every entry starts
       * with last_ping_ms=0 ("never pinged yet"), matching a fresh entry in
-@@ -1017,6 +1217,7 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
+@@ -1017,6 +1240,7 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
      p->last_full_ping_ms = 0;
      p->wg_peer_index = -1;
      p->last_hs_kick_ms = 0;
@@ -7154,7 +8174,7 @@ index 1d7cea6..a7909fa 100644
  
      char ip_str[16];
      microlink_ip_to_str(update->vpn_ip, ip_str);
-@@ -1070,17 +1271,17 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
+@@ -1070,17 +1294,17 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
  
          wg_peer.keep_alive = 25;
  
@@ -7178,7 +8198,7 @@ index 1d7cea6..a7909fa 100644
              wg_peer_sync_ip6(ml, p);
  
              /* Verify the WG internal peer key matches what we passed */
-@@ -1108,9 +1309,6 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
+@@ -1108,9 +1332,6 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
          }
      }
  
@@ -7188,7 +8208,7 @@ index 1d7cea6..a7909fa 100644
      /* Send CallMeMaybe to trigger peer-initiated handshake (NAT traversal).
       * Skip on cellular: our endpoints are behind carrier-grade NAT and
       * unreachable — all traffic goes through DERP relay. */
-@@ -1148,88 +1346,67 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
+@@ -1148,88 +1369,67 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
          memcpy(info.public_key, p->public_key, 32);
          ml->peer_cb(ml, &info, ml->peer_cb_data);
      }
@@ -7329,7 +8349,7 @@ index 1d7cea6..a7909fa 100644
  
      if (update->disco_valid && memcmp(p->disco_key, update->disco_key, 32) != 0) {
          memcpy(p->disco_key, update->disco_key, 32);
-@@ -1243,6 +1420,11 @@ static void patch_peer(microlink_t *ml, const ml_peer_update_t *update) {
+@@ -1243,6 +1443,11 @@ static void patch_peer(microlink_t *ml, const ml_peer_update_t *update) {
      if (update->online_valid) {
          p->online = update->online;
      }
@@ -7341,7 +8361,7 @@ index 1d7cea6..a7909fa 100644
      ESP_LOGD(TAG, "Peer patched: %s (eps=%d derp=%d online=%d)",
               p->hostname, p->endpoint_count, p->derp_region, p->online);
  }
-@@ -1251,9 +1433,17 @@ static void patch_peer(microlink_t *ml, const ml_peer_update_t *update) {
+@@ -1251,9 +1456,17 @@ static void patch_peer(microlink_t *ml, const ml_peer_update_t *update) {
   * or revoked on the control plane (or is a stale NVS-cached peer). */
  static void sweep_stale_peers(microlink_t *ml, uint32_t gen) {
      int removed = 0;
@@ -7362,7 +8382,7 @@ index 1d7cea6..a7909fa 100644
              removed++;
          }
      }
-@@ -1283,6 +1473,7 @@ static void process_peer_updates(microlink_t *ml) {
+@@ -1283,6 +1496,7 @@ static void process_peer_updates(microlink_t *ml) {
              sweep_stale_peers(ml, update->netmap_gen);
              break;
          case ML_PEER_REQ_HANDSHAKE:
@@ -7370,7 +8390,7 @@ index 1d7cea6..a7909fa 100644
              wg_mgr_trigger_handshake(ml, update->vpn_ip);
              wg_mgr_send_cmm(ml, update->vpn_ip);
              break;
-@@ -1792,8 +1983,9 @@ static void disco_apply_direct_path(microlink_t *ml, ml_peer_t *p, bool switched
+@@ -1792,8 +2006,9 @@ static void disco_apply_direct_path(microlink_t *ml, ml_peer_t *p, bool switched
      if (!retrying && (p->last_hs_kick_ms == 0 ||
                        now - p->last_hs_kick_ms >= (uint64_t)REKEY_ATTEMPT_TIME * 1000)) {
          p->last_hs_kick_ms = now;
@@ -7382,7 +8402,7 @@ index 1d7cea6..a7909fa 100644
      }
  }
  
-@@ -1924,12 +2116,18 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
+@@ -1924,12 +2139,18 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
      /* Verify DISCO magic */
      if (memcmp(pkt->data, DISCO_MAGIC, 6) != 0) return;
  
@@ -7402,7 +8422,7 @@ index 1d7cea6..a7909fa 100644
  
      /* Extract nonce */
      const uint8_t *nonce = pkt->data + 38;
-@@ -1944,9 +2142,21 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
+@@ -1944,9 +2165,21 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
       * otherwise random sender keys force a full scalar multiplication per
       * packet (unauthenticated CPU DoS, reachable via DERP). Tailscale's
       * magicsock likewise ignores disco messages from unknown keys. */
@@ -7427,7 +8447,7 @@ index 1d7cea6..a7909fa 100644
      }
  
      size_t plaintext_len = ciphertext_len - NACL_BOX_MACBYTES;
-@@ -1971,6 +2181,13 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
+@@ -1971,6 +2204,13 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
      }
  
      uint8_t msg_type = plaintext[0];
@@ -7441,7 +8461,7 @@ index 1d7cea6..a7909fa 100644
      switch (msg_type) {
      case DISCO_MSG_PING:
          process_disco_ping(ml, pkt, sender_disco_key, plaintext, plaintext_len);
-@@ -2124,6 +2341,15 @@ static void process_wg_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
+@@ -2124,6 +2364,15 @@ static void process_wg_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
          return;
      }
  
@@ -7457,7 +8477,7 @@ index 1d7cea6..a7909fa 100644
      /* Allocate PBUF_RAM and copy data so the pbuf OWNS its data.
       * This is required because wireguardif decrypts in-place and then
       * calls ip_input → tcpip_input which posts to the TCPIP thread.
-@@ -2278,6 +2504,9 @@ static void wg_mgr_send_cmm(microlink_t *ml, uint32_t peer_vpn_ip) {
+@@ -2278,6 +2527,9 @@ static void wg_mgr_send_cmm(microlink_t *ml, uint32_t peer_vpn_ip) {
   *    this re-add for WG handshake packets, so idle peers silently drop
   *    DERP-only handshake inits.
   *
@@ -7467,7 +8487,7 @@ index 1d7cea6..a7909fa 100644
   * The direct handshake arrives at the peer's magicsock UDP socket, wakes
   * the lazy peer, and wireguard-go processes the init and responds. */
  static esp_err_t wg_mgr_trigger_handshake(microlink_t *ml, uint32_t dest_vpn_ip) {
-@@ -2295,46 +2524,48 @@ static esp_err_t wg_mgr_trigger_handshake(microlink_t *ml, uint32_t dest_vpn_ip)
+@@ -2295,46 +2547,48 @@ static esp_err_t wg_mgr_trigger_handshake(microlink_t *ml, uint32_t dest_vpn_ip)
      err_t is_up = wireguardif_peer_is_up(netif, (u8_t)p->wg_peer_index, NULL, NULL);
      if (is_up == ERR_OK) return ESP_OK;
  
@@ -7543,7 +8563,7 @@ index 1d7cea6..a7909fa 100644
          }
          if (__atomic_load_n(&ml->wg_session_up_ip[i], __ATOMIC_RELAXED) != up_ip) {
              __atomic_store_n(&ml->wg_session_up_ip[i], up_ip, __ATOMIC_RELEASE);
-@@ -2481,6 +2712,7 @@ void ml_wg_mgr_task(void *arg) {
+@@ -2481,6 +2735,7 @@ void ml_wg_mgr_task(void *arg) {
      memset(pending_probes, 0, sizeof(pending_probes));
      s_disco_round = 0;
      disco_probe_start_idx = 0;
@@ -7551,7 +8571,7 @@ index 1d7cea6..a7909fa 100644
  
      /* Load cached peers from NVS for fast boot */
      int cached = ml_peer_nvs_load_all(ml->peers, ML_MAX_PEERS);
-@@ -2521,6 +2753,7 @@ void ml_wg_mgr_task(void *arg) {
+@@ -2521,6 +2776,7 @@ void ml_wg_mgr_task(void *arg) {
      while (!(xEventGroupGetBits(ml->events) & ML_EVT_SHUTDOWN_REQUEST)) {
          /* Process peer updates from coord task (and app-side requests) */
          process_peer_updates(ml);
@@ -7559,7 +8579,7 @@ index 1d7cea6..a7909fa 100644
          cmm_sweep_step(ml);
  
          /* Track DERP connection state for DISCO.
-@@ -2611,10 +2844,8 @@ void ml_wg_mgr_task(void *arg) {
+@@ -2611,10 +2867,8 @@ void ml_wg_mgr_task(void *arg) {
              }
          }
  
@@ -7572,7 +8592,17 @@ index 1d7cea6..a7909fa 100644
          uint64_t now = ml_get_time_ms();
          if (wg_rx || now - last_session_publish_ms >= 100) {
              wg_publish_session_state(ml);
-@@ -2633,6 +2864,7 @@ void ml_wg_mgr_task(void *arg) {
+@@ -2625,6 +2879,9 @@ void ml_wg_mgr_task(void *arg) {
+             wireguardif_periodic((struct netif *)ml->wg_netif);
+             uint64_t dt = ml_get_time_ms() - t0;
+             last_wg_periodic_ms = now;
++#ifdef CONFIG_ML_HOST_ROUTER
++            ml_router_log_stats();
++#endif
+             ESP_LOGD(TAG, "wireguardif_periodic: %lu ms", (unsigned long)dt);
+         }
+ 
+@@ -2633,6 +2890,7 @@ void ml_wg_mgr_task(void *arg) {
          if (now - last_disco_probe_ms > 1000) {
              uint64_t t0 = now;
              disco_periodic_probes(ml);
@@ -7631,7 +8661,7 @@ index 1ff9081..ffee7fd 100644
  
  Controls NVS flash cache for peer metadata (persists across reboots).
 diff --git a/test/host/CMakeLists.txt b/test/host/CMakeLists.txt
-index 65f37d0..d494264 100644
+index 65f37d0..722d560 100644
 --- a/test/host/CMakeLists.txt
 +++ b/test/host/CMakeLists.txt
 @@ -17,13 +17,23 @@ endif()
@@ -7661,7 +8691,7 @@ index 65f37d0..d494264 100644
  
  set(ML_SRC ${CMAKE_CURRENT_LIST_DIR}/../../components/microlink)
  add_executable(test_at_validate test_at_validate.c ${ML_SRC}/src/ml_at_validate.c)
-@@ -32,24 +42,78 @@ target_include_directories(test_at_validate PRIVATE ${ML_SRC}/include)
+@@ -32,24 +42,81 @@ target_include_directories(test_at_validate PRIVATE ${ML_SRC}/include)
  enable_testing()
  add_test(NAME wg_filter COMMAND test_wg_filter)
  
@@ -7708,7 +8738,10 @@ index 65f37d0..d494264 100644
 +
 +# The peer manager with the WireGuard code under it: more peers than slots.
 +# test_peer_slots.c includes ml_wg_mgr.c; include_ml/ replaces ESP-IDF.
++# It also has the route to one LAN host, from one WireGuard end to the other.
 +add_executable(test_peer_slots test_peer_slots.c
++  ${ML_SRC}/src/ml_router.c
++  ${ML_SRC}/src/ml_router_lwip.c
 +  ${ML_SRC}/src/ml_peer_dir.c
 +  ${ML_SRC}/src/ml_peer_nvs.c
 +  ${ML_SRC}/src/nacl_box.c
@@ -7732,7 +8765,7 @@ index 65f37d0..d494264 100644
 +  ${CMAKE_CURRENT_LIST_DIR}/include_ml ${CMAKE_CURRENT_LIST_DIR}/include
 +  ${ML_SRC}/include ${ML_SRC}/src ${WG_SRC} ${WG_SRC}/crypto/refc ${PQ_DIR}/include ${LWIP_INCLUDE_DIR})
 +target_compile_definitions(test_peer_slots PRIVATE CONFIG_ML_MAX_PEERS=4 CONFIG_ML_MAX_KNOWN_PEERS=12
-+  CONFIG_ML_PACKET_FILTER_ENFORCE=1 CONFIG_ML_DERP_REGION=1 CONFIG_ML_UDP_RX_TASK_PRIO=7
++  CONFIG_ML_PACKET_FILTER_ENFORCE=1 CONFIG_ML_HOST_ROUTER=1 CONFIG_ML_DERP_REGION=1 CONFIG_ML_UDP_RX_TASK_PRIO=7
 +  CONFIG_ML_H2_BUFFER_SIZE_KB=16 CONFIG_ML_JSON_BUFFER_SIZE_KB=16)
 +add_dependencies(test_peer_slots pq_handshake_build)
 +target_link_libraries(test_peer_slots PRIVATE ${PQ_LIB})
@@ -7750,7 +8783,7 @@ index 65f37d0..d494264 100644
  
  # Noise control-channel AEAD (wireguard-lwip ChaCha20-Poly1305 + Tailscale nonce)
  add_executable(test_noise_aead test_noise_aead.c
-@@ -78,8 +142,10 @@ set(CRYPTO_SRC
+@@ -78,8 +145,10 @@ set(CRYPTO_SRC
    ${WG_SRC}/crypto.c
    ${ML_SRC}/src/nacl_box.c)
  # Same GCC false positive the component CMakeLists silences
@@ -7763,7 +8796,7 @@ index 65f37d0..d494264 100644
  foreach(opt O2 Os)
    add_executable(test_crypto_kat_${opt} test_crypto_kat.c ${CRYPTO_SRC})
    target_compile_options(test_crypto_kat_${opt} PRIVATE -${opt})
-@@ -93,6 +159,12 @@ add_executable(test_nat66 test_nat66.c ${ML_SRC}/src/ml_nat66.c)
+@@ -93,6 +162,12 @@ add_executable(test_nat66 test_nat66.c ${ML_SRC}/src/ml_nat66.c)
  target_include_directories(test_nat66 PRIVATE ${ML_SRC}/include)
  add_test(NAME nat66 COMMAND test_nat66)
  
@@ -7776,15 +8809,22 @@ index 65f37d0..d494264 100644
  # Packet filter (tailnet ACL enforcement). Needs cJSON: ESP-IDF's copy by
  # default, or pass -DCJSON_DIR=<dir containing cJSON.c/cJSON.h>.
  if(NOT CJSON_DIR AND DEFINED ENV{IDF_PATH})
-@@ -105,6 +177,8 @@ if(CJSON_DIR AND EXISTS "${CJSON_DIR}/cJSON.c")
+@@ -105,7 +180,14 @@ if(CJSON_DIR AND EXISTS "${CJSON_DIR}/cJSON.c")
    add_executable(test_filter test_filter.c ${ML_SRC}/src/ml_filter.c ${ML_SRC}/src/ml_routes.c)
    target_include_directories(test_filter PRIVATE ${ML_SRC}/include)
    target_link_libraries(test_filter PRIVATE cjson_host)
 +  # Lets the test fail the filter's own allocations too
 +  set_source_files_properties(${ML_SRC}/src/ml_filter.c PROPERTIES COMPILE_DEFINITIONS calloc=test_calloc)
    add_test(NAME packet_filter COMMAND test_filter)
++  # The route to one LAN host, with that filter deciding
++  add_executable(test_router test_router.c ${ML_SRC}/src/ml_router.c ${ML_SRC}/src/ml_filter.c ${ML_SRC}/src/ml_routes.c)
++  target_include_directories(test_router PRIVATE ${ML_SRC}/include)
++  target_link_libraries(test_router PRIVATE cjson_host)
++  add_test(NAME router COMMAND test_router)
  else()
-   message(WARNING "cJSON not found (set CJSON_DIR or IDF_PATH); skipping packet filter tests")
+-  message(WARNING "cJSON not found (set CJSON_DIR or IDF_PATH); skipping packet filter tests")
++  message(WARNING "cJSON not found (set CJSON_DIR or IDF_PATH); skipping packet filter and router tests")
+ endif()
 diff --git a/test/host/include/freertos/FreeRTOS.h b/test/host/include/freertos/FreeRTOS.h
 index 013fdec..6929da1 100644
 --- a/test/host/include/freertos/FreeRTOS.h
@@ -8092,15 +9132,27 @@ index 0000000..caa8e7d
 +#pragma once
 diff --git a/test/host/include_ml/esp_random.h b/test/host/include_ml/esp_random.h
 new file mode 100644
-index 0000000..1d6f4a0
+index 0000000..0cc5772
 --- /dev/null
 +++ b/test/host/include_ml/esp_random.h
-@@ -0,0 +1,5 @@
+@@ -0,0 +1,7 @@
 +/* Host-test stand-in */
 +#pragma once
 +#include <stddef.h>
++#include <stdint.h>
 +void wireguard_random_bytes(void *bytes, size_t size);
 +#define esp_fill_random(buf, len) wireguard_random_bytes(buf, len)
++static inline uint32_t esp_random(void) { uint32_t v; wireguard_random_bytes(&v, sizeof(v)); return v; }
+diff --git a/test/host/include_ml/esp_timer.h b/test/host/include_ml/esp_timer.h
+new file mode 100644
+index 0000000..c234f4e
+--- /dev/null
++++ b/test/host/include_ml/esp_timer.h
+@@ -0,0 +1,4 @@
++/* Host-test stand-in */
++#pragma once
++#include <stdint.h>
++int64_t esp_timer_get_time(void);
 diff --git a/test/host/include_ml/freertos/event_groups.h b/test/host/include_ml/freertos/event_groups.h
 new file mode 100644
 index 0000000..fdaecfe
@@ -9405,10 +10457,10 @@ index 0000000..9df61f2
 +}
 diff --git a/test/host/test_peer_slots.c b/test/host/test_peer_slots.c
 new file mode 100644
-index 0000000..ec65ed9
+index 0000000..b61f814
 --- /dev/null
 +++ b/test/host/test_peer_slots.c
-@@ -0,0 +1,1245 @@
+@@ -0,0 +1,1558 @@
 +/*
 + * More peers in the tailnet than WireGuard slots: which of them get a slot, and
 + * what is left behind when one loses it. The real peer manager (ml_wg_mgr.c is
@@ -9423,6 +10475,10 @@ index 0000000..ec65ed9
 +#include "nacl_box.h"
 +#include "nvs.h"
 +#include "x25519.h"
++#include "esp_timer.h"
++#include "ml_lwip_hook.h"
++#include "ml_router.h"
++#include "lwip/prot/tcp.h"
 +
 +static time_t wall_clock;
 +static time_t test_time(time_t *t) { (void)t; return wall_clock; }
@@ -9469,6 +10525,8 @@ index 0000000..ec65ed9
 +	uint8_t disco_private[32], disco_public[32];
 +	struct outbox out;
 +	unsigned received;
++	size_t last_len;
++	uint8_t last[1500];
 +};
 +
 +static struct microlink_s ml_storage, *const ml = &ml_storage;
@@ -9491,6 +10549,9 @@ index 0000000..ec65ed9
 +void ml_filter_set_local(uint32_t ip, const ml_route_t *routes, int n) { (void)ip; (void)routes; (void)n; }
 +void ml_filter_set_local6(const uint8_t ip[16], bool exit, const ml_route6_t *routes, int n) { (void)ip; (void)exit; (void)routes; (void)n; }
 +bool ml_filter_check_inbound(const uint8_t *pkt, size_t len, uint32_t now) { (void)pkt; (void)len; (void)now; return true; }
++static bool policy_allows;
++bool ml_filter_allows(uint32_t src, uint32_t dst, uint8_t proto, uint16_t port) { (void)src; (void)dst; (void)proto; (void)port; return policy_allows; }
++int64_t esp_timer_get_time(void) { return (int64_t)clock_ms * 1000; }
 +void ml_filter_note_outbound(const uint8_t *pkt, size_t len, uint32_t now) { (void)pkt; (void)len; (void)now; }
 +int mbedtls_base64_encode(unsigned char *dst, size_t size, size_t *len, const unsigned char *src, size_t src_len) {
 +	REQUIRE(size > (src_len + 2) / 3 * 4);
@@ -9507,6 +10568,11 @@ index 0000000..ec65ed9
 +esp_err_t nvs_erase_all(nvs_handle_t handle) { (void)handle; return ESP_OK; }
 +
 +struct netif *netif_list;
++void pbuf_realloc(struct pbuf *p, u16_t len) { REQUIRE(len <= p->tot_len); p->len = p->tot_len = len; }
++u8_t ip4_addr_isbroadcast_u32(u32_t addr, const struct netif *netif) {
++	const u32_t mask = ip4_addr_get_u32(netif_ip4_netmask(netif));
++	return (addr | mask) == 0xffffffffu;
++}
 +void netif_set_up(struct netif *netif) { netif->flags |= NETIF_FLAG_UP; }
 +void netif_set_down(struct netif *netif) { netif->flags &= (u8_t)~NETIF_FLAG_UP; }
 +void netif_remove(struct netif *netif) { REQUIRE(netif_list == netif); netif_list = netif->next; }
@@ -9550,8 +10616,8 @@ index 0000000..ec65ed9
 +	return ESP_OK;
 +}
 +err_t tcpip_input(struct pbuf *p, struct netif *netif) {
++	if (ml_router_ip4_input(p, netif)) return ERR_OK;
 +	const uint8_t *ip = p->payload;
-+	(void)netif;
 +	received++;
 +	received_from = ((uint32_t)ip[12] << 24) | ((uint32_t)ip[13] << 16) | ((uint32_t)ip[14] << 8) | ip[15];
 +	pbuf_free(p);
@@ -9571,7 +10637,11 @@ index 0000000..ec65ed9
 +	return ERR_OK;
 +}
 +static err_t remote_input(struct pbuf *p, struct netif *netif) {
-+	((struct remote *)netif)->received++;
++	struct remote *r = (struct remote *)netif;
++	r->received++;
++	r->last_len = p->len;
++	REQUIRE(p->len <= sizeof(r->last));
++	memcpy(r->last, p->payload, p->len);
 +	pbuf_free(p);
 +	return ERR_OK;
 +}
@@ -10636,6 +11706,298 @@ index 0000000..ec65ed9
 +	stop();
 +}
 +
++/* ---- the route to one LAN host ---- */
++
++#define TARGET  0xc000020au     /* 192.0.2.10 */
++#define LAN_IP  0xc000024du     /* 192.0.2.77 */
++
++static struct netif lan;
++static uint32_t be32(const uint8_t *b) { return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3]; }
++static unsigned lan_sent;
++static uint8_t lan_last[1500];
++static size_t lan_len;
++static err_t lan_output(struct netif *netif, struct pbuf *p, const ip4_addr_t *to) {
++	REQUIRE(netif == &lan && ip4_addr_get_u32(to) == htonl(TARGET) && p->tot_len <= sizeof(lan_last));
++	lan_sent++;
++	lan_len = p->tot_len;
++	memcpy(lan_last, p->payload, p->tot_len);
++	return ERR_OK;
++}
++static uint32_t ones(const uint8_t *b, size_t len, uint32_t sum) {
++	for (size_t i = 0; i < len; i++) sum += i & 1 ? b[i] : (uint32_t)b[i] << 8;
++	while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
++	return sum;
++}
++static bool sums_ok(const uint8_t *b, size_t len) {
++	return ones(b, 20, 0) == 0xffff && ones(b + 20, len - 20, ones(b + 12, 8, b[9] + (uint32_t)len - 20)) == 0xffff;
++}
++/* TCP, with 4 bytes of data so that the tunnel has to pad it */
++static struct pbuf *segment(uint32_t from, uint16_t sport, uint32_t to, uint16_t dport, uint8_t flags) {
++	struct pbuf *p = pbuf_alloc(PBUF_RAW, 44, PBUF_RAM);
++	uint8_t *b = p->payload;
++	b[0] = 0x45; b[3] = 44; b[8] = 64; b[9] = 6;
++	U32TO8_BIG(b + 12, from);
++	U32TO8_BIG(b + 16, to);
++	b[20] = (uint8_t)(sport >> 8); b[21] = (uint8_t)sport; b[22] = (uint8_t)(dport >> 8); b[23] = (uint8_t)dport;
++	b[32] = 0x50; b[33] = flags;
++	uint32_t sum = ~ones(b, 20, 0);
++	b[10] = (uint8_t)(sum >> 8); b[11] = (uint8_t)sum;
++	sum = ~ones(b + 20, 24, ones(b + 12, 8, 6 + 24));
++	b[36] = (uint8_t)(sum >> 8); b[37] = (uint8_t)sum;
++	return p;
++}
++/* Peer i sends to the target. Returns whether that got to the LAN */
++static bool peer_sends(int i, uint32_t to, uint16_t dport, uint8_t flags) {
++	unsigned before = lan_sent;
++	struct pbuf *p = segment(IP(i), 5000, to, dport, flags);
++	ip4_addr_t dst = {.addr = htonl(SELF_IP)};      /* the only address its WireGuard knows us by */
++	CHECK(remotes[i].netif.output(&remotes[i].netif, p, &dst) == ERR_OK);
++	pbuf_free(p);
++	settle();
++	return lan_sent == before + 1;
++}
++/* Something on the LAN sends to us. Returns whether that got to peer i */
++static bool lan_sends(int i, uint32_t from, uint16_t sport, uint32_t to, uint16_t dport, uint8_t flags) {
++	unsigned before = remotes[i].received;
++	REQUIRE(lan.input(segment(from, sport, to, dport, flags), &lan) == ERR_OK);
++	settle();
++	return remotes[i].received == before + 1;
++}
++static uint16_t mapped(void) { return (uint16_t)(lan_last[20] << 8 | lan_last[21]); }
++
++static void route_start(void) {
++	ml_router_config_t config;
++	REQUIRE(ml_router_parse("192.0.2.10/32", "tcp:443", &config));
++	ml_router_start(&config);
++	memset(&lan, 0, sizeof(lan));
++	ip_addr_set_ip4_u32(&lan.ip_addr, htonl(LAN_IP));
++	ip_addr_set_ip4_u32(&lan.netmask, htonl(0xffffff00u));
++	lan.mtu = 1500;
++	lan.flags = NETIF_FLAG_UP | NETIF_FLAG_LINK_UP | NETIF_FLAG_ETHARP;
++	lan.input = tcpip_input;
++	lan.output = lan_output;
++	netif_list = &lan;
++	start_full();
++	/* The remote ends accept what comes from the target, as with --accept-routes */
++	for (int i = 0; i < REMOTES; i++) {
++		ip_addr_t ip, mask;
++		ip_addr_set_ip4_u32(&ip, htonl(TARGET));
++		IP_ADDR4(&mask, 255, 255, 255, 255);
++		REQUIRE(wireguardif_add_allowed_ip(&remotes[i].netif, 0, &ip, &mask) == ERR_OK);
++	}
++	policy_allows = true;
++	ml_router_set_approved(true);
++	ml_router_control_alive(clock_ms / 1000);
++	received = lan_sent = 0;
++}
++static void route_stop(void) {
++	stop();
++	netif_list = NULL;
++	ml_router_start(NULL);
++}
++/* A connection from peer i to the target, up to the answer to the SYN */
++static uint16_t route_connect(int i) {
++	handshake(i);
++	ml_router_control_alive(clock_ms / 1000);
++	CHECK(peer_sends(i, TARGET, 443, TCP_SYN));
++	uint16_t port = mapped();
++	CHECK(lan_sends(i, TARGET, 443, LAN_IP, port, TCP_SYN | TCP_ACK));
++	CHECK(peer_sends(i, TARGET, 443, TCP_ACK));
++	CHECK(received == 0);
++	return port;
++}
++
++static void test_route(void) {
++	route_start();
++	uint16_t port = route_connect(1);
++	/* Our address and port on the LAN, the peer's own in the tunnel */
++	CHECK(lan_len == 44 && sums_ok(lan_last, 44) && lan_last[8] == 63);
++	CHECK(be32(lan_last + 12) == LAN_IP && be32(lan_last + 16) == TARGET);
++	CHECK(lan_sends(1, TARGET, 443, LAN_IP, port, TCP_ACK));
++	const uint8_t *b = remotes[1].last;
++	CHECK(sums_ok(b, 44) && be32(b + 12) == TARGET && be32(b + 16) == IP(1) && (b[22] << 8 | b[23]) == 5000);
++	talk(1);        /* the node itself is reachable as before */
++	received = 0;
++
++	/* Not to the LAN: another port, another host, us, the broadcast address.
++	 * Only what is for the target is the router's to drop. */
++	CHECK(!peer_sends(1, TARGET, 80, TCP_SYN) && received == 0);
++	CHECK(!peer_sends(1, TARGET + 1, 443, TCP_SYN) && received == 1);
++	CHECK(!peer_sends(1, LAN_IP, 443, TCP_SYN) && received == 2);
++	CHECK(!peer_sends(1, 0xc00002ffu, 443, TCP_SYN) && received == 3);
++	/* Not into the tunnel: the target or another host opens a connection, to
++	 * us or straight to the peer, or uses the flow of the target */
++	received = 0;
++	CHECK(!lan_sends(1, TARGET, 443, LAN_IP, port, TCP_SYN) && received == 0);
++	CHECK(!lan_sends(1, TARGET, 443, LAN_IP, (uint16_t)(port ^ 1), TCP_ACK) && received == 1);
++	CHECK(!lan_sends(1, TARGET, 443, IP(1), 5000, TCP_ACK) && received == 2);
++	CHECK(!lan_sends(1, TARGET, 5000, IP(1), 22, TCP_SYN) && received == 3);
++	CHECK(!lan_sends(1, TARGET + 1, 443, LAN_IP, port, TCP_ACK) && received == 4);
++	/* An address of another peer as source: WireGuard refuses it */
++	struct pbuf *p = segment(IP(2), 5000, TARGET, 443, TCP_SYN);
++	ip4_addr_t dst = {.addr = htonl(SELF_IP)};
++	unsigned before = lan_sent;
++	CHECK(remotes[1].netif.output(&remotes[1].netif, p, &dst) == ERR_OK);
++	pbuf_free(p);
++	settle();
++	CHECK(lan_sent == before);
++
++	/* The interface is looked at every time, for a SYN too */
++	const struct { uint32_t ip, mask; uint8_t flags; } bad[] = {
++		{LAN_IP, 0xffffff00u, NETIF_FLAG_UP | NETIF_FLAG_ETHARP},               /* no link */
++		{LAN_IP, 0xffffff00u, NETIF_FLAG_LINK_UP | NETIF_FLAG_ETHARP},          /* down */
++		{LAN_IP, 0xffffff00u, NETIF_FLAG_UP | NETIF_FLAG_LINK_UP},              /* no neighbours */
++		{0xc6336407u, 0xffffff00u, NETIF_FLAG_UP | NETIF_FLAG_LINK_UP | NETIF_FLAG_ETHARP},     /* another network */
++		{TARGET, 0xffffff00u, NETIF_FLAG_UP | NETIF_FLAG_LINK_UP | NETIF_FLAG_ETHARP},          /* the target is us */
++		{TARGET + 1, 0xfffffffeu, NETIF_FLAG_UP | NETIF_FLAG_LINK_UP | NETIF_FLAG_ETHARP},      /* the network address */
++		{0, 0, NETIF_FLAG_UP | NETIF_FLAG_LINK_UP | NETIF_FLAG_ETHARP},         /* no address yet */
++	};
++	const u8_t flags = lan.flags;
++	for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
++		ip_addr_set_ip4_u32(&lan.ip_addr, htonl(bad[i].ip));
++		ip_addr_set_ip4_u32(&lan.netmask, htonl(bad[i].mask));
++		lan.flags = bad[i].flags;
++		CHECK(!peer_sends(1, TARGET, 443, TCP_ACK));
++		CHECK(!peer_sends(1, TARGET, 443, TCP_SYN));
++	}
++	ip_addr_set_ip4_u32(&lan.ip_addr, htonl(LAN_IP));
++	ip_addr_set_ip4_u32(&lan.netmask, htonl(0xffffff00u));
++	lan.flags = flags;
++	/* The target's address is ours on another interface */
++	struct netif other = {.next = NULL};
++	ip_addr_set_ip4_u32(&other.ip_addr, htonl(TARGET));
++	lan.next = &other;
++	CHECK(!peer_sends(1, TARGET, 443, TCP_SYN));
++	lan.next = NULL;
++	CHECK(peer_sends(1, TARGET, 443, TCP_ACK));
++	/* A reply that was broadcast on the link */
++	struct pbuf *reply = segment(TARGET, 443, LAN_IP, port, TCP_ACK);
++	reply->flags |= PBUF_FLAG_LLBCAST;
++	before = remotes[1].received;
++	received = 0;
++	CHECK(lan.input(reply, &lan) == ERR_OK);
++	settle();
++	CHECK(remotes[1].received == before && received == 1);
++
++	/* So is the policy */
++	CHECK(lan_sends(1, TARGET, 443, LAN_IP, port, TCP_ACK));
++	policy_allows = false;
++	CHECK(!lan_sends(1, TARGET, 443, LAN_IP, port, TCP_ACK));
++	policy_allows = true;
++	CHECK(!peer_sends(1, TARGET, 443, TCP_ACK));
++	route_stop();
++
++	/* The peer loses its slot: the reply gets it another */
++	route_start();
++	port = route_connect(1);
++	REQUIRE(clear_slot(ml, slot(1), false));
++	CHECK(slot(1) < 0);
++	(void)lan_sends(1, TARGET, 443, LAN_IP, port, TCP_ACK);
++	CHECK(slot(1) >= 0);
++	route_stop();
++
++	/* The peer is removed, by delta and by a netmap without it, gets a new key,
++	 * or another address. What is left of its flows must not reach whoever has
++	 * the address next. */
++	for (int how = 0; how < 4; how++) {
++		route_start();
++		port = route_connect(1);
++		int heir = 9;
++		if (how == 0) {
++			post(update(ML_PEER_REMOVE, 1));
++			run();
++		} else if (how == 1) {
++			netmap(2, 6);
++		} else if (how == 2) {
++			ml_peer_update_t *u = update(ML_PEER_UPDATE_ENDPOINT, 1);
++			u->key_valid = u->disco_valid = true;
++			memcpy(u->public_key, key_of(heir), 32);
++			memcpy(u->disco_key, remotes[heir].disco_public, 32);
++			post(u);
++			run();
++		} else {
++			ml_peer_update_t *u = record(1);
++			u->vpn_ip = IP(14);
++			post(u);
++			run();
++		}
++		ml_router_stats_t stats;
++		ml_router_get_stats(&stats);
++		CHECK(stats.flows == 0 && stats.revoked == 1);
++		if (how != 2) {
++			ml_peer_update_t *u = record(heir);
++			u->vpn_ip = IP(1);
++			post(u);
++			run();
++		}
++		handshake(heir);
++		CHECK(up(heir));
++		CHECK(!lan_sends(heir, TARGET, 443, LAN_IP, port, TCP_ACK) && received == 1);
++		route_stop();
++	}
++
++	/* Off: the packet is lwIP's, which has no forwarding */
++	route_start();
++	port = route_connect(1);
++	ml_router_attach(NULL);
++	CHECK(!peer_sends(1, TARGET, 443, TCP_ACK) && received == 1);
++	CHECK(!lan_sends(1, TARGET, 443, LAN_IP, port, TCP_ACK) && received == 2);
++	route_stop();
++
++	/* The tunnel is taken down with a flow open */
++	route_start();
++	port = route_connect(1);
++	stop();
++	received = 0;
++	CHECK(lan.input(segment(TARGET, 443, LAN_IP, port, TCP_ACK), &lan) == ERR_OK && received == 1);
++	netif_list = NULL;
++	ml_router_start(NULL);
++}
++
++/* The peer makes room for another one in a full directory */
++static void test_route_directory_overflow(void) {
++	route_start();
++	uint16_t port = route_connect(1);
++	/* Peer 1 has no slot and is offline, and the directory is full */
++	for (int i = 8; i < 12; i++) post(record(i));
++	ml_peer_update_t *u = record(1);
++	u->online = false;
++	post(u);
++	run();
++	if (slot(1) >= 0) REQUIRE(clear_slot(ml, slot(1), false));
++	CHECK(known(1) && slot(1) < 0);
++	post(record(12));
++	run();
++	CHECK(!known(1) && known(12));
++	/* Its address goes to another node, which replaces peer 7 */
++	const int heir = 13;
++	u = record(7);
++	u->online = false;
++	post(u);
++	run();
++	if (slot(7) >= 0) REQUIRE(clear_slot(ml, slot(7), false));
++	u = record(heir);
++	u->vpn_ip = IP(1);
++	post(u);
++	run();
++	CHECK(known(heir));
++	clock_ms += 60000;
++	ml_router_control_alive(clock_ms / 1000);
++	handshake(heir);
++	CHECK(up(heir));
++	received = 0;
++	CHECK(!lan_sends(heir, TARGET, 443, LAN_IP, port, TCP_ACK) && received == 1);
++	route_stop();
++}
++
++/* lwIP would route its ICMP errors about such a packet into the tunnel */
++static void test_tailnet_source_on_the_lan(void) {
++	route_start();
++	CHECK(!lan_sends(1, IP(1), 5000, LAN_IP, 9, TCP_SYN) && received == 0);
++	CHECK(!lan_sends(1, IP(1), 5000, SELF_IP, 9, TCP_SYN) && received == 0);
++	route_stop();
++}
++
 +int main(void) {
 +	test_netmap_fills_free_slots();
 +	test_contact_gives_a_slot();
@@ -10651,8 +12013,818 @@ index 0000000..ec65ed9
 +	test_eviction_during_work();
 +	test_waiting_initiation();
 +	test_directory_overflow();
++	test_route();
++	test_route_directory_overflow();
++	test_tailnet_source_on_the_lan();
 +	printf("%s (%zu bytes per known peer)\n", failures ? "FAILED" : "all passed", sizeof(ml_known_peer_t));
 +	return failures ? 1 : 0;
++}
+diff --git a/test/host/test_router.c b/test/host/test_router.c
+new file mode 100644
+index 0000000..c11aa8e
+--- /dev/null
++++ b/test/host/test_router.c
+@@ -0,0 +1,801 @@
++/*
++ * Host tests for ml_router, together with the real packet filter: what is
++ * forwarded, what is not, and that any input leaves the translation, the
++ * table and the counters consistent.
++ */
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include "cJSON.h"
++#include "ml_filter.h"
++#include "ml_router.h"
++
++static int failures, checks;
++#define CHECK(c) do { checks++; if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); if (++failures > 20) exit(1); } } while (0)
++
++#define A(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
++#define TARGET A(192, 0, 2, 10)
++#define LAN    A(192, 0, 2, 77)
++#define PEER   A(100, 64, 0, 15)
++#define PEER2  A(100, 64, 0, 16)
++#define SELF   A(100, 64, 0, 1)
++#define FIN 0x01
++#define SYN 0x02
++#define RST 0x04
++#define PSH 0x08
++#define ACK 0x10
++
++void *test_calloc(size_t n, size_t size) { return calloc(n, size); }   /* see CMakeLists.txt */
++
++static uint32_t now = 1000, rnd = 0x1234;
++
++static uint16_t rd16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
++static uint32_t rd32(const uint8_t *p) { return (uint32_t)rd16(p) << 16 | rd16(p + 2); }
++static void wr16(uint8_t *p, uint16_t v) { p[0] = (uint8_t)(v >> 8); p[1] = (uint8_t)v; }
++static void wr32(uint8_t *p, uint32_t v) { wr16(p, (uint16_t)(v >> 16)); wr16(p + 2, (uint16_t)v); }
++
++/* ---- Packets with checksums computed from scratch ---- */
++
++static uint32_t sum(const uint8_t *p, size_t n) {
++    uint32_t s = 0;
++    for (size_t i = 0; i < n; i++) s += i & 1 ? p[i] : (uint32_t)p[i] << 8;
++    return s;
++}
++static uint16_t finish(uint32_t s) {
++    while (s >> 16) s = (s & 0xFFFF) + (s >> 16);
++    return (uint16_t)~s;
++}
++static uint16_t l4_sum(const uint8_t *p) {      /* 0 if the checksum is right */
++    size_t n = rd16(p + 2) - 20u;
++    return finish(sum(p + 12, 8) + p[9] + (uint32_t)n + sum(p + 20, n));
++}
++static void seal(uint8_t *p) {
++    wr16(p + 10, 0);
++    wr16(p + 10, finish(sum(p, 20)));
++    uint8_t *c = p + (p[9] == 6 ? 36 : 26);
++    wr16(c, 0);
++    uint16_t v = l4_sum(p);
++    wr16(c, v || p[9] == 6 ? v : 0xFFFF);
++}
++static bool ip_ok(const uint8_t *p) { return finish(sum(p, 20)) == 0; }
++
++/* TCP with options (a multiple of 4 bytes) and data, or UDP with data */
++static size_t build(uint8_t *p, uint8_t proto, uint32_t src, uint16_t sport, uint32_t dst, uint16_t dport,
++                    uint8_t flags, const void *opt, size_t opt_len, size_t data) {
++    size_t head = proto == 6 ? 40 + opt_len : 28, n = head + data;
++    memset(p, 0, head);
++    p[0] = 0x45; wr16(p + 2, (uint16_t)n); wr16(p + 4, (uint16_t)rnd); p[6] = 0x40; p[8] = 64; p[9] = proto;
++    wr32(p + 12, src); wr32(p + 16, dst); wr16(p + 20, sport); wr16(p + 22, dport);
++    if (proto == 6) {
++        wr32(p + 24, 0x01020304); p[32] = (uint8_t)((20 + opt_len) / 4 << 4); p[33] = flags; wr16(p + 34, 1000);
++        if (opt_len) memcpy(p + 40, opt, opt_len);
++    } else {
++        wr16(p + 24, (uint16_t)(n - 20));
++    }
++    for (size_t i = 0; i < data; i++) p[head + i] = (uint8_t)(i * 7 + rnd);
++    seal(p);
++    return n;
++}
++
++static uint8_t pkt[2048];
++static uint32_t to_peer;
++/* The router gets a copy that ends where the packet does, for AddressSanitizer */
++static int route(bool from_lan, size_t n) {
++    uint8_t *p = malloc(n ? n : 1);
++    memcpy(p, pkt, n);
++    int r = from_lan ? ml_router_from_lan(p, n, LAN, ML_ROUTER_TUNNEL_MTU, now, &to_peer)
++                     : ml_router_from_tunnel(p, n, LAN, 1500, now, rnd++);
++    memcpy(pkt, p, n);
++    free(p);
++    return r;
++}
++static int up(size_t n) { return route(false, n); }
++static int down(size_t n) { return route(true, n); }
++static int peer_tcp(uint32_t peer, uint16_t sport, uint16_t dport, uint8_t flags) {
++    return up(build(pkt, 6, peer, sport, TARGET, dport, flags, NULL, 0, 0));
++}
++static int peer_udp(uint32_t peer, uint16_t sport, uint16_t dport) {
++    return up(build(pkt, 17, peer, sport, TARGET, dport, 0, NULL, 0, 30));
++}
++static int host_tcp(uint16_t mapped, uint16_t port, uint8_t flags) {
++    return down(build(pkt, 6, TARGET, port, LAN, mapped, flags, NULL, 0, 0));
++}
++static int host_udp(uint16_t mapped, uint16_t port) {
++    return down(build(pkt, 17, TARGET, port, LAN, mapped, 0, NULL, 0, 30));
++}
++static uint16_t sport_of(void) { return rd16(pkt + 20); }
++static uint32_t dropped(ml_router_drop_t why) { ml_router_stats_t s; ml_router_get_stats(&s); return s.dropped[why]; }
++static uint32_t flows(void) { ml_router_stats_t s; ml_router_get_stats(&s); return s.flows; }
++#define DROPS(why, expr) do { uint32_t before = dropped(why); CHECK((expr) == 0); CHECK(dropped(why) == before + 1); } while (0)
++
++/* ---- Set-up ---- */
++
++#define ALLOW_ALL "{\"PacketFilter\":[{\"SrcIPs\":[\"*\"],\"DstPorts\":[{\"IP\":\"*\",\"Ports\":{\"First\":0,\"Last\":65535}}]}]}"
++#define ALLOW_NONE "{\"PacketFilter\":[]}"
++static void policy(const char *json) { ml_filter_update_from_json(json, strlen(json)); }
++
++static void setup(const char *route, const char *ports) {
++    ml_router_config_t c;
++    bool ok = ml_router_parse(route, ports, &c);
++    ml_router_start(ok ? &c : NULL);
++    ml_filter_reset();
++    ml_filter_init(ML_FILTER_MODE_ENFORCE);
++    ml_filter_set_local(SELF, (ml_route_t[]){ { c.target, 32 } }, ok);
++    policy(ALLOW_ALL);
++    ml_router_set_approved(true);
++    ml_router_control_alive(now);
++}
++static void setup_default(void) { setup("192.0.2.10/32", "tcp:443, tcp:80, udp:53"); }
++
++/* Opens a connection up to the target's SYN-ACK. Returns the mapped port. */
++static uint16_t connect_tcp(uint32_t peer, uint16_t sport) {
++    CHECK(peer_tcp(peer, sport, 443, SYN) == 40);
++    uint16_t mapped = sport_of();
++    CHECK(host_tcp(mapped, 443, SYN | ACK) == 40);
++    return mapped;
++}
++
++/* ---- Configuration ---- */
++
++static void test_config(void) {
++    static const struct { const char *route, *ports; int n; } cases[] = {
++        { "192.0.2.10/32", "tcp:443", 1 }, { " 192.0.2.10/32 ", " udp:53,tcp:443 tcp:80 ", 3 },
++        { "198.51.100.1/32", "tcp:1,tcp:2,tcp:3,tcp:4,tcp:5,tcp:6,tcp:7,tcp:65535", 8 },
++        /* nothing, or half of it */
++        { NULL, NULL, 0 }, { "", "", 0 }, { "192.0.2.10/32", "", 0 }, { "", "tcp:443", 0 }, { "192.0.2.10/32", " , ", 0 },
++        { "192.0.2.10/32", NULL, 0 }, { NULL, "tcp:443", 0 },
++        /* wider, default and exit-node routes, lists, IPv6 */
++        { "192.0.2.10", "tcp:443", 0 }, { "192.0.2.0/24", "tcp:443", 0 }, { "192.0.2.10/31", "tcp:443", 0 },
++        { "0.0.0.0/0", "tcp:443", 0 }, { "0.0.0.0/32", "tcp:443", 0 }, { "192.0.2.10/0", "tcp:443", 0 },
++        { "192.0.2.10/33", "tcp:443", 0 }, { "192.0.2.10/032", "tcp:443", 0 }, { "192.0.2.10/", "tcp:443", 0 },
++        { "192.0.2.10/32, 192.0.2.11/32", "tcp:443", 0 }, { "192.0.2.10/32,0.0.0.0/0", "tcp:443", 0 },
++        { "::/0", "tcp:443", 0 }, { "2001:db8::1/128", "tcp:443", 0 }, { "::ffff:192.0.2.10/128", "tcp:443", 0 },
++        /* not a host on a LAN */
++        { "127.0.0.1/32", "tcp:443", 0 }, { "224.0.0.1/32", "tcp:443", 0 }, { "239.1.1.1/32", "tcp:443", 0 },
++        { "255.255.255.255/32", "tcp:443", 0 }, { "240.0.0.1/32", "tcp:443", 0 }, { "169.254.1.1/32", "tcp:443", 0 },
++        { "0.1.2.3/32", "tcp:443", 0 },
++        /* malformed */
++        { "192.0.2/32", "tcp:443", 0 }, { "192.0.2.256/32", "tcp:443", 0 }, { "192.0.2.010/32", "tcp:443", 0 },
++        { "192.0.2.10./32", "tcp:443", 0 }, { "192.0.2.10/32x", "tcp:443", 0 }, { "-192.0.2.10/32", "tcp:443", 0 },
++        { "192.0.2.4294967306/32", "tcp:443", 0 },
++        { "192.0.2.10/32", "443", 0 }, { "192.0.2.10/32", "tcp:0", 0 }, { "192.0.2.10/32", "tcp:65536", 0 },
++        { "192.0.2.10/32", "tcp:4295000000", 0 }, { "192.0.2.10/32", "tcp:80-90", 0 }, { "192.0.2.10/32", "tcp:*", 0 },
++        { "192.0.2.10/32", "tcp:", 0 }, { "192.0.2.10/32", "icmp:1", 0 }, { "192.0.2.10/32", "TCP:443", 0 },
++        { "192.0.2.10/32", "tcp:443 oops", 0 }, { "192.0.2.10/32", "tcp:443x", 0 }, { "192.0.2.10/32", "tcp:0443", 0 },
++        { "192.0.2.10/32", "tcp:1,tcp:2,tcp:3,tcp:4,tcp:5,tcp:6,tcp:7,tcp:8,tcp:9", 0 },
++    };
++    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
++        ml_router_config_t c, zero = {0};
++        bool ok = ml_router_parse(cases[i].route, cases[i].ports, &c);
++        if (ok != (cases[i].n > 0)) fprintf(stderr, "case %zu: %s %s\n", i, cases[i].route, cases[i].ports);
++        CHECK(ok == (cases[i].n > 0) && c.nports == cases[i].n);
++        if (ok) continue;
++        CHECK(memcmp(&c, &zero, sizeof(c)) == 0);
++        /* and nothing is forwarded with it */
++        setup(cases[i].route, cases[i].ports);
++        CHECK(ml_router_target() == 0);
++        DROPS(ML_ROUTER_DROP_OFF, peer_tcp(PEER, 5000, 443, SYN));
++        CHECK(host_tcp(0x8000, 443, SYN | ACK) == -1);
++    }
++    /* A structure that did not come from the parser */
++    static const struct { uint32_t ip; bool usable; } ranges[] = {
++        { A(100, 63, 255, 255), true }, { A(100, 64, 0, 0), false }, { A(100, 127, 255, 255), false }, { A(100, 128, 0, 0), true },
++        { A(126, 255, 255, 255), true }, { A(127, 0, 0, 0), false }, { A(127, 255, 255, 255), false }, { A(128, 0, 0, 0), true },
++        { A(169, 253, 255, 255), true }, { A(169, 254, 0, 0), false }, { A(169, 254, 255, 255), false }, { A(169, 255, 0, 0), true },
++        { A(0, 255, 255, 255), false }, { A(1, 0, 0, 0), true }, { A(223, 255, 255, 255), true }, { A(224, 0, 0, 0), false }, { ~0u, false },
++    };
++    for (size_t i = 0; i < sizeof(ranges) / sizeof(ranges[0]); i++) {
++        ml_router_start(&(ml_router_config_t){ .target = ranges[i].ip, .nports = 1, .ports = { { 443, 6 } } });
++        CHECK(ml_router_target() == (ranges[i].usable ? ranges[i].ip : 0));
++    }
++}
++
++/* ---- What works ---- */
++
++static void test_tcp(void) {
++    setup_default();
++    uint8_t want[2048];
++    size_t n = build(pkt, 6, PEER, 5000, TARGET, 443, SYN, "\x02\x04\x05\xb4", 4, 0);
++    memcpy(want, pkt, n);
++    memset(pkt + n, 0xEE, 12);                                  /* tunnel padding */
++    CHECK(up(n + 12) == (int)n);
++    uint16_t mapped = sport_of();
++    CHECK(mapped >= 0x8000 && mapped < 0xC000);
++    /* Exactly these fields change */
++    wr32(want + 12, LAN); wr16(want + 20, mapped); want[8]--; wr16(want + 42, 1240);
++    seal(want);
++    CHECK(memcmp(pkt, want, n) == 0);
++
++    n = build(pkt, 6, TARGET, 443, LAN, mapped, SYN | ACK, "\x02\x04\x05\xb4", 4, 0);
++    memcpy(want, pkt, n);
++    CHECK(down(n) == (int)n && to_peer == PEER);
++    wr32(want + 16, PEER); wr16(want + 22, 5000); want[8]--; wr16(want + 42, 1240);
++    seal(want);
++    CHECK(memcmp(pkt, want, n) == 0);
++
++    CHECK(peer_tcp(PEER, 5000, 443, ACK) == 40 && sport_of() == mapped);
++    n = build(pkt, 6, PEER, 5000, TARGET, 443, ACK | PSH, NULL, 0, 1240);
++    CHECK(up(n) == 1280 && ip_ok(pkt) && l4_sum(pkt) == 0);
++    n = build(pkt, 6, TARGET, 443, LAN, mapped, ACK | PSH, NULL, 0, 1240);
++    CHECK(down(n) == 1280 && ip_ok(pkt) && l4_sum(pkt) == 0 && rd32(pkt + 16) == PEER);
++    CHECK(flows() == 1);
++}
++
++static void test_mss(void) {
++    static const struct { uint8_t opt[8]; int at; uint16_t mss; } cases[] = {
++        { { 2, 4, 0x05, 0xb4, 0, 0, 0, 0 }, 2, 1240 },          /* 1460 */
++        { { 1, 2, 4, 0x05, 0xb4, 1, 1, 1 }, 3, 1240 },          /* odd offset */
++        { { 1, 1, 2, 4, 0xff, 0xff, 0, 0 }, 4, 1240 },
++        { { 2, 4, 0x02, 0x18, 0, 0, 0, 0 }, 2, 536 },           /* small enough */
++        { { 2, 4, 0x04, 0xd8, 0, 0, 0, 0 }, 2, 1240 },          /* exactly */
++        { { 0, 2, 4, 0x05, 0xb4, 0, 0, 0 }, 3, 1460 },          /* after the end */
++        { { 2, 3, 0x05, 0xb4, 0, 0, 0, 0 }, 2, 1460 },          /* broken */
++        { { 3, 0, 2, 4, 0x05, 0xb4, 0, 0 }, 4, 1460 },
++        { { 3, 9, 2, 4, 0x05, 0xb4, 0, 0 }, 4, 1460 },
++        { { 1, 1, 1, 1, 1, 1, 2, 4 }, 6, 0x0204 },              /* cut off */
++        { { 1, 1, 1, 1, 1, 1, 1, 2 }, 6, 0x0102 },
++    };
++    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
++        for (int odd = 0; odd < 2; odd++) {
++            setup_default();
++            size_t n = build(pkt, 6, PEER, (uint16_t)(5000 + odd), TARGET, 443, SYN, cases[i].opt, 8, (size_t)odd);
++            CHECK(up(n) == (int)n && ip_ok(pkt) && l4_sum(pkt) == 0);
++            CHECK(rd16(pkt + 40 + cases[i].at) == cases[i].mss);
++        }
++    }
++    /* Only in a SYN */
++    setup_default();
++    connect_tcp(PEER, 5000);
++    size_t n = build(pkt, 6, PEER, 5000, TARGET, 443, ACK, "\x02\x04\x05\xb4", 4, 0);
++    CHECK(up(n) == (int)n && rd16(pkt + 42) == 1460);
++}
++
++static void test_udp(void) {
++    setup_default();
++    CHECK(peer_udp(PEER, 5353, 53) == 58 && ip_ok(pkt) && l4_sum(pkt) == 0);
++    uint16_t mapped = sport_of();
++    CHECK(host_udp(mapped, 53) == 58 && ip_ok(pkt) && l4_sum(pkt) == 0);
++    CHECK(rd16(pkt + 22) == 5353 && to_peer == PEER);
++
++    /* A checksum of zero means none and stays that way */
++    size_t n = build(pkt, 17, PEER, 5353, TARGET, 53, 0, NULL, 0, 8);
++    wr16(pkt + 26, 0);
++    CHECK(up(n) == (int)n && rd16(pkt + 26) == 0);
++    /* One that becomes zero is sent as 0xFFFF */
++    int hits = 0;
++    for (uint32_t i = 0; i < 0x10000; i++) {
++        n = build(pkt, 17, PEER, 5353, TARGET, 53, 0, NULL, 0, 2);
++        wr16(pkt + 28, (uint16_t)i);
++        seal(pkt);
++        CHECK(up(n) == (int)n && l4_sum(pkt) == 0 && rd16(pkt + 26) != 0);
++        hits += rd16(pkt + 26) == 0xFFFF;
++    }
++    CHECK(hits > 0);
++    CHECK(flows() == 1);
++}
++
++/* Same source port at two peers, and one source port to two services */
++static void test_separate_flows(void) {
++    setup_default();
++    uint16_t a = connect_tcp(PEER, 5000), b = connect_tcp(PEER2, 5000);
++    CHECK(peer_tcp(PEER, 5000, 80, SYN) == 40);
++    uint16_t c = sport_of();
++    CHECK(a != b && b != c && a != c && flows() == 3);
++    CHECK(host_tcp(a, 443, ACK) == 40 && to_peer == PEER);
++    CHECK(host_tcp(b, 443, ACK) == 40 && to_peer == PEER2);
++    CHECK(host_tcp(c, 80, SYN | ACK) == 40 && to_peer == PEER);
++    CHECK(host_tcp(a, 80, ACK) == -1);          /* right port, wrong service */
++    /* The same random number does not give the same port twice */
++    rnd = 7;
++    CHECK(peer_udp(PEER, 1, 53) == 58);
++    a = sport_of();
++    rnd = 7;
++    CHECK(peer_udp(PEER, 2, 53) == 58);
++    CHECK(sport_of() == (a == 0xBFFF ? 0x8000 : a + 1));
++}
++
++/* ---- What does not ---- */
++
++static void test_not_listed(void) {
++    setup_default();
++    DROPS(ML_ROUTER_DROP_PORT, peer_tcp(PEER, 5000, 22, SYN));
++    DROPS(ML_ROUTER_DROP_PORT, peer_tcp(PEER, 5000, 53, SYN));      /* listed for UDP */
++    DROPS(ML_ROUTER_DROP_PORT, peer_udp(PEER, 5000, 443));          /* listed for TCP */
++    for (int proto = 0; proto < 256; proto++) {
++        if (proto == 6 || proto == 17) continue;
++        size_t n = build(pkt, 17, PEER, 8, TARGET, 53, 0, NULL, 0, 30);
++        pkt[9] = (uint8_t)proto;                                    /* 1: ICMP */
++        wr16(pkt + 10, 0); wr16(pkt + 10, finish(sum(pkt, 20)));
++        DROPS(ML_ROUTER_DROP_PORT, up(n));
++    }
++    DROPS(ML_ROUTER_DROP_PORT, up(build(pkt, 6, PEER, 5000, TARGET + 1, 443, SYN, NULL, 0, 0)));
++    DROPS(ML_ROUTER_DROP_PORT, up(build(pkt, 6, PEER, 5000, LAN, 443, SYN, NULL, 0, 0)));
++    static const uint32_t bad_sources[] = { TARGET, LAN, 0, 0xFFFFFFFF, A(127, 0, 0, 1), A(100, 63, 255, 255),
++                                            A(100, 128, 0, 0), A(224, 0, 0, 1), A(198, 51, 100, 1) };
++    for (size_t i = 0; i < sizeof(bad_sources) / sizeof(bad_sources[0]); i++) {
++        DROPS(ML_ROUTER_DROP_SOURCE, peer_tcp(bad_sources[i], 5000, 443, SYN));
++    }
++    CHECK(flows() == 0);
++    /* The target is this device, or there is no LAN */
++    size_t n = build(pkt, 6, PEER, 5000, TARGET, 443, SYN, NULL, 0, 0);
++    DROPS(ML_ROUTER_DROP_OFF, ml_router_from_tunnel(pkt, n, TARGET, 1500, now, 1));
++    DROPS(ML_ROUTER_DROP_OFF, ml_router_from_tunnel(pkt, n, 0, 1500, now, 1));
++}
++
++static void test_malformed(void) {
++    setup_default();
++    uint16_t mapped = connect_tcp(PEER, 5000);
++    CHECK(peer_udp(PEER, 5353, 53) == 58);
++    uint16_t mapped_udp = sport_of();
++    static const struct { int at; uint8_t to; ml_router_drop_t why; } cases[] = {
++        { 0, 0x46, ML_ROUTER_DROP_MALFORMED },      /* options */
++        { 0, 0x44, ML_ROUTER_DROP_MALFORMED }, { 0, 0x65, ML_ROUTER_DROP_MALFORMED },
++        { 3, 19, ML_ROUTER_DROP_MALFORMED }, { 2, 0x10, ML_ROUTER_DROP_MALFORMED }, { 3, 27, ML_ROUTER_DROP_MALFORMED },
++        { 8, 0, ML_ROUTER_DROP_MALFORMED }, { 8, 1, ML_ROUTER_DROP_MALFORMED },
++        { 6, 0x20, ML_ROUTER_DROP_FRAGMENT },       /* first */
++        { 6, 0x60, ML_ROUTER_DROP_FRAGMENT }, { 6, 0x80, ML_ROUTER_DROP_FRAGMENT },
++        { 7, 1, ML_ROUTER_DROP_FRAGMENT }, { 6, 0x1f, ML_ROUTER_DROP_FRAGMENT },    /* later */
++    };
++    for (int udp = 0; udp < 2; udp++) {
++        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
++            for (int dir = 0; dir < 2; dir++) {
++                size_t n = dir == 0 ? build(pkt, udp ? 17 : 6, PEER, udp ? 5353 : 5000, TARGET, udp ? 53 : 443, ACK, NULL, 0, 40)
++                                    : build(pkt, udp ? 17 : 6, TARGET, udp ? 53 : 443, LAN, udp ? mapped_udp : mapped, ACK, NULL, 0, 40);
++                pkt[cases[i].at] = cases[i].to;
++                wr16(pkt + 10, 0); wr16(pkt + 10, finish(sum(pkt, 20)));
++                if (dir == 0) DROPS(cases[i].why, up(n));
++                /* From the LAN only what has the flow's addresses and ports is ours */
++                else CHECK(down(n) == (pkt[0] != 0x45 || (rd16(pkt + 6) & 0x1FFF) ? -1 : 0));
++            }
++        }
++        size_t n = build(pkt, 6, PEER, 5000, TARGET, 443, ACK, NULL, 0, 4);
++        pkt[11] ^= 1;                                               /* header checksum */
++        DROPS(ML_ROUTER_DROP_MALFORMED, up(n));
++        for (size_t cut = 0; cut < 44; cut++) {
++            build(pkt, 6, PEER, 5000, TARGET, 443, ACK, NULL, 0, 4);
++            DROPS(ML_ROUTER_DROP_MALFORMED, up(cut));
++        }
++    }
++    for (int offset = 0; offset < 16; offset++) {                   /* TCP header length */
++        size_t n = build(pkt, 6, PEER, 5000, TARGET, 443, ACK, NULL, 0, 4);
++        pkt[32] = (uint8_t)(offset << 4);
++        seal(pkt);
++        int got = up(n);
++        CHECK(got == (offset == 5 || offset == 6 ? 44 : 0));
++    }
++    for (int flags = 0; flags < 256; flags++) {
++        const int f = flags & (FIN | SYN | RST | ACK);
++        const bool sane = f == ACK || f == (ACK | FIN) || f == RST || f == (RST | ACK) || f == SYN || f == (SYN | ACK);
++        setup_default();
++        connect_tcp(PEER, 5000);
++        CHECK(peer_tcp(PEER, 5000, 443, (uint8_t)flags) == (sane ? 40 : 0));
++    }
++    setup_default();
++    for (int d = -9; d < 9; d++) {                                  /* UDP length */
++        size_t n = build(pkt, 17, PEER, 5353, TARGET, 53, 0, NULL, 0, 30);
++        wr16(pkt + 24, (uint16_t)(38 + d));
++        CHECK(up(n) == (d ? 0 : 58));
++    }
++    DROPS(ML_ROUTER_DROP_MALFORMED, peer_udp(PEER, 0, 53));
++}
++
++/* The LAN cannot start anything, and only the target can answer */
++static void test_from_lan(void) {
++    setup_default();
++    for (int flags = 0; flags < 32; flags++) {
++        for (uint32_t port = 0x8000; port < 0xC000; port += 97) CHECK(host_tcp((uint16_t)port, 443, (uint8_t)flags) == -1);
++    }
++    CHECK(host_udp(0x8000, 53) == -1 && flows() == 0);
++    CHECK(peer_tcp(PEER, 5000, 443, SYN) == 40);
++    const uint16_t mapped = sport_of();
++    DROPS(ML_ROUTER_DROP_STATE, host_tcp(mapped, 443, SYN));
++    DROPS(ML_ROUTER_DROP_STATE, host_tcp(mapped, 443, ACK));
++    DROPS(ML_ROUTER_DROP_STATE, host_tcp(mapped, 443, FIN | ACK));
++    CHECK(host_tcp(mapped, 443, SYN | ACK) == 40);
++    DROPS(ML_ROUTER_DROP_STATE, host_tcp(mapped, 443, SYN));
++    CHECK(host_tcp(mapped, 443, ACK) == 40);
++    /* Anything else about the packet is wrong */
++    uint8_t before[64];
++    size_t n = build(pkt, 6, TARGET + 1, 443, LAN, mapped, ACK, NULL, 0, 0);
++    memcpy(before, pkt, n);
++    CHECK(down(n) == -1 && memcmp(pkt, before, n) == 0);
++    CHECK(down(build(pkt, 6, TARGET, 443, PEER, mapped, ACK, NULL, 0, 0)) == -1);
++    CHECK(down(build(pkt, 6, TARGET, 443, PEER, 5000, ACK, NULL, 0, 0)) == -1);
++    CHECK(down(build(pkt, 6, TARGET, 443, LAN + 1, mapped, ACK, NULL, 0, 0)) == -1);
++    CHECK(host_tcp(mapped, 80, ACK) == -1);
++    CHECK(host_tcp((uint16_t)(mapped ^ 1), 443, ACK) == -1);
++    CHECK(down(build(pkt, 17, TARGET, 443, LAN, mapped, 0, NULL, 0, 8)) == -1);
++    /* An ICMP error about the flow is not translated */
++    n = build(pkt, 17, TARGET, 0x0303, LAN, 0, 0, NULL, 0, 28);
++    pkt[9] = 1;
++    wr16(pkt + 10, 0); wr16(pkt + 10, finish(sum(pkt, 20)));
++    CHECK(down(n) == -1);
++    /* Replies the tunnel cannot carry */
++    CHECK(peer_udp(PEER, 5353, 53) == 58);
++    const uint16_t u = sport_of();
++    CHECK(down(build(pkt, 17, TARGET, 53, LAN, u, 0, NULL, 0, 1252)) == 1280);
++    DROPS(ML_ROUTER_DROP_TOO_BIG, down(build(pkt, 17, TARGET, 53, LAN, u, 0, NULL, 0, 1253)));
++    CHECK(up(build(pkt, 17, PEER, 5353, TARGET, 53, 0, NULL, 0, 1472)) == 1500);
++    DROPS(ML_ROUTER_DROP_TOO_BIG, up(build(pkt, 17, PEER, 5353, TARGET, 53, 0, NULL, 0, 1473)));
++}
++
++static void test_tcp_state(void) {
++    setup_default();
++    for (int flags = 0; flags < 32; flags++) {
++        const int f = flags & ~PSH;
++        if (f == SYN) continue;
++        CHECK(peer_tcp(PEER, 5000, 443, (uint8_t)flags) == 0);      /* no connection */
++    }
++    CHECK(flows() == 0);
++    CHECK(peer_tcp(PEER, 5000, 443, SYN) == 40);
++    const uint16_t mapped = sport_of();
++    CHECK(peer_tcp(PEER, 5000, 443, SYN) == 40 && sport_of() == mapped);    /* sent again */
++    DROPS(ML_ROUTER_DROP_STATE, peer_tcp(PEER, 5000, 443, ACK));            /* nothing to acknowledge yet */
++    CHECK(host_tcp(mapped, 443, RST | ACK) == 40);                  /* refused */
++    now += ML_ROUTER_TCP_CLOSED_S;
++    CHECK(host_tcp(mapped, 443, ACK) == -1 && flows() == 0);
++
++    ml_router_control_alive(now);
++    uint16_t m = connect_tcp(PEER, 5001);
++    CHECK(peer_tcp(PEER, 5001, 443, FIN | ACK) == 40);
++    now += ML_ROUTER_TCP_HALF_CLOSED_S - 1;
++    CHECK(host_tcp(m, 443, ACK) == 40);                             /* half closed: still sending */
++    CHECK(host_tcp(m, 443, FIN | ACK) == 40);
++    CHECK(peer_tcp(PEER, 5001, 443, ACK) == 40);
++    now += ML_ROUTER_TCP_CLOSED_S - 1;
++    CHECK(peer_tcp(PEER, 5001, 443, ACK) == 40);
++    /* The peer uses the port again */
++    CHECK(peer_tcp(PEER, 5001, 443, SYN) == 40 && sport_of() == m && flows() == 1);
++    DROPS(ML_ROUTER_DROP_STATE, peer_tcp(PEER, 5001, 443, ACK));
++    CHECK(host_tcp(m, 443, SYN | ACK) == 40);
++    ml_router_control_alive(now);
++    now += ML_ROUTER_STALE_S - 1;
++    CHECK(peer_tcp(PEER, 5001, 443, ACK) == 40);
++
++    /* A SYN in an open connection does not start it over */
++    CHECK(peer_tcp(PEER, 5001, 443, SYN) == 40);
++    CHECK(peer_tcp(PEER, 5001, 443, ACK) == 40);
++}
++
++/* A flow lasts exactly as long as documented */
++static bool alive_after(uint8_t proto, int state, uint32_t idle) {
++    setup_default();
++    uint16_t mapped;
++    if (proto == 17) {
++        CHECK(peer_udp(PEER, 5000, 53) == 58);
++        mapped = sport_of();
++        if (state >= 1) CHECK(host_udp(mapped, 53) == 58);
++        if (state >= 2) CHECK(peer_udp(PEER, 5000, 53) == 58);
++    } else {
++        CHECK(peer_tcp(PEER, 5000, 443, SYN) == 40);
++        mapped = sport_of();
++        if (state >= 1) CHECK(host_tcp(mapped, 443, SYN | ACK) == 40);
++        if (state == 2) CHECK(peer_tcp(PEER, 5000, 443, FIN | ACK) == 40);
++        if (state == 3) CHECK(host_tcp(mapped, 443, RST) == 40);
++    }
++    now += idle;
++    ml_router_control_alive(now);
++    return (proto == 17 ? host_udp(mapped, 53) : host_tcp(mapped, 443, state ? ACK : SYN | ACK)) > 0;
++}
++static void test_timeouts(void) {
++    static const struct { uint8_t proto; int state; uint32_t s; } cases[] = {
++        { 6, 0, ML_ROUTER_TCP_OPENING_S }, { 6, 1, ML_ROUTER_TCP_OPEN_S }, { 6, 2, ML_ROUTER_TCP_HALF_CLOSED_S },
++        { 6, 3, ML_ROUTER_TCP_CLOSED_S }, { 17, 0, ML_ROUTER_UDP_S }, { 17, 1, ML_ROUTER_UDP_S }, { 17, 2, ML_ROUTER_UDP_STREAM_S },
++    };
++    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
++        CHECK(alive_after(cases[i].proto, cases[i].state, cases[i].s - 1));
++        CHECK(!alive_after(cases[i].proto, cases[i].state, cases[i].s));
++    }
++}
++
++/* ---- Revocation ---- */
++
++static void test_control_plane(void) {
++    static const char *const deny[] = {
++        ALLOW_NONE,
++        "{\"PacketFilters\":{\"*\":null}}",
++        "{\"PacketFilter\":\"garbage\"}",
++        /* another peer, address, port or protocol */
++        "{\"PacketFilter\":[{\"SrcIPs\":[\"100.64.0.0\"],\"DstPorts\":[{\"IP\":\"*\",\"Ports\":{\"First\":0,\"Last\":65535}}]}]}",
++        "{\"PacketFilter\":[{\"SrcIPs\":[\"*\"],\"DstPorts\":[{\"IP\":\"192.0.2.11\",\"Ports\":{\"First\":0,\"Last\":65535}}]}]}",
++        "{\"PacketFilter\":[{\"SrcIPs\":[\"*\"],\"DstPorts\":[{\"IP\":\"100.64.0.0\",\"Ports\":{\"First\":0,\"Last\":65535}}]}]}",
++        "{\"PacketFilter\":[{\"SrcIPs\":[\"*\"],\"DstPorts\":[{\"IP\":\"*\",\"Ports\":{\"First\":0,\"Last\":442}}]}]}",
++        "{\"PacketFilter\":[{\"SrcIPs\":[\"*\"],\"IPProto\":[17],\"DstPorts\":[{\"IP\":\"*\",\"Ports\":{\"First\":0,\"Last\":65535}}]}]}",
++    };
++    for (size_t i = 0; i < sizeof(deny) / sizeof(deny[0]); i++) {
++        for (int dir = 0; dir < 2; dir++) {
++            setup_default();
++            const uint16_t mapped = connect_tcp(PEER, 5000);
++            CHECK(peer_tcp(PEER, 5000, 443, ACK) == 40);
++            policy(deny[i]);
++            if (dir) DROPS(ML_ROUTER_DROP_FILTER, host_tcp(mapped, 443, ACK));
++            else DROPS(ML_ROUTER_DROP_FILTER, peer_tcp(PEER, 5000, 443, ACK));
++            CHECK(flows() == 0);
++            DROPS(ML_ROUTER_DROP_FILTER, peer_tcp(PEER, 5000, 443, SYN));
++            /* It does not come back with the rule */
++            policy(ALLOW_ALL);
++            DROPS(ML_ROUTER_DROP_STATE, peer_tcp(PEER, 5000, 443, ACK));
++            CHECK(host_tcp(mapped, 443, ACK) == -1);
++            CHECK(peer_tcp(PEER, 5000, 443, SYN) == 40);
++        }
++    }
++    setup_default();
++    policy("{\"PacketFilter\":[{\"SrcIPs\":[\"100.64.0.15\"],\"IPProto\":[6],\"DstPorts\":[{\"IP\":\"192.0.2.10\",\"Ports\":{\"First\":443,\"Last\":443}}]}]}");
++    CHECK(peer_tcp(PEER, 5000, 443, SYN) == 40);
++    DROPS(ML_ROUTER_DROP_FILTER, peer_tcp(PEER, 5000, 80, SYN));
++    DROPS(ML_ROUTER_DROP_FILTER, peer_tcp(PEER2, 5000, 443, SYN));
++    DROPS(ML_ROUTER_DROP_FILTER, peer_udp(PEER, 5000, 53));
++
++    /* No policy yet, and policies that are not enforced */
++    ml_filter_reset();
++    DROPS(ML_ROUTER_DROP_FILTER, peer_tcp(PEER, 5001, 443, SYN));
++    policy(ALLOW_ALL);
++    CHECK(peer_tcp(PEER, 5001, 443, SYN) == 40);
++    ml_filter_init(ML_FILTER_MODE_LOG);
++    DROPS(ML_ROUTER_DROP_FILTER, peer_tcp(PEER, 5001, 443, SYN));
++    ml_filter_init(ML_FILTER_MODE_OFF);
++    DROPS(ML_ROUTER_DROP_FILTER, peer_tcp(PEER, 5001, 443, SYN));
++
++    /* Route withdrawn */
++    setup_default();
++    uint16_t mapped = connect_tcp(PEER, 5000);
++    ml_router_set_approved(false);
++    DROPS(ML_ROUTER_DROP_CONTROL, host_tcp(mapped, 443, ACK));
++    DROPS(ML_ROUTER_DROP_CONTROL, peer_tcp(PEER, 5000, 443, SYN));
++    CHECK(flows() == 0);
++
++    /* Control plane not heard from */
++    setup_default();
++    mapped = connect_tcp(PEER, 5000);
++    now += ML_ROUTER_STALE_S - 1;
++    CHECK(peer_tcp(PEER, 5000, 443, ACK) == 40);
++    now++;
++    DROPS(ML_ROUTER_DROP_CONTROL, host_tcp(mapped, 443, ACK));
++    ml_router_control_alive(now + 1);       /* another task, a moment later */
++    CHECK(peer_tcp(PEER, 5000, 443, SYN) == 40);
++
++    /* Nothing is taken for granted at the start */
++    ml_router_config_t c;
++    CHECK(ml_router_parse("192.0.2.10/32", "tcp:443", &c));
++    now = 5;
++    ml_router_start(&c);
++    DROPS(ML_ROUTER_DROP_CONTROL, peer_tcp(PEER, 5000, 443, SYN));
++    ml_router_set_approved(true);
++    DROPS(ML_ROUTER_DROP_CONTROL, peer_tcp(PEER, 5000, 443, SYN));
++    ml_router_control_alive(now);
++    ml_router_set_approved(false);
++    DROPS(ML_ROUTER_DROP_CONTROL, peer_tcp(PEER, 5000, 443, SYN));
++
++    /* Peer removed: its flows only */
++    setup_default();
++    mapped = connect_tcp(PEER, 5000);
++    const uint16_t other = connect_tcp(PEER2, 5000);
++    ml_router_forget_peer(PEER);
++    CHECK(host_tcp(mapped, 443, ACK) == -1);
++    DROPS(ML_ROUTER_DROP_STATE, peer_tcp(PEER, 5000, 443, ACK));
++    CHECK(host_tcp(other, 443, ACK) == 40 && to_peer == PEER2);
++
++    /* Our own LAN address changed */
++    size_t n = build(pkt, 6, PEER2, 5000, TARGET, 443, ACK, NULL, 0, 0);
++    uint8_t reply[64];
++    const size_t rn = build(reply, 6, TARGET, 443, LAN + 1, other, ACK, NULL, 0, 0);
++    CHECK(ml_router_from_lan(reply, rn, LAN + 1, ML_ROUTER_TUNNEL_MTU, now, &to_peer) == -1);
++    DROPS(ML_ROUTER_DROP_STATE, ml_router_from_tunnel(pkt, n, LAN + 1, 1500, now, 1));
++    CHECK(host_tcp(other, 443, ACK) == -1);
++}
++
++/* ---- A full table ---- */
++
++static void test_approval(void) {
++    static const struct { const char *node; bool approved; } cases[] = {
++        { "{\"AllowedIPs\":[\"198.51.100.1/32\",\"fd7a:115c:a1e0::1/128\",\"192.0.2.10/32\"]}", true },
++        { "{\"AllowedIPs\":[\"192.0.2.10/32\"],\"Expired\":false}", true },
++        { "{\"AllowedIPs\":[\"192.0.2.10/32\"],\"Expired\":true}", false },
++        { "{\"AllowedIPs\":[\"198.51.100.1/32\"]}", false },
++        { "{\"AllowedIPs\":[\"192.0.2.0/24\",\"0.0.0.0/0\",\"192.0.2.10\",\"192.0.2.10/3\",\"192.0.2.10/320\",\"192.0.2.101/32\"]}", false },
++        { "{\"Hostinfo\":{\"RoutableIPs\":[\"192.0.2.10/32\"]},\"PrimaryRoutes\":[\"192.0.2.10/32\"]}", false },
++        { "{\"AllowedIPs\":null}", false }, { "{\"AllowedIPs\":\"192.0.2.10/32\"}", false },
++        { "{\"AllowedIPs\":[null,1,[\"192.0.2.10/32\"]]}", false }, { "{}", false }, { "[]", false }, { "null", false },
++    };
++    const ml_route_t route = { TARGET, 32 };
++    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
++        cJSON *node = cJSON_Parse(cases[i].node);
++        CHECK(node && ml_filter_route_approved(node, &route) == cases[i].approved);
++        cJSON_Delete(node);
++    }
++    CHECK(!ml_filter_route_approved(NULL, &route));
++}
++
++static void test_limits(void) {
++    setup_default();
++    for (int i = 0; i < ML_ROUTER_PEER_FLOWS; i++) connect_tcp(PEER, (uint16_t)(5000 + i));
++    DROPS(ML_ROUTER_DROP_FULL, peer_tcp(PEER, 6000, 443, SYN));
++    DROPS(ML_ROUTER_DROP_FULL, peer_udp(PEER, 6000, 53));
++    /* Others still get in, until the table is full */
++    int open = ML_ROUTER_PEER_FLOWS;
++    for (int p = 0; open < ML_ROUTER_FLOWS; p++) {
++        for (int i = 0; i < ML_ROUTER_PEER_FLOWS && open < ML_ROUTER_FLOWS; i++, open++) {
++            connect_tcp(PEER2 + (uint32_t)p, (uint16_t)(5000 + i));
++        }
++    }
++    CHECK(flows() == ML_ROUTER_FLOWS);
++    const uint32_t late = A(100, 64, 1, 1);
++    DROPS(ML_ROUTER_DROP_FULL, peer_tcp(late, 5000, 443, SYN));
++    /* Nothing was lost to that */
++    for (int i = 0; i < ML_ROUTER_PEER_FLOWS; i++) CHECK(peer_tcp(PEER, (uint16_t)(5000 + i), 443, ACK) == 40);
++
++    /* After an eighth of the timeout the longest idle flow gives way */
++    now += (ML_ROUTER_TCP_OPEN_S + 7) / 8 - 1;
++    ml_router_control_alive(now);
++    DROPS(ML_ROUTER_DROP_FULL, peer_tcp(late, 5000, 443, SYN));
++    for (int i = 0; i < ML_ROUTER_PEER_FLOWS; i++) if (i != 3) CHECK(peer_tcp(PEER, (uint16_t)(5000 + i), 443, ACK) == 40);
++    now++;
++    ml_router_stats_t s;
++    ml_router_get_stats(&s);
++    CHECK(s.reclaimed == 0);
++    /* a peer at its limit loses its own, even if others are as idle */
++    CHECK(peer_tcp(PEER, 6000, 443, SYN) == 40);
++    ml_router_get_stats(&s);
++    CHECK(s.reclaimed == 1 && s.flows == ML_ROUTER_FLOWS);
++    DROPS(ML_ROUTER_DROP_STATE, peer_tcp(PEER, 5003, 443, ACK));
++    DROPS(ML_ROUTER_DROP_FULL, peer_tcp(PEER, 6001, 443, SYN));
++    for (int i = 0; i < ML_ROUTER_PEER_FLOWS; i++) if (i != 3) CHECK(peer_tcp(PEER, (uint16_t)(5000 + i), 443, ACK) == 40);
++    CHECK(peer_tcp(late, 5000, 443, SYN) == 40);
++    ml_router_get_stats(&s);
++    CHECK(s.reclaimed == 2 && s.flows == ML_ROUTER_FLOWS);
++
++    /* Closed connections make room soon */
++    setup_default();
++    for (int i = 0; i < 200; i++) {
++        const uint16_t m = connect_tcp(PEER, (uint16_t)(5000 + i));
++        CHECK(peer_tcp(PEER, (uint16_t)(5000 + i), 443, FIN | ACK) == 40);
++        CHECK(host_tcp(m, 443, FIN | ACK) == 40);
++        if (i % 8 == 7) now++;
++    }
++}
++
++/* ---- Properties for any input ---- */
++
++static uint64_t state = 0x9E3779B97F4A7C15u;
++static uint32_t random32(void) {        /* splitmix64: the same run every time */
++    uint64_t z = (state += 0x9E3779B97F4A7C15u);
++    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9u;
++    z = (z ^ (z >> 27)) * 0x94D049BB133111EBu;
++    return (uint32_t)((z ^ (z >> 31)) >> 16);
++}
++static uint32_t below(uint32_t n) { return random32() % n; }
++
++/* What the documentation says a forwarded packet looks like, read a second
++ * time and in another way than the code under test does. */
++static bool well_formed(const uint8_t *p, size_t len) {
++    if (len < 28 || p[0] != 0x45 || (p[9] != 6 && p[9] != 17)) return false;
++    size_t n = rd16(p + 2);
++    if (n < 28 || n > len || !ip_ok(p) || p[8] < 2) return false;
++    if ((p[6] & 0x3F) || p[7] || (p[6] & 0x80)) return false;
++    if (rd16(p + 20) == 0 || rd16(p + 22) == 0) return false;
++    if (p[9] == 17) return rd16(p + 24) + 20u == n;
++    size_t h = (size_t)(p[32] >> 4) * 4;
++    return n >= 40 && h >= 20 && h + 20 <= n;
++}
++
++static void fuzz(unsigned rounds) {
++    static const uint32_t addrs[] = { TARGET, LAN, PEER, PEER2, SELF, TARGET + 1, A(100, 64, 0, 7), A(100, 64, 0, 8) };
++    static const uint16_t ports[] = { 443, 80, 53, 22, 5000, 5001, 0 };
++    static const uint8_t bytes[] = { 0, 1, 2, 4, 6, 17, 0x20, 0x40, 0x45, 0x50, 0x60, 0x7F, 0x80, 0xF0, 0xFF };
++    struct { uint8_t proto; uint16_t mapped, service; } recent[32] = {0};
++    unsigned nrecent, forwarded = 0, returned = 0, refused = 0, reasons[ML_ROUTER_DROPS] = {0};
++    setup_default();
++    bool allowed = true, approved = true;
++    uint32_t heard = now;
++    for (unsigned i = 0; i < rounds; i++) {
++        const uint32_t what = below(2000);
++        if (what == 0) { allowed = !allowed; policy(allowed ? ALLOW_ALL : ALLOW_NONE); }
++        if (what == 1) { approved = !approved; ml_router_set_approved(approved); }
++        if (what == 2) now += below(400);
++        if (what == 3) ml_router_forget_peer(addrs[2 + below(6)]);
++        if (what < 40 && what >= 4) now += 1;
++        if (what < 200 && what >= 100) { ml_router_control_alive(now); heard = now; }
++        if ((!allowed || !approved) && below(50) == 0) {
++            policy(ALLOW_ALL); ml_router_set_approved(true); allowed = approved = true;
++        }
++
++        const bool from_lan = below(2);
++        uint8_t proto = below(3) ? 6 : 17;
++        uint32_t src = from_lan ? TARGET : addrs[2 + below(6)], dst = from_lan ? LAN : TARGET;
++        uint16_t sport = from_lan ? ports[below(4)] : (uint16_t)(5000 + below(12)), dport = ports[below(4)];
++        if (proto == 17 && below(4)) dport = 53;
++        if (from_lan && below(10)) {
++            const uint32_t j = below(32);
++            if (recent[j].proto) proto = recent[j].proto;
++            sport = recent[j].service;
++            dport = recent[j].mapped;
++        }
++        if (below(20) == 0) src = addrs[below(8)];
++        if (below(20) == 0) dst = addrs[below(8)];
++        static const uint8_t flag_choice[] = { SYN, SYN | ACK, ACK, ACK | PSH, FIN | ACK, RST, RST | ACK };
++        uint8_t flags = below(10) ? flag_choice[below(7)] : (uint8_t)random32(), opt[40];
++        const size_t opt_len = proto == 6 && below(2) ? 4 * below(11) : 0;
++        for (size_t j = 0; j < opt_len; j++) opt[j] = below(3) ? bytes[below(5)] : (uint8_t)random32();
++        size_t n = build(pkt, proto, src, sport, dst, dport, flags, opt, opt_len, below(8) ? below(64) : below(1500));
++        for (uint32_t m = below(4) ? 0 : 1 + below(3); m > 0; m--) {
++            pkt[below(below(2) ? 60 : 24)] = below(2) ? bytes[below(sizeof(bytes))] : (uint8_t)random32();
++        }
++        /* Mostly with a right header checksum again, or few would get further */
++        if (below(8)) { wr16(pkt + 10, 0); wr16(pkt + 10, finish(sum(pkt, 20))); }
++        size_t len = below(8) ? n : below(2) ? below((uint32_t)n + 1) : n + below(20);
++
++        /* Exactly as long as said, for AddressSanitizer */
++        uint8_t *p = malloc(len ? len : 1), old[2048];
++        memcpy(p, pkt, len);
++        memcpy(old, pkt, len);
++        uint32_t peer = 0;
++        ml_router_stats_t a, b;
++        ml_router_get_stats(&a);
++        const uint16_t mtu = from_lan ? ML_ROUTER_TUNNEL_MTU : 1500;
++        const int r = from_lan ? ml_router_from_lan(p, len, LAN, mtu, now, &peer)
++                               : ml_router_from_tunnel(p, len, LAN, mtu, now, random32());
++        ml_router_get_stats(&b);
++        uint32_t da = 0, db = 0;
++        for (int d = 0; d < ML_ROUTER_DROPS; d++) { da += a.dropped[d]; db += b.dropped[d]; }
++        CHECK(b.flows <= ML_ROUTER_FLOWS);
++        for (int d = 0; d < ML_ROUTER_DROPS; d++) reasons[d] += b.dropped[d] - a.dropped[d];
++        CHECK(db - da == (r == 0) && b.to_lan - a.to_lan == (r > 0 && !from_lan) && b.to_tunnel - a.to_tunnel == (r > 0 && from_lan));
++        if (r <= 0) {
++            CHECK(memcmp(p, old, len) == 0);
++            CHECK(r == 0 || from_lan);
++            refused++;
++        } else {
++            const size_t out = (size_t)r;
++            const uint16_t service = rd16(old + (from_lan ? 20 : 22));
++            CHECK(well_formed(old, len) && out == rd16(old + 2) && out <= mtu);
++            CHECK(allowed && approved && now - heard < ML_ROUTER_STALE_S);
++            CHECK(old[9] == 6 ? service == 443 || service == 80 : service == 53);
++            CHECK(well_formed(p, len) || p[8] == 1);
++            CHECK(p[8] == old[8] - 1 && memcmp(p, old, 8) == 0 && p[9] == old[9]);
++            /* A right checksum stays right, a wrong one wrong */
++            const bool none = old[9] == 17 && rd16(old + 26) == 0;
++            if (none) CHECK(rd16(p + 26) == 0);
++            else CHECK((l4_sum(p) == 0) == (l4_sum(old) == 0));
++            if (from_lan) {
++                CHECK(rd32(old + 12) == TARGET && rd32(old + 16) == LAN);
++                CHECK(rd32(p + 12) == TARGET && rd32(p + 16) == peer && peer >> 22 == PEER >> 22);
++                returned++;
++            } else {
++                CHECK(rd32(old + 16) == TARGET && rd32(old + 12) >> 22 == PEER >> 22);
++                CHECK(rd32(p + 16) == TARGET && rd32(p + 12) == LAN && rd16(p + 20) >> 14 == 2);
++                nrecent = below(32);
++                recent[nrecent].proto = p[9];
++                recent[nrecent].mapped = rd16(p + 20);
++                recent[nrecent].service = service;
++                forwarded++;
++            }
++            /* What follows the header is the same, but for a segment size */
++            const size_t h = old[9] == 6 ? 20 + (size_t)(old[32] >> 4) * 4 : 28;
++            CHECK(memcmp(p + h, old + h, len - h) == 0);
++        }
++        free(p);
++    }
++    CHECK(reasons[ML_ROUTER_DROP_OFF] == 0);
++    for (int d = ML_ROUTER_DROP_OFF + 1; d < ML_ROUTER_DROPS; d++) CHECK(reasons[d] > 0);
++    printf("fuzz: %u packets, %u to the LAN, %u to the tunnel, %u refused\n", rounds, forwarded, returned, refused);
++    CHECK(forwarded > rounds / 25 && returned > rounds / 25);
++}
++
++int main(int argc, char **argv) {
++    test_config();
++    test_tcp();
++    test_mss();
++    test_udp();
++    test_separate_flows();
++    test_not_listed();
++    test_malformed();
++    test_from_lan();
++    test_tcp_state();
++    test_timeouts();
++    test_control_plane();
++    test_approval();
++    test_limits();
++    fuzz(argc > 1 ? (unsigned)strtoul(argv[1], NULL, 0) : 1000000);
++    printf("%d checks, %d failures\n", checks, failures);
++    return failures != 0;
 +}
 diff --git a/test/host/test_wg_hybrid.c b/test/host/test_wg_hybrid.c
 new file mode 100644

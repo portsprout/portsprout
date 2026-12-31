@@ -1,8 +1,8 @@
 # Portsprout Air
 
 Firmware for an ESP32-C3 with 4 MB flash and no PSRAM. It joins a tailnet as
-`portsprout-air` and offers a small test service. It advertises no routes and is not
-an exit node.
+`portsprout-air` and offers a small test service. By default it advertises no
+routes. It cannot be an exit node.
 
 The application is written in Rust. [MicroLink](https://github.com/CamM2325/microlink)
 implements the Tailscale protocol, [pq-handshake](../../crates/pq-handshake) the
@@ -85,6 +85,11 @@ byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts the
 answers with the count, `I` returns the state of the board, and `M` returns the memory
 report, to the reserved peer only. The service has one client at a time and disconnects
 one that is silent for 30 seconds.
+
+## Route to one LAN host
+
+A build option lets peers reach one IPv4 address on the LAN, on listed ports. It has not
+been tested on hardware. See the [guide](../../docs/guides/air-lan-host.md).
 
 ## Limitations
 

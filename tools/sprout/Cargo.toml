@@ -1,0 +1,36 @@
+[package]
+name = "sprout"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.101"
+license = "MIT"
+publish = false
+description = "Flashes and sets up Portsprout boards over USB"
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+espflash = { version = "4.7.0", default-features = false, features = ["serialport"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "event", "stdio"] }
+serialport = { version = "4.10", default-features = false }
+md-5 = "0.11"
+sha2 = "0.11"
+signal-hook = { version = "0.3.18", default-features = false }
+
+[dev-dependencies]
+flate2 = "1.1"
+rustix = { version = "1.1.7", default-features = false, features = ["termios"] }
+
+[profile.dev]
+debug = false
+
+[profile.test]
+debug = false
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

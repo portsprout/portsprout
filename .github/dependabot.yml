@@ -7,7 +7,7 @@ updates:
     commit-message:
       prefix: ci
   - package-ecosystem: cargo
-    directories: [/firmware/air, /crates/pq-handshake, /crates/wg-node]
+    directories: [/firmware/air, /crates/pq-handshake, /crates/wg-node, /tools/sprout]
     schedule:
       interval: weekly
     commit-message:

@@ -177,6 +177,41 @@ vector.
 | Wi-Fi, −69 dBm, after transfers | 28.4–54.6 KB |
 | Wi-Fi, below −75 dBm | 16.3 KB |
 
+The rows above are from firmware before the memory changes. For later values see
+[Endurance](#endurance).
+
+## Endurance
+
+**Method.** Two runs on one board, one after the other, 802.11n without aggregated
+reception. A sample has 20 ICMP requests and a status request through the tunnel.
+Every fifth sample adds two TCP transfers of 300 kB per direction. Run 2 has the
+change to the handshake described below.
+
+| Measure | Run 1 | Run 2 |
+| --- | --- | --- |
+| Duration, samples | 1 h 54 min, 100 | 43 min, 41 |
+| RSSI, dBm | −57 to −64 | −57 to −59 |
+| Restarts | 0 | 0 |
+| ICMP loss, average | 24.4% | 0.1% |
+| Samples with 0% and with 100% loss | 57, 17 | 40, 0 |
+| Status requests without an answer | 24 | 0 |
+| Round trip, median and 95th percentile | 227 ms, 1,991 ms | 159 ms, 248 ms |
+| TCP to the board, median and range, Mbit/s | 0.11 (0.07–0.16), n = 14 | 0.12 (0.09–0.24), n = 18 |
+| TCP from the board, median and range, Mbit/s | 0.10 (0.01–0.30), n = 18 | 0.18 (0.11–0.24), n = 18 |
+| TCP transfers that failed or timed out | 48 of 80 | 0 of 36 |
+| Lowest free heap | 8.7 KB | 56.7 KB |
+| Overlapping handshake tasks | 15 | 0 |
+
+Free memory did not decrease over time in either run. In run 1 the lowest value was
+45.2 KB for 36 minutes and fell while handshakes overlapped. A finished handshake task
+keeps its 28 KB until the idle task runs, and a second task could start before that.
+The firmware now waits until the memory is free. A host test covers the change.
+
+The Wi-Fi link was unstable in run 1 for a reason that was not found, and stable in
+run 2. The runs therefore do not show how much of the difference is due to the change.
+Throughput was lower than in the earlier series. Requests to the local address, outside
+the tunnel, also took more than 100 ms. The cause was not found.
+
 ## Updates over the tailnet
 
 One run per case, RSSI −70 to −73 dBm.
@@ -194,7 +229,8 @@ One run per case, RSSI −70 to −73 dBm.
 
 - The access point, channel use and antenna were not varied independently.
 - Radio settings were selected on one board and may not transfer to others.
-- Endurance has not been measured.
+- Endurance was measured for less than two hours. The change to the handshake was not
+  measured on an unstable link.
 
 ## Conclusion
 

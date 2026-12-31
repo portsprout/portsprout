@@ -17,6 +17,8 @@ compile_error!("an image contains one service");
 mod change;
 mod managers;
 mod networks;
+// The WireGuard image only answers that it has no routes.
+#[cfg_attr(feature = "wireguard", allow(dead_code))]
 mod route;
 mod serve;
 mod slip;

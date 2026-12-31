@@ -88,8 +88,8 @@ one that is silent for 30 seconds.
 
 ## Route to one LAN host
 
-A build option lets peers reach one IPv4 address on the LAN, on listed ports. It has not
-been tested on hardware. See the [guide](../../docs/guides/air-lan-host.md).
+A build option lets peers reach one IPv4 address on the LAN, on listed ports. It has
+had a short test on hardware. See the [guide](../../docs/guides/air-lan-host.md).
 
 ## Limitations
 

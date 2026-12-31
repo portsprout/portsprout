@@ -35,7 +35,8 @@ Never send credentials, keys or unredacted captures.
   installed again.
 - The refusal of updates from other peers and of connections from the local network
   is tested on a computer, not on hardware.
-- The option that routes one LAN address has not been tested on hardware.
+- The option that routes one LAN address has had a short test on one board. The effect of
+  withdrawn access and connection attempts from the LAN were tested on a computer only.
 - The ML-KEM implementation and the changes to MicroLink are not audited.
 
 ## Dependencies

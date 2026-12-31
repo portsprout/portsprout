@@ -118,7 +118,8 @@ lwIP on an emulated ESP32-C3.
 - The nearest relay region is a build option.
 - A port denied by the tailnet policy has not been tested from a real peer.
 - Handshake time and stack use have not been measured on the board.
-- The route to a LAN host has not been tested on hardware or in a tailnet. That the
-  control plane reports an approved route in the node's own `AllowedIPs` is taken from
-  the source of Tailscale's client.
+- The route to a LAN host has had a short test on one board in a tailnet: 23 of 23 HTTP
+  requests to the listed port succeeded, and 3 of 3 connections to an open port that is
+  not listed got no answer. Withdrawn access, connection attempts from the LAN and use
+  over a longer time have not been tested there.
 - A device that takes over the address of the LAN host receives its traffic.

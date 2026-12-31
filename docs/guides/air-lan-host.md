@@ -5,8 +5,8 @@ to one IPv4 address on the board's Wi-Fi network, on listed TCP and UDP ports. T
 [architecture](../architecture/tailscale-client.md#route-to-one-lan-host) describes what
 it forwards.
 
-**Status:** tested on a computer and in QEMU, not on hardware or in a tailnet. Use a lab
-network that you administer.
+**Status:** the first two checks in [step 4](#4-check) passed on one board in a tailnet. The
+others were tested on a computer and in QEMU only. Use a lab network that you administer.
 
 | Placeholder | Meaning |
 | --- | --- |
@@ -80,6 +80,9 @@ a stopped service does not look like a working rule.
 | Remove the grant during a transfer | The transfer stops |
 | Withdraw the approval during a transfer | The transfer stops |
 | Block the board's internet access for more than five minutes, with a client on the LAN | The route stops, then returns |
+
+A client on the same LAN that accepts routes also reaches the host through the board, not
+directly.
 
 `ping` and `traceroute` to the host never work. On the USB port, `ml_router` logs its
 counters with the reason of each refusal, without addresses.

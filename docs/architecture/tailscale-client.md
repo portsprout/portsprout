@@ -19,8 +19,8 @@ Source review on 2026-12-30. Memory figures and test claims are the projects' ow
 
 | Project | Revision | License | ESP32-C3 without PSRAM | Packet filter on the device |
 | --- | --- | --- | --- | --- |
-| [MicroLink](https://github.com/CamM2325/microlink) | ebfd26ac7704 | MIT | Reported by a contributor on a small tailnet | Enforced by default |
-| [TailTiny](https://github.com/Asimmimx/tailtiny) | f0d3f3bc409d | MIT | Reported as tested on every release | Not enforced |
+| [MicroLink](https://github.com/CamM2325/microlink) | ebfd26ac7704 | MIT and BSD-3-Clause | Reported by a contributor on a small tailnet | Enforced by default |
+| [TailTiny](https://github.com/Asimmimx/tailtiny) | f0d3f3bc409d | MIT and BSD-3-Clause | Reported as tested on every release | Not enforced |
 | [tailscale-esp32](https://github.com/0xdilo/tailscale-esp32) | dbd49fe40180 | MIT | No, needs PSRAM | Implemented, denies by default |
 | [esphome-tailscale](https://github.com/Csontikka/esphome-tailscale) | 8ce593fae4b4 | MIT | Reported, 32–74 KB free when connected | Not found in the source |
 | [tailscale-iot](https://github.com/alfs/tailscale-iot) | 7707cf2bb58c | None found | Built for the C3, targets Headscale | Not reviewed |

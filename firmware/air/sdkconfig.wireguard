@@ -1,0 +1,11 @@
+# Added to sdkconfig.defaults for the WireGuard image. The CONFIG_ML_ options there
+# belong to MicroLink and have no effect.
+CONFIG_IDF_TARGET="esp32c3"
+# The network task calls lwIP directly.
+CONFIG_LWIP_TCPIP_CORE_LOCKING=y
+# The tunnel and its endpoint use IPv4 only.
+CONFIG_LWIP_IPV6=n
+# This task derives the public key.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
+# The report of a crash contains the stack, which can hold keys.
+CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT=y

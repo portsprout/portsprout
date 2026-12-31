@@ -51,7 +51,28 @@ struct netif *route_by_source(const ip4_addr_t *src, const ip4_addr_t *dst) {
 
 static void nap(int ms) { usleep(ms * 1000); }
 
-static void start(void) {
+// The name of the tunnel, as the VPN service would report it
+static char tunnel_name[IFNAMSIZ];
+static bool have_tunnel = true;
+bool air_tunnel_name(char *name) {
+    strcpy(name, tunnel_name);
+    return have_tunnel;
+}
+
+// The interface of the WireGuard image, with a number that lwIP assigns.
+static void add_tunnel(void) {
+    ip4_addr_t ip, mask, gw = {0};
+    ip4_addr_set_u32(&ip, htonl(BOARD));
+    IP4_ADDR(&mask, 255, 255, 255, 255);
+    netif_add(&tunnel.netif, &ip, &mask, &gw, &tunnel, setup, tcpip_input);
+    tunnel.netif.name[0] = 'w';
+    tunnel.netif.name[1] = 'g';
+    netif_set_up(&tunnel.netif);
+    netif_set_link_up(&tunnel.netif);
+    netif_index_to_name(netif_get_index(&tunnel.netif), tunnel_name);
+}
+
+static void start(bool wireguard) {
     ip4_addr_t ip, mask, gw;
     tcpip_init(NULL, NULL);
     LOCK_TCPIP_CORE();
@@ -64,7 +85,13 @@ static void start(void) {
     netif_set_default(&wifi.netif);
     netif_set_up(&wifi.netif);
     netif_set_link_up(&wifi.netif);
+    if (wireguard) {
+        add_tunnel();
+        UNLOCK_TCPIP_CORE();
+        return;
+    }
     // MicroLink links its interface into the list itself. Its number stays 0.
+    strcpy(tunnel_name, "wg0");
     struct netif *n = &tunnel.netif;
     n->state = &tunnel;
     n->name[0] = 'w';
@@ -185,8 +212,23 @@ static void test_a_silent_client_is_dropped(int listener) {
     close(fd);
 }
 
-int main(void) {
-    start();
+static void test_without_a_tunnel_there_is_no_service(void) {
+    char name[IFNAMSIZ];
+    strcpy(name, tunnel_name);
+    have_tunnel = false;
+    EXPECT(air_listen(BOARD, PORT) < 0);
+    have_tunnel = true;
+    strcpy(tunnel_name, "wg9"); // no such interface
+    EXPECT(air_listen(BOARD, PORT) < 0);
+    strcpy(tunnel_name, ""); // no limit, for lwIP
+    EXPECT(air_listen(BOARD, PORT) < 0);
+    strcpy(tunnel_name, name);
+}
+
+int main(int argc, char **argv) {
+    start(argc > 1 && !strcmp(argv[1], "wireguard"));
+    printf("tunnel %s\n", tunnel_name);
+    test_without_a_tunnel_there_is_no_service();
     air_reserve(RESERVED);
     int listener = air_listen(BOARD, PORT);
     if (listener < 0) {

@@ -45,7 +45,8 @@ espsecure sign-data -v 2 -k "$KEY_VOLUME/air.pem" -o build/air-signed.bin \
 espsecure verify-signature -v 2 -k "$KEY_VOLUME/air-public.pem" build/air-signed.bin
 ```
 
-The build does not use the key.
+The build does not use the key. For the WireGuard image, add `-D AIR_SERVICE=wireguard` and
+sign `portsprout_air_wireguard.bin`.
 
 ## 3. Install
 

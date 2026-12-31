@@ -7,13 +7,13 @@ updates:
     commit-message:
       prefix: ci
   - package-ecosystem: cargo
-    directories: [/firmware/air, /crates/pq-handshake]
+    directories: [/firmware/air, /crates/pq-handshake, /crates/wg-node]
     schedule:
       interval: weekly
     commit-message:
       prefix: build
   - package-ecosystem: gomod
-    directory: /tools/airctl
+    directories: [/tools/airctl, /tools/wgtest]
     schedule:
       interval: weekly
     commit-message:

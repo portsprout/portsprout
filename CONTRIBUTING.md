@@ -37,6 +37,7 @@ python3 tools/check_links.py
 
 host=$(rustc -vV | sed -n 's/^host: //p')
 (cd crates/pq-handshake && cargo fmt --check && cargo test --locked --target "$host")
+(cd crates/wg-node && cargo fmt --check && cargo test --locked --target "$host")
 (cd firmware/air && cargo fmt --check && cargo test --locked --lib --target "$host")
 (cd tools/airctl && go vet . && go test .)
 
@@ -50,7 +51,8 @@ python3 firmware/air/test/update/run.py # needs qemu-system-riscv32
 osv-scanner scan source --recursive .
 ```
 
-[Portsprout Air](firmware/air/README.md) describes the firmware build.
+[Portsprout Air](firmware/air/README.md) describes the firmware build. Test a change to
+the WireGuard image with [wgtest](tools/wgtest/README.md), which includes an emulator.
 
 ## Open a pull request
 

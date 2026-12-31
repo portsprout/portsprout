@@ -22,5 +22,6 @@ target_compile_options(test_listen PRIVATE -Wall -Wextra -Werror -Wno-unused-par
 target_link_libraries(test_listen PRIVATE lwip)
 
 enable_testing()
-add_test(NAME listen COMMAND test_listen)
-set_tests_properties(listen PROPERTIES TIMEOUT 120)
+add_test(NAME listen_tailscale COMMAND test_listen tailscale)
+add_test(NAME listen_wireguard COMMAND test_listen wireguard)
+set_tests_properties(listen_tailscale listen_wireguard PROPERTIES TIMEOUT 120)

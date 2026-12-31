@@ -6,14 +6,16 @@ static uint32_t reserved_peer;
 
 void air_reserve(uint32_t peer) { reserved_peer = peer; }
 
-// Limited to MicroLink's interface. An address alone is not enough: lwIP takes
+// Limited to the interface of the tunnel. An address alone is not enough: lwIP takes
 // packets for any address of the board from any interface, so that the local
 // network would reach the service past the packet filter, with any source address.
 int air_listen(uint32_t ip, uint16_t port) {
     struct sockaddr_in local = {
         .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(ip)};
-    struct ifreq tunnel = {.ifr_name = "wg0"};
+    struct ifreq tunnel = {0};
     struct timeval wait = {.tv_sec = 5};
+    // lwIP takes an empty name for no limit at all.
+    if (!air_tunnel_name(tunnel.ifr_name) || !tunnel.ifr_name[0]) return -1;
     int fd = socket(AF_INET, SOCK_STREAM, 0);
     if (fd < 0) return -1;
     if (setsockopt(fd, SOL_SOCKET, SO_BINDTODEVICE, &tunnel, sizeof tunnel) ||

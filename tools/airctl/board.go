@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"syscall"
 	"time"
 )
 
@@ -102,6 +103,38 @@ func signed(image []byte) bool {
 	return len(image) > sector && len(image)%sector == 0 && bytes.HasPrefix(image[len(image)-sector:], []byte{0xe7, 2})
 }
 
+// imageName returns the project name of an image, which identifies its service.
+func imageName(image []byte) (string, error) {
+	if _, err := imageBuild(image); err != nil {
+		return "", err
+	}
+	name, _, _ := bytes.Cut(image[32+48:32+48+32], []byte{0})
+	return string(name), nil
+}
+
+// askName returns the name of the running image.
+func askName(address string) (string, error) {
+	c, err := net.DialTimeout("tcp4", net.JoinHostPort(address, servicePort), 8*time.Second)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Write([]byte{'N', 0, 0, 0, 0}); err != nil {
+		return "", err
+	}
+	b := make([]byte, 32)
+	n, err := io.ReadFull(c, b)
+	if n == 0 && (errors.Is(err, io.EOF) || errors.Is(err, syscall.ECONNRESET)) {
+		return "portsprout_air", nil // from before the request existed
+	}
+	if err != nil {
+		return "", err
+	}
+	name, _, _ := bytes.Cut(b, []byte{0})
+	return string(name), nil
+}
+
 func ask(address string) (info, error) {
 	c, err := net.DialTimeout("tcp4", net.JoinHostPort(address, servicePort), 8*time.Second)
 	if err != nil {
@@ -174,6 +207,15 @@ func control(address, path string) error {
 	}
 	if want == now.build {
 		return errors.New("the board already runs this image")
+	}
+	name, err := imageName(image)
+	if err != nil {
+		return err
+	}
+	if running, err := askName(address); err != nil {
+		return err
+	} else if running != name {
+		return fmt.Errorf("the image is %q and the board runs %q, which is another service", name, running)
 	}
 	start := time.Now()
 	if err := send(address, image); err != nil {

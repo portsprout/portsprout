@@ -6,15 +6,16 @@ Portsprout is an independent open-source project that investigates how small and
 inexpensive a self-hosted VPN gateway can be. It gives access to selected devices
 that cannot run a VPN client themselves.
 
-**Status:** experimental. There is no release. The firmware does not route traffic
-to other devices yet.
+**Status:** experimental. There is no release. A build option of the Tailscale image
+gives access to listed ports of one LAN host. It has had one short test on hardware.
 
 ## Components
 
 | Component | Description | State |
 | --- | --- | --- |
-| [Portsprout Air](firmware/air/README.md) | ESP32-C3 firmware that joins a tailnet over Wi-Fi | Runs on hardware as an end node |
+| [Portsprout Air](firmware/air/README.md) | ESP32-C3 firmware that joins a VPN over Wi-Fi. One image per service: Tailscale, WireGuard | Tailscale: runs on hardware as an end node. WireGuard: tested in an emulator only |
 | [pq-handshake](crates/pq-handshake) | The hybrid X25519 and ML-KEM-768 WireGuard handshake used by Tailscale, in `no_std` Rust | Interoperates with Tailscale's wireguard-go |
+| [wg-node](crates/wg-node) | A WireGuard end node for microcontrollers, in `no_std` Rust | Interoperates with wireguard-go |
 | [airctl](tools/airctl) | Provisions, inspects and updates an Air board | In use for development |
 | [Linux gateway guides](docs/guides/README.md) | Upstream WireGuard, Tailscale or NetBird on a dedicated Linux machine | Not validated on hardware |
 | [Design kit](design/README.md) | Brand assets and product concepts | Air, Jack and Volt are concept renders |
@@ -38,8 +39,10 @@ The method, the variation and the limitations are in
 ## Documentation
 
 - Architecture: [Tailscale client](docs/architecture/tailscale-client.md),
+  [WireGuard client](docs/architecture/wireguard-client.md),
   [runtime selection](docs/architecture/runtime-selection.md)
-- Benchmarks: [Tailscale on the ESP32-C3](docs/benchmarks/air-tailscale.md)
+- Benchmarks: [Tailscale on the ESP32-C3](docs/benchmarks/air-tailscale.md),
+  [WireGuard in the emulator](docs/benchmarks/air-wireguard-emulated.md)
 - [Security properties and limitations](SECURITY.md)
 - [Contributing](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md) and
   [repository policy](AGENTS.md)

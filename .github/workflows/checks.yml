@@ -40,7 +40,7 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: tools/airctl/go.mod
-          cache-dependency-path: tools/airctl/go.sum
+          cache-dependency-path: tools/*/go.sum
       - name: Install the pinned Rust toolchain
         run: rustup toolchain install
       - name: Handshake
@@ -49,10 +49,24 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
         working-directory: crates/pq-handshake
+      - name: WireGuard node
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked --release --example loopback_node
+        working-directory: crates/wg-node
+      - name: WireGuard node with wireguard-go
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet .
+          WGTEST_NODE="$PWD/../../crates/wg-node/target/release/examples/loopback_node" go test -short .
+        working-directory: tools/wgtest
       - name: Firmware logic
         run: |
           cargo fmt --check
           cargo test --locked --lib
+          cargo test --locked --lib --no-default-features --features wireguard
         working-directory: firmware/air
       - name: airctl
         run: |
@@ -84,9 +98,14 @@ jobs:
           idf.py -C firmware/air/test/storage -B /tmp/air-storage --preview set-target linux build
           /tmp/air-storage/storage_test.elf
           python3 firmware/air/test/update/run.py
+          rustup toolchain install
+          idf.py -C firmware/air -B /tmp/air-wireguard -D AIR_SERVICE=wireguard build
+          # Neither the other service nor the emulator may be in the image.
+          symbols=$(riscv32-esp-elf-nm /tmp/air-wireguard/portsprout_air_wireguard.elf)
+          grep -q air_wg_task <<< "$symbols"
+          if grep -E 'microlink|openeth|__wrap_air_' <<< "$symbols"; then exit 1; fi
           git clone --quiet https://github.com/CamM2325/microlink /tmp/microlink
           git -C /tmp/microlink checkout --quiet ebfd26ac7704
           git -C /tmp/microlink apply "$PWD/firmware/air/patches/microlink.patch"
           export MICROLINK_DIR=/tmp/microlink
-          rustup toolchain install
           idf.py -C firmware/air set-target esp32c3 build

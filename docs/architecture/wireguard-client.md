@@ -100,7 +100,8 @@ exchange with ML-KEM-768 instead.
 
 `AIR_SERVICE` selects the service at build time. An image contains one service, and
 the project name in its descriptor identifies it. The board refuses an update with
-another name, because the image would not find its keys and could not be reached.
+another name, because the image would not find its keys and could not be reached. The
+exception is an announced [change of the service](../../firmware/air/README.md#change-the-service).
 Tailscale images from before this check do not have it. For them only `airctl`
 prevents a wrong update.
 

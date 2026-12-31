@@ -49,7 +49,22 @@ void app_main(void) {
     EXPECT(in_flash("old-pass") && in_flash("second-pass")); // the search works
     EXPECT(!in_flash("first-pass"));                         // replaced
 
-    air_erase();
+    EXPECT(air_save_peer(3));
+    EXPECT(air_saved(buf, sizeof buf, &peer) == strlen(SECOND) && peer == 3);
+
+    // Areas of the services
+    EXPECT(air_get("wg", "key", buf, sizeof buf) == 0);
+    EXPECT(air_put("wg", "key", "tunnel-key", 10) && air_put("wg", "config", "tunnel-config", 13));
+    EXPECT(air_get("wg", "key", buf, sizeof buf) == 10 && !memcmp(buf, "tunnel-key", 10));
+    EXPECT(air_get("wg", "other", buf, sizeof buf) == 0);
+    EXPECT(air_get("wg", "key", buf, 9) == SIZE_MAX); // too small
+    EXPECT(in_flash("tunnel-key") && in_flash("tunnel-config"));
+    EXPECT(air_erase("wg") && air_erase("wg") && air_erase("never used"));
+    EXPECT(air_get("wg", "key", buf, sizeof buf) == 0);
+    EXPECT(!in_flash("tunnel-key") && !in_flash("tunnel-config"));
+    EXPECT(air_saved(buf, sizeof buf, &peer) == strlen(SECOND));
+
+    EXPECT(air_erase("air"));
     EXPECT(air_saved(buf, sizeof buf, &peer) == 0);
     EXPECT(!in_flash("old-pass"));
     EXPECT(!in_flash("second-pass"));

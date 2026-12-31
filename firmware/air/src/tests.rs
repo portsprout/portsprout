@@ -1,5 +1,8 @@
+use super::change::{self, Name, Store};
 use super::serve::{Client, serve};
 use super::{Request, parse_wifi, priority_peer, slip, usb_buffers};
+use core::ffi::CStr;
+use std::collections::BTreeMap;
 
 fn decode<const N: usize>(bytes: &[u8]) -> Vec<Vec<u8>> {
     let mut d = slip::Decoder::<N>::new();
@@ -107,6 +110,7 @@ fn requests_are_checked() {
         Request::parse(b"U\0\x10\0\0"),
         Some(Request::Update(1 << 20))
     );
+    assert_eq!(Request::parse(b"C\0\0\x01\0"), Some(Request::Change(256)));
     assert_eq!(Request::parse(b"X\0\0\0\0"), None);
 }
 
@@ -127,6 +131,7 @@ struct Script {
     bad_image: bool,
     output: Vec<u8>,
     image: Vec<u8>,
+    settings: Vec<u8>,
     log: Vec<&'static str>,
 }
 
@@ -158,6 +163,11 @@ impl Client for Script {
     }
     fn confirm(&mut self) {
         self.log.push("confirm");
+    }
+    fn change(&mut self, settings: &[u8]) -> Option<[u8; 32]> {
+        self.log.push("change");
+        self.settings = settings.to_vec();
+        (settings[0] != b'!').then_some([6; 32])
     }
     fn ota_begin(&mut self, size: u32) -> bool {
         self.log.push("begin");
@@ -286,5 +296,362 @@ fn unknown_and_unfinished_requests_end_the_connection() {
     ] {
         let c = run(reserved(), input);
         assert!(c.output.is_empty() && c.log.is_empty());
+    }
+}
+
+#[test]
+fn only_the_reserved_peer_sends_settings() {
+    let request = |body: &[u8]| {
+        let mut out = vec![b'C'];
+        out.extend((body.len() as u32).to_be_bytes());
+        out.extend(body);
+        out
+    };
+    let c = run(Script::default(), &request(b"settings"));
+    assert!(c.output.is_empty() && c.log.is_empty());
+    assert_eq!(c.input.len(), 8, "the settings are not even read");
+
+    // The connection stays open for the image.
+    let c = run(reserved(), &[request(b"settings"), upload(40, 40)].concat());
+    assert_eq!(c.output, [&[1][..], &[6; 32], &[1]].concat());
+    assert_eq!(c.log, ["change", "begin", "verify", "restart"]);
+    assert_eq!(c.settings, b"settings");
+
+    let c = run(reserved(), &request(b"!"));
+    assert_eq!(c.output, [0; 33]);
+    // Unfinished, and more than the buffer holds
+    let c = run(reserved(), &request(b"settings")[..9]);
+    assert_eq!((c.output, c.log.len()), (vec![0; 33], 0));
+    let c = run(reserved(), &request(&[b'a'; 17]));
+    assert!(c.output.is_empty() && c.log.is_empty());
+}
+
+#[test]
+fn the_service_can_hold_the_largest_settings() {
+    const { assert!(change::MAX_LEN >= 36 + change::MAX_AUTH_KEY) };
+    const { assert!(change::MAX_LEN <= 1400) }; // BUF in device.rs
+}
+
+/// Flash storage. `power` is the number of writes until it is lost.
+#[derive(Clone, Default)]
+struct Memory {
+    values: BTreeMap<(String, String), Vec<u8>>,
+    peer: u32,
+    power: usize,
+    unreadable: bool,
+}
+
+impl Memory {
+    fn on(&mut self) -> bool {
+        let on = self.power > 0;
+        self.power = self.power.saturating_sub(1);
+        on
+    }
+    fn has(&self, area: &str) -> bool {
+        self.values.keys().any(|k| k.0 == area)
+    }
+    fn value(&self, area: &str, name: &str) -> &[u8] {
+        &self.values[&(area.to_string(), name.to_string())]
+    }
+    fn contents(&self) -> (&BTreeMap<(String, String), Vec<u8>>, u32) {
+        (&self.values, self.peer)
+    }
+    fn powered(mut self) -> Self {
+        self.power = usize::MAX;
+        self
+    }
+}
+
+fn text(s: &CStr) -> String {
+    s.to_str().unwrap().into()
+}
+
+impl Store for Memory {
+    fn get(&self, area: &CStr, name: &CStr, buf: &mut [u8]) -> Option<usize> {
+        if self.unreadable {
+            return None;
+        }
+        let Some(v) = self.values.get(&(text(area), text(name))) else {
+            return Some(0);
+        };
+        buf.get_mut(..v.len())?.copy_from_slice(v);
+        Some(v.len())
+    }
+    fn put(&mut self, area: &CStr, name: &CStr, value: &[u8]) -> bool {
+        // Limits of ESP-IDF
+        assert!(area.count_bytes() <= 15 && name.count_bytes() <= 15);
+        self.on() && {
+            self.values.insert((text(area), text(name)), value.into());
+            true
+        }
+    }
+    fn erase(&mut self, area: &CStr) -> bool {
+        self.on() && {
+            self.values.retain(|k, _| k.0 != text(area));
+            true
+        }
+    }
+    fn reserve(&mut self, peer: u32) -> bool {
+        self.on() && {
+            self.peer = peer;
+            true
+        }
+    }
+    fn random(&mut self, out: &mut [u8]) {
+        out.iter_mut().zip(1..).for_each(|(b, i)| *b = i);
+    }
+}
+
+fn name(text: &str) -> Name {
+    let mut out = [0; 32];
+    out[..text.len()].copy_from_slice(text.as_bytes());
+    out
+}
+const TAILSCALE: &str = "portsprout_air";
+const WIREGUARD: &str = "portsprout_air_wireguard";
+const TAILNET_PEER: [u8; 4] = [100, 64, 0, 9];
+const TUNNEL_PEER: [u8; 4] = [198, 51, 100, 1];
+const AUTH_KEY: &[u8] = b"tskey-auth-example-0123456789";
+
+fn tunnel() -> Vec<u8> {
+    let mut b = vec![1, 198, 51, 100, 2];
+    b.extend([7; 32]);
+    b.extend([9; 32]);
+    b.extend([0, 25, 0xca, 0x6c, 1, 198, 51, 100, 1, 32]);
+    b.extend(b"vpn.example.com");
+    b
+}
+fn settings(image: &str, peer: [u8; 4], body: &[u8]) -> Vec<u8> {
+    [&name(image)[..], &peer, body].concat()
+}
+
+/// A board that runs this image, with values of its service and of others.
+fn running(image: &str) -> Memory {
+    let areas: &[&str] = match image {
+        TAILSCALE => &["microlink", "ml_peers"],
+        _ => &["wg"],
+    };
+    let mut m = Memory {
+        peer: 1,
+        ..Default::default()
+    };
+    for area in areas.iter().chain(&["phy"]) {
+        let key = (area.to_string(), "identity".into());
+        m.values.insert(key, b"current".into());
+    }
+    m.powered()
+}
+/// Every pair of services, with valid settings for the second one.
+fn changes() -> [(&'static str, &'static str, Vec<u8>, u32); 2] {
+    [
+        (
+            TAILSCALE,
+            WIREGUARD,
+            settings(WIREGUARD, TUNNEL_PEER, &tunnel()),
+            u32::from_be_bytes(TUNNEL_PEER),
+        ),
+        (
+            WIREGUARD,
+            TAILSCALE,
+            settings(TAILSCALE, TAILNET_PEER, AUTH_KEY),
+            u32::from_be_bytes(TAILNET_PEER),
+        ),
+    ]
+}
+
+#[test]
+fn a_change_keeps_the_previous_settings_until_it_is_confirmed() {
+    for (from, to, body, peer) in changes() {
+        let before = running(from);
+        let mut m = before.clone();
+        let (next, public) = change::prepare(&name(from), &body, &mut m).unwrap();
+        assert_eq!(next, name(to));
+        assert!(
+            before
+                .values
+                .iter()
+                .all(|(k, v)| m.values.get(k) == Some(v))
+        );
+        assert_eq!(m.peer, 1, "the current peer stays responsible");
+        assert_eq!(change::reserved(&name(from), &m), None);
+        assert_eq!(change::reserved(&name(to), &m), Some(peer));
+        if to == WIREGUARD {
+            let key: [u8; 32] = m.value("wg", "key").try_into().unwrap();
+            assert_eq!(public, wg_node::public_key(&key));
+            assert_eq!(m.value("wg", "config"), tunnel());
+            assert_eq!(m.value("wg", "limit"), [0; 8]);
+        } else {
+            assert_eq!(public, [0; 32]);
+            assert_eq!(m.value("tailscale", "auth"), AUTH_KEY);
+        }
+
+        // The next image creates its identity, and is then confirmed.
+        let mut done = m.clone();
+        let identity = if to == WIREGUARD { "wg" } else { "microlink" };
+        let key = (identity.to_string(), "new".to_string());
+        done.values.insert(key, b"new".into());
+        assert!(change::settle(&name(to), &mut done));
+        assert_eq!(done.peer, peer);
+        assert_eq!(done.value(identity, "new"), b"new");
+        assert!(done.has("phy") && !done.has("change") && !done.has("tailscale"));
+        let old = if from == WIREGUARD { "wg" } else { "microlink" };
+        assert!(!done.has(old) && !(from == TAILSCALE && done.has("ml_peers")));
+
+        // The previous image returns.
+        assert!(change::settle(&name(from), &mut m));
+        assert_eq!(m.values, before.values);
+        assert_eq!(m.peer, 1);
+    }
+}
+
+#[test]
+fn a_loss_of_power_at_any_write_leaves_one_working_service() {
+    for (from, to, body, peer) in changes() {
+        let before = running(from);
+        let mut whole = 0;
+        for power in 0.. {
+            let mut m = before.clone();
+            m.power = power;
+            let ok = change::prepare(&name(from), &body, &mut m).is_some();
+            let mut m = m.powered();
+            assert!(change::settle(&name(from), &mut m));
+            assert_eq!(m.contents(), before.contents(), "{from}, {power} writes");
+            if ok {
+                whole = power;
+                break;
+            }
+        }
+        assert!(whole >= 3);
+
+        let mut ready = before.clone();
+        change::prepare(&name(from), &body, &mut ready).unwrap();
+        let mut done = ready.clone();
+        assert!(change::settle(&name(to), &mut done));
+        for power in 0.. {
+            let mut m = ready.clone();
+            m.power = power;
+            let ok = change::settle(&name(to), &mut m);
+            // The image is confirmed. It has its peer after each start.
+            assert!(change::reserved(&name(to), &m).unwrap_or(m.peer) == peer);
+            let mut m = m.powered();
+            assert!(change::settle(&name(to), &mut m));
+            assert_eq!(m.contents(), done.contents(), "{to}, {power} writes");
+            if ok {
+                break;
+            }
+        }
+    }
+}
+
+#[test]
+fn a_failed_preparation_leaves_nothing_behind() {
+    // One write fails and the following ones do not
+    struct Faulty(Memory, usize);
+    impl Faulty {
+        fn works(&mut self) -> bool {
+            self.1 = self.1.wrapping_sub(1);
+            self.1 != 0
+        }
+    }
+    impl Store for Faulty {
+        fn get(&self, area: &CStr, name: &CStr, buf: &mut [u8]) -> Option<usize> {
+            self.0.get(area, name, buf)
+        }
+        fn put(&mut self, area: &CStr, name: &CStr, value: &[u8]) -> bool {
+            self.works() && self.0.put(area, name, value)
+        }
+        fn erase(&mut self, area: &CStr) -> bool {
+            self.works() && self.0.erase(area)
+        }
+        fn reserve(&mut self, peer: u32) -> bool {
+            self.works() && self.0.reserve(peer)
+        }
+        fn random(&mut self, out: &mut [u8]) {
+            self.0.random(out)
+        }
+    }
+    for (from, _, body, _) in changes() {
+        let before = running(from);
+        for write in 1.. {
+            let mut store = Faulty(before.clone(), write);
+            if change::prepare(&name(from), &body, &mut store).is_some() {
+                break;
+            }
+            assert_eq!(store.0.values, before.values, "write {write}");
+        }
+    }
+}
+
+#[test]
+fn settings_of_an_earlier_attempt_are_replaced() {
+    for (from, _, body, _) in changes() {
+        let mut m = running(from);
+        change::prepare(&name(from), &body, &mut m).unwrap();
+        let once = m.values.clone();
+        m.values
+            .insert(("wg".into(), "other".into()), b"current".into());
+        if from == TAILSCALE {
+            change::prepare(&name(from), &body, &mut m).unwrap();
+            assert_eq!(m.values, once);
+        }
+    }
+}
+
+#[test]
+fn invalid_settings_change_nothing() {
+    let wireguard = |peer, body: &[u8]| settings(WIREGUARD, peer, body);
+    let tailscale = |body: &[u8]| settings(TAILSCALE, TAILNET_PEER, body);
+    let mut without_key = tunnel();
+    without_key[37..69].fill(0);
+    let mut hidden = settings(WIREGUARD, TUNNEL_PEER, &tunnel());
+    hidden[31] = b'x';
+    let cases = [
+        (TAILSCALE, vec![]),
+        (TAILSCALE, name(WIREGUARD).to_vec()),
+        (TAILSCALE, wireguard(TUNNEL_PEER, b"")),
+        (TAILSCALE, wireguard(TUNNEL_PEER, &without_key)),
+        // Nobody could confirm: no peer, one outside the tunnel, the board
+        (TAILSCALE, wireguard([0; 4], &tunnel())),
+        (TAILSCALE, wireguard([203, 0, 113, 1], &tunnel())),
+        (TAILSCALE, wireguard([198, 51, 100, 2], &tunnel())),
+        (TAILSCALE, tailscale(AUTH_KEY)), // the same service
+        (TAILSCALE, settings("other", TUNNEL_PEER, &tunnel())),
+        (TAILSCALE, settings("", TUNNEL_PEER, &tunnel())),
+        (TAILSCALE, hidden),
+        (
+            TAILSCALE,
+            settings("portsprout_air_wireguard_qemu", TUNNEL_PEER, &tunnel()),
+        ),
+        (WIREGUARD, tailscale(b"")),
+        (WIREGUARD, tailscale(b"tskey auth")),
+        (WIREGUARD, tailscale(b"tskey\0")),
+        (WIREGUARD, tailscale(&[b'a'; change::MAX_AUTH_KEY + 1])),
+        (WIREGUARD, settings(TAILSCALE, TUNNEL_PEER, AUTH_KEY)),
+        (WIREGUARD, settings(TAILSCALE, [0; 4], AUTH_KEY)),
+    ];
+    for (own, body) in cases {
+        let before = running(own);
+        let mut m = before.clone();
+        assert_eq!(change::prepare(&name(own), &body, &mut m), None);
+        assert_eq!(m.contents(), before.contents());
+    }
+    // Two images for the emulator
+    let body = settings("portsprout_air_wireguard_qemu", TUNNEL_PEER, &tunnel());
+    let mut m = running(TAILSCALE);
+    assert!(change::prepare(&name("portsprout_air_qemu"), &body, &mut m).is_some());
+}
+
+#[test]
+fn a_start_without_a_change_touches_nothing() {
+    for own in [TAILSCALE, WIREGUARD] {
+        // With settings of another service, for example after an installation over USB
+        let mut m = running(TAILSCALE);
+        m.values.extend(running(WIREGUARD).values);
+        let before = m.clone();
+        assert!(change::settle(&name(own), &mut m));
+        assert_eq!(m.contents(), before.contents());
+        m.unreadable = true;
+        assert!(change::settle(&name(own), &mut m));
+        assert_eq!(m.values, before.values);
     }
 }

@@ -95,8 +95,9 @@ require a [signature](../../docs/guides/signed-updates.md).
 The test service listens on TCP port 7777 of the tailnet address. A request is one
 byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
 answers with the count, `I` returns the state of the board, `N` the name of its image,
-and `M` the memory report, to the reserved peer only. The service has one client at a
-time and disconnects one that is silent for 30 seconds.
+and `M` the memory report, to the reserved peer only. `C` receives the settings of
+[another service](#change-the-service) from the reserved peer. The service has one client
+at a time and disconnects one that is silent for 30 seconds.
 
 ## Route to one LAN host
 
@@ -147,13 +148,22 @@ of the board as allowed address. The board then reports `state=connected`. Delet
 `airctl -board` and `-update` work as above, with
 `build-wireguard/portsprout_air_wireguard.bin`. `-forget` also erases the private key.
 
-A board refuses the image of the other service. Changing the service needs USB:
+## Change the service
 
-```sh
-esptool --chip esp32c3 --port "$PORT" erase-flash
-```
+A board refuses the image of the other service unless it has the settings for it. With
+USB, `sprout` replaces the service and its settings.
 
-This deletes the identity of the board. Flash the other image afterwards.
+The firmware can also change its service over the network. No tool in this repository
+offers this yet. It has been tested in the emulator, without a login to a tailnet:
+
+1. The reserved peer sends the name of the next image, its own address in the next network
+   and the settings: a WireGuard configuration, or a Tailscale auth key. The board stores
+   them beside the current ones. For WireGuard it creates a private key and answers with
+   the public key.
+2. The board accepts one image of that service.
+3. The new image runs. If the reserved peer reaches it within ten minutes, the board erases
+   the settings of the previous service. Otherwise the previous image returns with its
+   settings, and those of the new service are erased.
 
 ## Limitations
 

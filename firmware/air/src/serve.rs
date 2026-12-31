@@ -1,5 +1,5 @@
 //! The test service: one connection, from the first request to the last.
-use super::Request;
+use super::{Request, change, wipe};
 
 /// A connected client and the board it talks to.
 pub trait Client {
@@ -13,8 +13,11 @@ pub trait Client {
     fn memory(&self, out: &mut [u8]) -> usize;
     /// The name of the image, padded with zeros.
     fn name(&self) -> [u8; 32];
-    /// Keeps a new application.
+    /// Keeps a new application, and completes a change of the service.
     fn confirm(&mut self);
+    /// Stores the settings of another service and returns the public key of the
+    /// board for it, or zeros.
+    fn change(&mut self, settings: &[u8]) -> Option<[u8; 32]>;
     fn ota_begin(&mut self, size: u32) -> bool;
     fn ota_write(&mut self, data: &[u8]) -> bool;
     /// Verifies a complete image and selects it, or discards an incomplete one.
@@ -93,6 +96,25 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
                     client.restart();
                 }
                 return;
+            }
+            Some(Request::Change(size)) => {
+                let size = size as usize;
+                if !client.reserved() || size > change::MAX_LEN.min(buf.len()) {
+                    return;
+                }
+                let settings = &mut buf[..size];
+                let public = read_exact(client, settings)
+                    .then(|| client.change(settings))
+                    .flatten();
+                wipe(settings);
+                let mut answer = [0; 33];
+                if let Some(public) = public {
+                    answer[0] = 1;
+                    answer[1..].copy_from_slice(&public);
+                }
+                if client.send(&answer) != 33 {
+                    return;
+                }
             }
             None => return,
         }

@@ -1,6 +1,6 @@
 use super::serve::{Client, serve};
-use super::{kind, parse_wifi, priority_peer, service, slip, usb_buffers};
-use core::ffi::{c_int, c_void};
+use super::{change, kind, parse_wifi, priority_peer, service, slip, usb_buffers, wipe};
+use core::ffi::{CStr, c_char, c_int, c_void};
 
 unsafe extern "C" {
     fn air_usb_start(rx: u32, tx: u32);
@@ -11,12 +11,19 @@ unsafe extern "C" {
     fn air_rssi() -> c_int;
     fn air_saved(buf: *mut u8, len: usize, peer: &mut u32) -> usize;
     fn air_save(buf: *const u8, len: usize, peer: u32) -> bool;
+    fn air_save_peer(peer: u32) -> bool;
     fn air_forget();
+    fn air_get(area: *const c_char, name: *const c_char, buf: *mut u8, len: usize) -> usize;
+    fn air_put(area: *const c_char, name: *const c_char, buf: *const u8, len: usize) -> bool;
+    fn air_erase(area: *const c_char) -> bool;
+    fn air_random(buf: *mut u8, len: usize);
     fn air_reserve(peer: u32);
     fn air_from_reserved_peer(fd: c_int) -> bool;
     fn air_ota_begin(size: u32) -> bool;
     fn air_ota_write(buf: *const u8, len: usize) -> bool;
     fn air_ota_finish(complete: bool) -> bool;
+    fn air_ota_expect(name: &[u8; 32]);
+    fn air_unconfirmed() -> bool;
     fn air_confirm();
     fn air_restart();
     fn air_rollback_if_unreachable();
@@ -100,10 +107,32 @@ fn start_service(peer: u32) -> bool {
     service::start(peer)
 }
 
-pub fn wipe(secret: &mut [u8]) {
-    for b in secret {
-        unsafe { core::ptr::write_volatile(b, 0) };
+/// The storage in flash.
+pub struct Flash;
+
+impl change::Store for Flash {
+    fn get(&self, area: &CStr, name: &CStr, buf: &mut [u8]) -> Option<usize> {
+        let n = unsafe { air_get(area.as_ptr(), name.as_ptr(), buf.as_mut_ptr(), buf.len()) };
+        (n <= buf.len()).then_some(n)
     }
+    fn put(&mut self, area: &CStr, name: &CStr, value: &[u8]) -> bool {
+        unsafe { air_put(area.as_ptr(), name.as_ptr(), value.as_ptr(), value.len()) }
+    }
+    fn erase(&mut self, area: &CStr) -> bool {
+        unsafe { air_erase(area.as_ptr()) }
+    }
+    fn reserve(&mut self, peer: u32) -> bool {
+        unsafe { air_save_peer(peer) }
+    }
+    fn random(&mut self, out: &mut [u8]) {
+        unsafe { air_random(out.as_mut_ptr(), out.len()) }
+    }
+}
+
+fn own_name() -> change::Name {
+    let mut out = [0; 32];
+    unsafe { air_name(&mut out) };
+    out
 }
 
 /// Runs on the main task and never returns.
@@ -116,7 +145,13 @@ extern "C" fn air_main() -> ! {
     let mut phase = Phase::Unprovisioned;
     let (mut idle, mut last, mut serving) = (0u32, -1, false);
     let mut peer = 0;
+    if !unsafe { air_unconfirmed() } {
+        change::settle(&own_name(), &mut Flash);
+    }
     let n = unsafe { air_saved(buf.as_mut_ptr(), buf.len(), &mut peer) };
+    if let Some(next) = change::reserved(&own_name(), &Flash) {
+        peer = next;
+    }
     let (rx, tx) = usb_buffers(n > 0);
     unsafe { air_usb_start(rx, tx) };
     if n > 0 {
@@ -249,12 +284,25 @@ impl Client for Socket {
         unsafe { air_memory(out.as_mut_ptr(), out.len()) }
     }
     fn name(&self) -> [u8; 32] {
-        let mut out = [0; 32];
-        unsafe { air_name(&mut out) };
-        out
+        own_name()
     }
     fn confirm(&mut self) {
-        unsafe { air_confirm() }
+        // Nothing is erased unless the previous image is sure not to return.
+        if unsafe { air_unconfirmed() } {
+            unsafe { air_confirm() }
+            if !unsafe { air_unconfirmed() } {
+                change::settle(&own_name(), &mut Flash);
+            }
+        }
+    }
+    fn change(&mut self, settings: &[u8]) -> Option<[u8; 32]> {
+        // An unconfirmed image does not decide about the settings of the previous one.
+        if unsafe { air_unconfirmed() } {
+            return None;
+        }
+        let (name, public) = change::prepare(&own_name(), settings, &mut Flash)?;
+        unsafe { air_ota_expect(&name) };
+        Some(public)
     }
     fn ota_begin(&mut self, size: u32) -> bool {
         unsafe { air_ota_begin(size) }

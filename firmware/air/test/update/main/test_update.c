@@ -1,5 +1,6 @@
 // MIT. Offers each candidate that run.py wrote to flash to the update code.
 #include <stdio.h>
+#include <string.h>
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_system.h"
@@ -11,6 +12,22 @@ typedef struct {
     uint32_t size;
 } entry_t;
 
+static bool offer(const esp_partition_t *candidates, size_t at, const entry_t *e) {
+    static uint8_t buf[1400]; // as in the service
+    bool ok = air_ota_begin(e->size);
+    for (size_t n, done = 0; ok && done < e->size; done += n) {
+        n = e->size - done < sizeof buf ? e->size - done : sizeof buf;
+        ESP_ERROR_CHECK(esp_partition_read(candidates, at + done, buf, n));
+        ok = air_ota_write(buf, n);
+    }
+    ok = air_ota_finish(ok);
+    uint32_t left = 0;
+    esp_partition_read(esp_ota_get_next_update_partition(NULL), 0, &left, 4);
+    printf("%s: %s, starts %s%s\n", e->name, ok ? "accepted" : "refused",
+           esp_ota_get_boot_partition()->label, left == UINT32_MAX ? ", erased" : "");
+    return ok;
+}
+
 void app_main(void) {
     const esp_partition_t *running = esp_ota_get_running_partition();
     printf("running %s\n", running->label);
@@ -20,26 +37,22 @@ void app_main(void) {
     }
     const esp_partition_t *candidates =
         esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, NULL);
-    static uint8_t buf[1400]; // as in the service
     entry_t e;
     for (int i = 0; i < 8; i++) {
         size_t at = i * SLOT;
         ESP_ERROR_CHECK(esp_partition_read(candidates, at, &e, sizeof e));
         if (!e.name[0]) break;
         at += sizeof e;
-        bool ok = air_ota_begin(e.size);
-        for (size_t n, done = 0; ok && done < e.size; done += n) {
-            n = e.size - done < sizeof buf ? e.size - done : sizeof buf;
-            ESP_ERROR_CHECK(esp_partition_read(candidates, at + done, buf, n));
-            ok = air_ota_write(buf, n);
+        if (offer(candidates, at, &e)) esp_restart();
+        if (!strcmp(e.name, "other project")) {
+            // Accepted only while the board expects this name
+            static const char other[32] = "other", nothing[32];
+            air_ota_expect(other);
+            strcpy(e.name, "expected project");
+            offer(candidates, at, &e);
+            ESP_ERROR_CHECK(esp_ota_set_boot_partition(running));
+            air_ota_expect(nothing);
         }
-        ok = air_ota_finish(ok);
-        const esp_partition_t *next = esp_ota_get_boot_partition();
-        uint32_t left = 0;
-        esp_partition_read(esp_ota_get_next_update_partition(NULL), 0, &left, 4);
-        printf("%s: %s, starts %s%s\n", e.name, ok ? "accepted" : "refused", next->label,
-               left == UINT32_MAX ? ", erased" : "");
-        if (ok) esp_restart();
     }
     printf("done\n");
 }

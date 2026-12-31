@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
@@ -60,6 +61,7 @@ int air_usb_read(uint8_t *buf, size_t len, uint32_t ms) {
 bool air_usb_write(const uint8_t *buf, size_t len, uint32_t ms) {
     return usb_serial_jtag_write_bytes(buf, len, pdMS_TO_TICKS(ms)) == (int)len;
 }
+void air_random(uint8_t *buf, size_t len) { esp_fill_random(buf, len); }
 void air_sleep(uint32_t ms) { vTaskDelay(pdMS_TO_TICKS(ms)); }
 void air_heap(uint32_t out[3]) {
     out[0] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -165,23 +167,23 @@ int air_rssi(void) { // 0 when not associated
 }
 
 void air_forget(void) {
-    air_erase();
+    air_erase("air");
     esp_restart();
 }
 
 void air_restart(void) { esp_restart(); }
-static bool unconfirmed(void) {
+bool air_unconfirmed(void) {
     esp_ota_img_states_t state;
     return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
            state == ESP_OTA_IMG_PENDING_VERIFY;
 }
 void air_confirm(void) {
-    if (unconfirmed()) esp_ota_mark_app_valid_cancel_rollback();
+    if (air_unconfirmed()) esp_ota_mark_app_valid_cancel_rollback();
 }
 void air_rollback_if_unreachable(void) {
     static bool settled;
     if (settled) return;
-    if (!unconfirmed()) settled = true;
+    if (!air_unconfirmed()) settled = true;
     else if (esp_timer_get_time() > 600 * 1000000LL) esp_ota_mark_app_invalid_rollback_and_reboot();
 }
 uint32_t air_uptime(void) { return esp_timer_get_time() / 1000000; }
@@ -234,7 +236,7 @@ void air_uplink_input(const uint8_t *packet, size_t len) {
 }
 
 static void server_task(void *arg) { air_server(); }
-bool air_spawn_server(void) { return xTaskCreate(server_task, "service", 4096, NULL, 4, NULL) == pdPASS; }
+bool air_spawn_server(void) { return xTaskCreate(server_task, "service", 6144, NULL, 4, NULL) == pdPASS; }
 
 void app_main(void) {
     heap_caps_register_failed_alloc_callback(on_allocation_failure);

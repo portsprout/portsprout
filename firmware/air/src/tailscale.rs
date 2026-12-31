@@ -1,10 +1,13 @@
 //! The Tailscale service, implemented by MicroLink behind `main/tailscale.c`.
+use super::change::{AUTH_KEY, MAX_AUTH_KEY, Store, TAILSCALE};
+use super::device::Flash;
 use core::ffi::c_int;
+use core::ptr::addr_of_mut;
 // Exports the C interface that MicroLink calls.
 use pq_handshake as _;
 
 unsafe extern "C" {
-    fn air_ts_start(priority_peer: u32) -> bool;
+    fn air_ts_start(priority_peer: u32, auth_key: *const u8) -> bool;
     fn air_ts_state() -> c_int;
     fn air_ts_ip() -> u32;
     fn air_ts_url(buf: *mut u8, len: usize) -> usize;
@@ -32,7 +35,12 @@ pub fn public_key() -> Option<[u8; 32]> {
 
 /// `peer` always gets one of the few peer slots.
 pub fn start(peer: u32) -> bool {
-    unsafe { air_ts_start(peer) }
+    // MicroLink keeps the pointer. Ends with a zero, and is empty without a key.
+    static mut KEY: [u8; MAX_AUTH_KEY + 1] = [0; MAX_AUTH_KEY + 1];
+    let key = unsafe { &mut *addr_of_mut!(KEY) };
+    // A key that cannot be read leaves the login link.
+    let _ = Flash.get(TAILSCALE, AUTH_KEY, &mut key[..MAX_AUTH_KEY]);
+    unsafe { air_ts_start(peer, key.as_ptr()) }
 }
 pub fn state() -> c_int {
     unsafe { air_ts_state() }

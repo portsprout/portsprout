@@ -229,6 +229,11 @@ impl State {
     }
 }
 
+/// Whether a board with these options can store a route
+pub fn able(options: Option<u32>) -> bool {
+    options.is_some_and(|o| o & ABLE != 0)
+}
+
 /// What a board says about its route
 #[derive(Clone, Debug, PartialEq)]
 pub struct Access {
@@ -399,6 +404,8 @@ pub struct Plan {
     pub opens: bool,
     /// The network that the services belonged to, if the board is on another one now
     pub moved: Option<Network>,
+    /// The device whose services this removes, because a board shares one device only
+    pub replaced: Option<Ipv4Addr>,
 }
 
 impl Plan {
@@ -430,11 +437,17 @@ impl Plan {
         } else if now.route.is_none() && !clears {
             return Err("The board shares nothing.".into());
         }
+        let old = now.route.as_ref().filter(|r| !r.services.is_empty());
+        let host = route.as_ref().map(|r| r.host);
+        let replaced = old
+            .map(|r| r.host)
+            .filter(|h| host.is_some_and(|n| n != *h));
         Ok(Self {
             generation: now.generation,
             route,
             opens,
             moved,
+            replaced,
         })
     }
 
@@ -535,11 +548,33 @@ impl Plan {
                 .filter(|(_, on)| *on)
                 .map(|l| l.0),
         );
-        out.push(format!(
+        out.extend(self.conditions());
+        out.extend(self.warnings());
+        out
+    }
+
+    /// Where the services can be reached, and by whom
+    pub fn conditions(&self) -> Option<String> {
+        let route = self.route.as_ref()?;
+        Some(format!(
             "This holds while the board is on the Wi-Fi network {}. Nothing else there can be \
              reached. The rules of the VPN decide who is admitted.",
             route.network.title()
-        ));
+        ))
+    }
+
+    /// What a person has to know before agreeing
+    pub fn warnings(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        let Some(route) = &self.route else {
+            return out;
+        };
+        if let Some(old) = self.replaced {
+            out.push(format!(
+                "A board shares one device. {} takes the place of {old}, whose services are removed.",
+                route.host
+            ));
+        }
         if let Some(old) = &self.moved {
             let what = if old.name == route.network.name {
                 "a network with the same name and another router".into()
@@ -584,7 +619,7 @@ pub fn look(board: &Remote) -> Result<Access, String> {
             .then(|| board.look().ok())
             .flatten();
         match info {
-            Some((_, i)) if i.options.is_none_or(|o| o & ABLE == 0) => {
+            Some((_, i)) if !able(i.options) => {
                 format!("{UNSUPPORTED} It needs a newer version.")
             }
             _ => explain(e),

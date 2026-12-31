@@ -121,6 +121,7 @@ dl > div {
 }
 dt { flex: 0 0 176px; font-size: 17px; color: var(--muted) }
 dd { margin: 0; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere }
+dd > .note { display: block }
 code, pre { font-family: var(--mono); font-size: .9em }
 pre {
   margin: 0; padding: 16px 18px; border: 1px solid var(--line); border-radius: 6px;
@@ -177,6 +178,13 @@ progress::-moz-progress-bar { background: var(--fg) }
   align-items: center; min-height: 76px; margin: 0 -14px; padding: 12px 14px;
   border-radius: 6px; text-decoration: none;
 }
+dl + .boards { margin-top: -20px; border-top: 0 }
+.boards .note { display: block }
+/* One line with its buttons */
+.boards li > div { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 28px;
+  align-items: center; min-height: 76px; padding: 12px 0 }
+.boards .lone { grid-template-columns: minmax(0, 1fr) 20px }
+.boards .does { display: flex; gap: 20px }
 .boards li { border-bottom: 1px solid var(--line) }
 .boards a:hover { background: var(--surface) }
 .boards b { display: block; font-size: 20px; line-height: 28px; overflow-wrap: anywhere }
@@ -292,7 +300,8 @@ main:has(.steps) + #scene {
   .lead { font-size: 18px; line-height: 27px }
   .actions .button { width: 100% }
   .boards a { grid-template-columns: minmax(0, 1fr) 20px }
-  .boards .sign { grid-row: 2 }
+  .boards li > div { grid-template-columns: minmax(0, 1fr) }
+  .boards a .sign { grid-row: 2 }
   .boards .icon.next { grid-row: 1 / 3; grid-column: 2 }
 }
 @media (prefers-reduced-motion: reduce) {

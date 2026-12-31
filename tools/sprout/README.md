@@ -167,6 +167,12 @@ replaces the list of computers that may manage it, and takes an image from a fil
 page then says what the image is to the version on the board, and asks before it installs it.
 "Versions" shows what is published, and on the page of a board what can be installed on it.
 
+"Add a service" on the page of a board [shares a service](#share-services-of-the-lan) of its
+LAN. It is offered if the program on the board can do so. The page starts from a kind of
+service, such as Home Assistant or a printer, and fills in the usual port. It says what
+others can do with it, and shows the whole change before it asks. The states are those of
+`sprout access`.
+
 The page looks for a board on USB after "Connect device" is pressed, since the program on
 a board pauses while it is looked at. The installation goes on if the page is closed or
 loaded again. A WireGuard file is chosen in the browser. For an installation over USB,

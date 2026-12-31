@@ -59,7 +59,8 @@ function fact(item, how) {
   const button = item.copy && copying(item.copy, how);
   const value = item.sign
     ? sign(item.sign, item.value, item.note && [item.note, button])
-    : [item.code ? el('code', null, item.value) : item.value, button];
+    : [item.code ? el('code', null, item.value) : item.value, button,
+      item.note && el('small.note', null, item.note)];
   return el('div', null, el('dt', null, item.name), el('dd', null, value));
 }
 
@@ -118,6 +119,16 @@ function more(item, how) {
     el('div', null, items(item.body, how)));
 }
 
+/** Lines with a state and buttons, or lines that lead to a page. */
+function rows(item, how) {
+  const about = (r) => el('span', null, el('b', null, r.name),
+    (r.note || r.copy) && el('span.note', null, r.note, r.copy && [r.note && ', ', r.copy, copying(r.copy, how)]));
+  return el('ul.boards', null, item.list.map((r) => el('li', null, r.go
+    ? el('a.lone', { href: `#${r.go}` }, about(r), sign('next', '').firstChild)
+    : el('div', null, about(r), sign(r.sign, r.value), el('span.does', null,
+      r.actions.map((a) => button({ ...a, kind: 'plain' }, how.press, how.busy)))))));
+}
+
 const KINDS = {
   text: (i) => el('p', null, i.text),
   note: (i) => el('p.note', null, i.text),
@@ -131,6 +142,8 @@ const KINDS = {
   field,
   more,
   node: (i) => i.node,
+  rows,
+  link: (i) => el('p', null, el('a', { href: `#${i.go}` }, i.text)),
 };
 
 /** Facts and choices that follow each other form one list. `how`: see `render`. */
@@ -168,21 +181,21 @@ function items(list, how, firmware = false) {
 }
 
 function button(action, press, busy) {
-  const { label, kind, link } = action;
+  const { label, kind, link, name: said } = action;
   const name = kind === 'plain' ? 'plain' : `button${kind ? `.${kind}` : ''}`;
   if (link) {
     // Only sprout's own guide gives links, and only to the login of the service.
     const safe = link.startsWith('https://') ? link : undefined;
     return el(`a.${name}`, { href: safe, target: '_blank', rel: 'noopener noreferrer' }, label);
   }
-  return el(`button.${name}`, { type: 'button', disabled: busy, press: () => press(action) }, label);
+  return el(`button.${name}`, { type: 'button', disabled: busy, 'aria-label': said, press: () => press(action) }, label);
 }
 
 /** `press`: what an action does. `busy`: an action goes on. `page.copied`: the text that
  * was copied a moment ago. */
 export function render(page, press, busy) {
   const actions = page.actions ?? [];
-  const how = { press, copied: page.copied };
+  const how = { press, copied: page.copied, busy };
   const body = items(page.body ?? [], how, page.id === 'firmware');
   return el(`div${page.wide ? '.wide' : ''}`, null,
     page.step && steps(page.step),

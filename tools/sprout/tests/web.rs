@@ -724,3 +724,80 @@ fn a_published_version_is_installed() {
     assert_eq!(ask(r#","version":"0.1.0","agreed":"older""#).0, 200);
     web.until(r#""version":"Version 0.1.0""#);
 }
+
+/// The page shows a change before the board gets it, unless it takes something away.
+#[test]
+fn a_service_is_shared_only_after_agreement() {
+    let shares = || Board {
+        version: Some(("0.2.0".into(), 1, 8)),
+        route: Some(network::Route::new()),
+        ..Board::new()
+    };
+    let ((a, board), (b, _)) = (shares().play(), Board::new().play());
+    let web = Web::start(&[&a, &b], &[]);
+    let state = web.until(r#""shares":true"#);
+    assert_eq!(state.matches(r#""shares":true"#).count(), 1);
+    let ask = |action: &str, more: &str| {
+        let body = format!(r#"{{"address":"{a}"{more}}}"#);
+        web.post(action, &body)
+    };
+    let stored = || board.lock().unwrap().route.as_ref().unwrap().record.len() > 4;
+    let host = std::net::Ipv4Addr::new(10, 0, 0, 20);
+    let allow = |port: &str| {
+        let more = format!(r#","do":"allow","host":"{host}","port":"{port}","name":"Web""#);
+        ask("share", &more)
+    };
+    let id = || {
+        let (status, text) = ask("plan", "");
+        assert_eq!(status, 200, "{text}");
+        text.split('"').nth(3).unwrap().to_owned()
+    };
+    let agree = |id: &str| ask("agree", &format!(r#","id":"{id}""#));
+
+    assert!(ask("access", "").1.contains(r#""word":"None""#));
+    assert_eq!(ask("plan", "").0, 400);
+    for bad in ["", "0", "80=x", "80, 443", "80-90"] {
+        assert_eq!(allow(bad).0, 400, "{bad}");
+    }
+    for bad in [
+        "",
+        r#","do":"open""#,
+        r#","do":"allow","host":"x","port":"80""#,
+    ] {
+        assert_eq!(ask("share", bad).0, 400, "{bad}");
+    }
+    assert_eq!(allow("80").1, r#"{"asks":true}"#);
+    let first = id();
+    assert_eq!(allow("443").0, 200);
+    let second = id();
+    // Only the change that was shown last, and only for its board
+    assert!(!stored() && first != second);
+    for wrong in ["", &first] {
+        assert_eq!(agree(wrong).0, 400);
+    }
+    let other = format!(r#"{{"address":"{b}","id":"{second}"}}"#);
+    assert_eq!(web.post("agree", &other).0, 400);
+    assert!(!stored());
+    // The board refuses it, and the question stays.
+    board.lock().unwrap().route.as_mut().unwrap().refuses = 14;
+    let (status, why) = agree(&second);
+    assert!(status == 400 && why.contains("Only the command"), "{why}");
+    board.lock().unwrap().route.as_mut().unwrap().refuses = 0;
+    let (status, why) = agree(&second);
+    assert_eq!(status, 200, "{why}");
+    let (_, now) = ask("access", "");
+    assert!(now.contains(r#""word":"Open""#) && now.contains("Nothing has come from"));
+    assert!(now.contains(r#""id":"tcp:443""#) && !now.contains(r#""id":"tcp:80""#));
+    assert_eq!(agree(&second).0, 400);
+
+    // Less access holds at once. More needs an answer again.
+    let one = r#","do":"disable","service":"tcp:443""#;
+    assert_eq!(ask("share", one).1, "{}");
+    assert!(ask("access", "").1.contains(r#""word":"Turned off""#));
+    let (_, asks) = ask("share", r#","do":"on""#);
+    assert_eq!(asks, r#"{"asks":true}"#);
+    assert!(ask("access", "").1.contains(r#""word":"Turned off""#));
+    assert_eq!(ask("share", r#","do":"clear""#).1, r#"{"asks":true}"#);
+    assert_eq!(agree(&id()).0, 200);
+    assert!(!stored());
+}

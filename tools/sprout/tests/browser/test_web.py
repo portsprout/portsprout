@@ -16,6 +16,8 @@ from chrome import Chrome, Page, executable
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TARGET = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug"
+# A private address, as every shared device has to have
+HOST = ".".join(["10", "0", "0", "2"])
 
 
 class Sprout:
@@ -133,6 +135,97 @@ class Web(unittest.TestCase):
         self.assertEqual(page.run(said), "")
         page.press("Your boards")
         page.wait("Your boards.")
+
+    def test_a_service_is_shared_after_a_question(self):
+        sprout = Sprout("blank")
+        self.addCleanup(sprout.close)
+        page = Page(self.chrome, sprout.address)
+        self.addCleanup(page.close)
+        self.addCleanup(lambda: self.assertEqual(page.messages, []))
+        page.wait("Your boards.")
+        # A board that cannot share anything does not offer it.
+        page.press("Home")
+        page.wait("Home is connected.", 10)
+        self.refresh(page)
+        self.assertNotIn("service", page.text)
+        page.press("Your boards")
+        page.wait("Your boards.")
+        page.press("Workshop")
+        page.wait("Workshop is connected.", 10)
+        page.wait_text("Shared services")
+        page.wait_text("None")
+        self.assertIn("The newest version.", page.text)
+
+        page.press("Add a service")
+        page.wait("What do you want to reach?")
+        page.press("Home Assistant")
+        page.wait("Home Assistant.")
+        page.wait_text("Address of the device")
+        page.fill("host", "192.0.2.10")
+        page.press("Continue")
+        page.wait_text("not one of a private network")
+        self.assertEqual(page.run("document.querySelector('[name=host]').value"), "192.0.2.10")
+        # Chrome notes the refusal.
+        self.assertIn("status of 400", page.messages.pop())
+        page.fill("host", HOST)
+        page.press("Continue")
+        page.wait("Share this?")
+        for text in ("Through Workshop", HOST, "TCP port 8123", "network example-wifi"):
+            page.wait_text(text)
+        # Until a person agrees, nothing is open.
+        page.press("Cancel")
+        page.wait("Shared through Workshop.")
+        page.wait_text("Nothing on the network of the board is shared.")
+
+        page.press("Add a service")
+        page.wait("What do you want to reach?")
+        page.press("Printer")
+        page.wait("Printer.")
+        page.wait_text("Address of the device")
+        page.fill("host", HOST)
+        page.press("Continue")
+        page.wait("Share this?")
+        page.wait_text("TCP port 631")
+        page.press("Share")
+        page.wait("Shared through Workshop.", 60)
+        page.wait_text("Open to everybody whom the rules of the VPN admit.")
+        page.wait_text("On any other network the services stay closed.")
+        # Open says nothing about the device.
+        page.wait_text("Nothing has come from")
+
+        # Taking something away needs no question.
+        page.press("Turn off Printer")
+        page.wait_text("Nothing can be reached.")
+        self.assertEqual(page.focus, "Turn on")
+        page.press("Turn on Printer")
+        page.wait("Share this?")
+        page.press("Share")
+        page.wait("Shared through Workshop.")
+        page.wait_text("Open to everybody")
+
+        # Another device takes the place of the first.
+        page.press("Add a service")
+        page.wait("What do you want to reach?")
+        page.press("Custom service")
+        page.wait("Custom service.")
+        page.wait_text("Address of the device")
+        self.assertEqual(page.run("document.querySelector('[name=host]').value"), HOST)
+        page.fill("host", HOST + "1")
+        page.fill("port", "udp:53")
+        page.press("Continue")
+        page.wait("Share this?")
+        page.wait_text("whose services are removed")
+        page.wait_text("UDP port 53")
+        # The answers of the pages before do not appear on the next one.
+        page.press("Cancel")
+        page.wait("Shared through Workshop.")
+        page.wait_text("Printer")
+
+        page.press("Remove all")
+        page.wait("Remove all services?")
+        page.press("Remove all")
+        page.wait("Shared through Workshop.")
+        page.wait_text("Nothing on the network of the board is shared.")
 
     def test_a_visible_password_stays_visible(self):
         page = self.open_wifi("blank")

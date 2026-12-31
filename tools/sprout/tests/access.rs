@@ -108,6 +108,9 @@ fn services_are_added_changed_and_removed() {
     assert_eq!(on, [false, false, true]);
 
     // One host only, so another one takes its place.
+    let plan = Plan::new(allow(OTHER, &["80"]), &now).unwrap();
+    assert_eq!(plan.replaced, Some(HOST));
+    assert!(plan.question("cabin").join("\n").contains("are removed"));
     let now = change(&r, allow(OTHER, &["80"])).unwrap();
     assert_eq!(now.route.as_ref().unwrap().host, OTHER);
     assert_eq!(lines(&now), [("  tcp 80".to_owned(), true)]);

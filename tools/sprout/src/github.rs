@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::files;
 use crate::flash::Release;
 use crate::releases::{Catalog, Listed, MAIN, Published, REPOSITORY, images, listed};
+use crate::signature::{self, ENDINGS, Fault, Pair};
 
 const LIST: &str = "list.json";
 /// The time of the last attempt, and in it why it failed
@@ -21,6 +22,7 @@ const AFTER_A_FAILURE: Duration = Duration::from_secs(10 * 60);
 /// For a person who asks again and again
 const AT_MOST: Duration = Duration::from_secs(60);
 const LONGEST_TEXT: usize = 1 << 20;
+const LONGEST_SIGNATURE: usize = 16 << 10;
 /// Without it this program cannot open a connection to GitHub.
 pub const ONLINE: bool = cfg!(feature = "online");
 
@@ -39,6 +41,7 @@ pub struct Releases {
     pub offline: bool,
     #[cfg_attr(not(feature = "online"), allow(dead_code))]
     instead: Option<String>,
+    trusted: Vec<Pair>,
 }
 
 impl Releases {
@@ -60,7 +63,13 @@ impl Releases {
             folder,
             offline: offline || !ONLINE,
             instead: instead.filter(|url| cfg!(debug_assertions) && here(url)),
+            trusted: signature::trusted(),
         }
+    }
+
+    /// For tests: other keys than those of the project
+    pub fn trusting(self, trusted: Vec<Pair>) -> Self {
+        Self { trusted, ..self }
     }
 
     /// What this computer has, without a request
@@ -74,13 +83,7 @@ impl Releases {
         let list = read(&path, LONGEST_TEXT).and_then(|b| listed(&b));
         let mut problem = None;
         for l in list.unwrap_or_default() {
-            let bytes = read(&self.folder.join(&l.version).join(MAIN), LONGEST_TEXT)
-                .filter(|b| l.digest.as_ref().is_none_or(|d| hash(b) == *d));
-            let found = match bytes {
-                Some(b) => images(&b, &l.version),
-                None => Err(format!("Version {} could not be read.", l.version)),
-            };
-            match found {
+            match self.kept(&l).and_then(|b| images(&b, &l.version)) {
                 Ok(all) => catalog.images.extend(all),
                 Err(why) => problem = problem.or(Some(why)),
             }
@@ -127,21 +130,68 @@ impl Releases {
         described.into_iter().collect()
     }
 
+    /// `release.json` of this release, if it is here and right
+    fn kept(&self, l: &Listed) -> Result<Vec<u8>, String> {
+        let folder = self.folder.join(&l.version);
+        let missing = || format!("Version {} could not be read.", l.version);
+        let main = read(&folder.join(MAIN), LONGEST_TEXT)
+            .filter(|b| l.is(b))
+            .ok_or_else(missing)?;
+        self.signed(l, &main, |name| {
+            read(&folder.join(name), LONGEST_SIGNATURE).ok_or_else(missing)
+        })?;
+        Ok(main)
+    }
+
     /// Gets `release.json` of this release unless it is here.
     fn describe(&self, l: &Listed) -> Result<(), String> {
-        let path = self.folder.join(&l.version).join(MAIN);
-        let same = |b: &Vec<u8>| l.digest.as_ref().is_none_or(|d| hash(b) == *d);
-        if read(&path, LONGEST_TEXT).filter(same).is_some() {
+        if self.kept(l).is_ok() {
             return Ok(());
         }
+        let folder = self.folder.join(&l.version);
         let new = self.get(&asset(&l.version, MAIN), LONGEST_TEXT)?;
-        if !same(&new) {
+        if !l.is(&new) {
             return Err(format!(
                 "The description of version {} is damaged.",
                 l.version
             ));
         }
-        write(&path, &new).map_err(unwritten)
+        let signatures = self.signed(l, &new, |name| {
+            self.get(&asset(&l.version, name), LONGEST_SIGNATURE)
+        })?;
+        for (name, b) in signatures {
+            write(&folder.join(name), &b).map_err(unwritten)?;
+        }
+        write(&folder.join(MAIN), &new).map_err(unwritten)
+    }
+
+    /// The signatures of `release.json`, if they are right. Without keys of the project there is
+    /// nothing to check them with.
+    fn signed(
+        &self,
+        l: &Listed,
+        main: &[u8],
+        file: impl Fn(&str) -> Result<Vec<u8>, String>,
+    ) -> Result<Vec<(String, Vec<u8>)>, String> {
+        if self.trusted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let version = &l.version;
+        if !l.signed {
+            return Err(format!("Version {version} is not signed. It is left out."));
+        }
+        let [first, second] = ENDINGS.map(|e| format!("{MAIN}{e}"));
+        let (a, b) = (file(&first)?, file(&second)?);
+        match signature::check(main, [&a, &b], &self.trusted) {
+            Ok(()) => Ok(vec![(first, a), (second, b)]),
+            Err(Fault::Unknown) => Err(format!(
+                "Version {version} is signed with keys that this sprout does not know. Update sprout."
+            )),
+            Err(Fault::Wrong) => Err(format!(
+                "Version {version} does not match its signature. Somebody may have changed it. It is \
+                 left out."
+            )),
+        }
     }
 
     /// The checked image, from the cache if it is there
@@ -171,6 +221,13 @@ impl Releases {
         let release = p.check(&new)?;
         write(&path, &new).map_err(unwritten)?;
         Ok(release)
+    }
+}
+
+impl Listed {
+    /// Whether this is the `release.json` that GitHub lists
+    fn is(&self, main: &[u8]) -> bool {
+        self.digest.as_ref().is_none_or(|d| hash(main) == *d)
     }
 }
 

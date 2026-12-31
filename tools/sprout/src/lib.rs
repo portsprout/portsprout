@@ -13,6 +13,7 @@ pub mod remote;
 pub mod reset;
 pub mod secret;
 pub mod service;
+pub mod signature;
 pub mod store;
 pub mod ui;
 pub mod usb;

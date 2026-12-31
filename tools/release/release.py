@@ -27,8 +27,10 @@ VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(-{IDENTIFIER}(\.{IDENTIFIER
 # owner: a route would publish an address, and an update would take it away or bring one.
 ALLOWED = 8
 SLOT, TABLE_OFFSET, TABLE_SIZE = 0x1E0000, 0x8000, 0x1000
+PRODUCT = "portsprout-air"
 FACTS = "service", "build", "security", "options"
 MAIN, NOTICES = "release.json", "NOTICES.txt"
+SIGNATURES = {MAIN + ".minisig", MAIN + ".minisig2"}
 
 
 class Refused(Exception):
@@ -89,6 +91,7 @@ def check(folder, dev=False):
     release = json.loads((folder / MAIN).read_text())
     version = release["version"]
     need(release["format"] == 1, "unknown format")
+    need(release["product"] == PRODUCT, "another product")
     need(number(version) or dev and VERSION.fullmatch(version), f"{version} is not a release")
     datetime.date.fromisoformat(release["date"])
     need(release["notes"] == PAGE + version, "wrong link to the notes")
@@ -110,6 +113,8 @@ def check(folder, dev=False):
         table = files["table"]
         need(table[:2] == b"\xaa\x50" and len(table) <= TABLE_SIZE, "a partition table is damaged")
     there = {p.name for p in folder.iterdir()}
+    if there >= SIGNATURES:
+        known |= SIGNATURES
     need(there == known, f"missing or additional files: {sorted(there ^ known)}")
     need((folder / NOTICES).stat().st_size > 0, "no notices")
     return version
@@ -142,8 +147,8 @@ def make(folder, builds, collect=notices.collect, dev=False, date=None):
             entry[part] = {"file": name, "size": len(parts[part]), "sha256": sha256(parts[part])}
         images.append(entry)
     date = date or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
-    release = {"format": 1, "version": version, "date": date, "notes": PAGE + version,
-               "images": images}
+    release = {"format": 1, "product": PRODUCT, "version": version, "date": date,
+               "notes": PAGE + version, "images": images}
     files[MAIN] = (json.dumps(release, indent=2) + "\n").encode()
     files[NOTICES] = collect({s: found[s][1] for s in SERVICES}).encode()
     with tempfile.TemporaryDirectory(dir=folder.parent) as place:

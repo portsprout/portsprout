@@ -8,10 +8,13 @@ use serde_json::Value;
 
 use crate::flash::Release;
 use crate::service::{self, Service};
+use crate::signature::ENDINGS;
 use crate::version::{Build, is_local};
 
 pub const REPOSITORY: &str = "portsprout/portsprout";
 pub const MAIN: &str = "release.json";
+/// Nothing else that the same keys sign can stand in for a release of the firmware.
+const PRODUCT: &str = "portsprout-air";
 /// More are not shown.
 const MOST: usize = 20;
 /// No image for a 4 MB flash is larger.
@@ -23,6 +26,9 @@ pub struct Listed {
     pub version: String,
     /// The SHA-256 of `release.json`, if GitHub gives it
     pub digest: Option<String>,
+    /// Whether the signatures of `release.json` are there. Whether they are right is another
+    /// question.
+    pub signed: bool,
 }
 
 /// The image of one service in a release
@@ -72,9 +78,14 @@ pub fn listed(bytes: &[u8]) -> Option<Vec<Listed>> {
     let all: Value = serde_json::from_slice(bytes).ok()?;
     let mut found = Vec::new();
     for release in all.as_array()? {
-        let main = release["assets"]
-            .as_array()
-            .and_then(|all| all.iter().find(|a| a["name"] == MAIN));
+        let asset = |name: &str| {
+            let mut all = release["assets"].as_array()?.iter();
+            all.find(|a| a["name"] == name)
+        };
+        let main = asset(MAIN);
+        let signed = ENDINGS
+            .iter()
+            .all(|e| asset(&format!("{MAIN}{e}")).is_some());
         let version = release["tag_name"]
             .as_str()
             .and_then(|t| t.strip_prefix('v'));
@@ -85,15 +96,20 @@ pub fn listed(bytes: &[u8]) -> Option<Vec<Listed>> {
             let digest = main["digest"]
                 .as_str()
                 .and_then(|d| d.strip_prefix("sha256:"));
-            found.push((version, digest.filter(|d| is_hash(d)).map(str::to_owned)));
+            found.push((
+                version,
+                digest.filter(|d| is_hash(d)).map(str::to_owned),
+                signed,
+            ));
         }
     }
-    found.sort_by_key(|(version, _)| Reverse(version.clone()));
+    found.sort_by_key(|(version, ..)| Reverse(version.clone()));
     found.dedup_by(|a, b| a.0 == b.0);
     found.truncate(MOST);
-    let listed = found.into_iter().map(|(version, digest)| Listed {
+    let listed = found.into_iter().map(|(version, digest, signed)| Listed {
         version: version.to_string(),
         digest,
+        signed,
     });
     Some(listed.collect())
 }
@@ -130,7 +146,7 @@ pub fn images(bytes: &[u8], version: &str) -> Result<Vec<Published>, String> {
     let date = text(&all["date"])
         .filter(|d| is_date(d))
         .ok_or_else(damaged)?;
-    if all["version"] != version {
+    if all["version"] != version || all["product"] != PRODUCT {
         return Err(damaged());
     }
     let mut found = Vec::new();

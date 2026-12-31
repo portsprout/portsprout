@@ -134,8 +134,12 @@ works as before, with the versions that are known already.
 
 It accepts HTTPS and hosts of GitHub only, also after a redirect. An image is installed if
 its size and SHA-256 are those of `release.json`, and if service, version, security version
-and build inside the image are the same. This finds damage and mistakes. The releases are not
-signed, so it does not protect against somebody who can publish in this repository.
+and build inside the image are the same. This finds damage and mistakes.
+
+The project has no [keys for releases](../release/README.md#signatures) yet, so nothing here
+protects against somebody who can publish in this repository. A `sprout` that contains keys
+offers only releases with both signatures of one pair. It checks them after the download and
+again in the folder below, also without a connection.
 
 The files are in `$XDG_CACHE_HOME/portsprout` or `~/.cache/portsprout`, readable only by the
 user, and are checked again when they are used. The folder can be deleted at any time.
@@ -375,5 +379,6 @@ use.
 
 `ureq` asks GitHub (MIT or Apache-2.0). Its connection is encrypted by `rustls` (Apache-2.0,
 ISC or MIT) with `aws-lc-rs` (ISC, Apache-2.0, MIT and BSD-3-Clause), and checked with the
-certificates of Mozilla in `webpki-roots` (CDLA-Permissive-2.0). `serde_json` and `semver` (MIT
+certificates of Mozilla in `webpki-roots` (CDLA-Permissive-2.0). `minisign-verify` checks the
+signatures of releases (MIT). `serde_json` and `semver` (MIT
 or Apache-2.0) read the releases.

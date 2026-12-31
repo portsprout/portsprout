@@ -102,11 +102,17 @@ impl GitHub {
         for v in versions {
             let main = self.body(&asset(v, "release.json"));
             let comma = if text.is_empty() { "" } else { "," };
+            let mut more = String::new();
+            for name in ["release.json.minisig", "release.json.minisig2"] {
+                if self.answers.lock().unwrap().contains_key(&asset(v, name)) {
+                    let _ = write!(more, r#",{{"name":"{name}"}}"#);
+                }
+            }
             let _ = write!(
                 text,
                 r#"{comma}{{"tag_name":"v{v}","draft":false,"prerelease":{},"more":[{{}}],
                 "assets":[{{"name":"other.bin","size":1}},{{"name":"release.json","size":{},
-                "digest":"sha256:{}"}}]}}"#,
+                "digest":"sha256:{}"}}{more}]}}"#,
                 v.contains('-'),
                 main.len(),
                 hash(&main),
@@ -133,7 +139,7 @@ impl GitHub {
             self.answer(&asset(version, &file), Answer::Body(data));
         }
         let main = format!(
-            r#"{{"format":1,"version":"{version}","date":"{date}","notes":"x","images":[{images}]}}"#
+            r#"{{"format":1,"product":"portsprout-air","version":"{version}","date":"{date}","notes":"x","images":[{images}]}}"#
         );
         self.answer(
             &asset(version, "release.json"),

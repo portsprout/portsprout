@@ -17,8 +17,51 @@ to a LAN host, is refused: it belongs to one owner and can hold an address. Only
 store a route, option 8, may be in a release.
 
 Service, version, security version and build are also inside the image, and a program that
-installs one compares them. Nothing is signed. The checksums find damage, but not a file that
-somebody has replaced together with `release.json`.
+installs one compares them. The checksums find damage, but not a file that somebody has
+replaced together with `release.json`.
+
+## Signatures
+
+**Not in use: the project has no keys yet, and [keys.json](keys.json) is empty.** `sprout` then
+offers releases without a signature.
+
+The keys sign the bytes of `release.json`, which has the SHA-256 of every image, bootloader and
+partition table. Two files of [minisign](https://jedisct1.github.io/minisign/) 2 accompany it:
+
+| File | Algorithm |
+| --- | --- |
+| `release.json.minisig` | Ed25519 |
+| `release.json.minisig2` | SLH-DSA-SHA2-128s, which also withstands quantum computers |
+
+Both are required and have to come from the same pair in `keys.json`. A second pair in the file
+is a spare: it replaces the first without a new `sprout` in between.
+
+```json
+[{ "ed25519": "RW…", "slh_dsa": "U0…" }]
+```
+
+The secret keys stay with the maintainer, never in this repository, in a workflow or on a web
+server. After step 4 below, on the maintainer's computer, with the files of the draft in one folder:
+
+```sh
+tools/release/release.py check "$FOLDER"
+minisign -S -s "$KEY_ED25519" -m "$FOLDER/release.json"
+minisign -S -s "$KEY_SLH_DSA" -m "$FOLDER/release.json"
+gh release upload "v$VERSION" "$FOLDER"/release.json.minisig "$FOLDER"/release.json.minisig2
+```
+
+Anyone can check a release without `sprout` and without a connection: `minisign -V -P KEY -m
+release.json`, once with each key, and `shasum -a 256` for the files.
+
+What a signature does not do:
+
+- It says that the holder of the keys signed the file, not that the build is free of faults or
+  came from the tagged source.
+- A first copy of `sprout` brings the keys with it. Who can change this repository can change
+  them for new copies, but not for existing ones.
+- An installed `sprout` learns of a new or withdrawn key only from a newer `sprout`.
+- It does not show that a newer release is being withheld.
+- Boards do not check it. [Signed updates](../../docs/guides/signed-updates.md) are separate.
 
 ## Make a release
 
@@ -52,7 +95,9 @@ tools/release/release.py make --dev /tmp/air-release /tmp/air-builds/tailscale /
 ```
 
 The tests of this program, of `sprout` and of the installer read the same
-[examples](examples): a description, and versions in their order. Change them only together
-with all readers.
+[examples](examples): a description, versions in their order, and signatures of the
+description. Change them only together with all readers. A changed description needs new
+signatures, by two new pairs of keys (`minisign -G -W`, for Ed25519 with `-E`) that are deleted
+afterwards.
 
 `--dev` accepts builds that are not at the tag. Their version ends with `-dev`.

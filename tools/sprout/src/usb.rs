@@ -1,6 +1,7 @@
 //! Boards on USB ports, through espflash and its flasher stub.
 use std::borrow::Cow;
 use std::io;
+use std::thread::sleep;
 use std::time::Duration;
 
 use espflash::command::{Command, CommandType};
@@ -19,6 +20,8 @@ const VENDOR: u16 = 0x303a;
 const PRODUCT: u16 = 0x1001;
 const BAUD: u32 = 115_200;
 const SECURE_BOOT: u32 = 1;
+/// How long a port without reset lines stays closed at least.
+const CLOSED: Duration = Duration::from_millis(200);
 
 pub struct Usb {
     /// Use this port and look for no other.
@@ -60,6 +63,14 @@ impl Usb {
                     _ => Fault::NoAnswer,
                 }
             })
+    }
+
+    /// A simulated board restarts when its port closes. On Linux it does not
+    /// notice this if the port is opened again at once.
+    fn close(&mut self) {
+        if self.flasher.take().is_some() && self.no_reset {
+            sleep(CLOSED);
+        }
     }
 
     /// Runs one operation on the connected board.
@@ -121,7 +132,7 @@ impl Device for Usb {
     }
 
     fn connect(&mut self, port: &Port) -> Result<Chip, Fault> {
-        self.flasher = None;
+        self.close();
         let serial = self.open(port, Duration::from_secs(3))?;
         let info = UsbPortInfo {
             vid: VENDOR,
@@ -229,7 +240,7 @@ impl Device for Usb {
         } else {
             self.with("Restarting the board", |f| f.connection().reset())
         };
-        self.flasher = None;
+        self.close();
         result
     }
 

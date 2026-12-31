@@ -402,6 +402,31 @@ fn a_file_is_subject_to_the_same_rules() {
     installs(&mut f, FILE, BOTH).unwrap();
 }
 
+/// The boards that get an update together, as the page finds them
+fn together(f: &Fleet) -> Vec<String> {
+    let plain = f
+        .cards()
+        .filter(|c| c.update.is_some() && c.left_out.is_none());
+    plain.map(|c| c.device.address.clone()).collect()
+}
+
+/// Whether a board is named as left out, and whether it gets nothing, is the same.
+#[test]
+fn a_board_is_updated_or_left_out() {
+    let list = vec![device("Cabin", CABIN)];
+    let (mut f, _) = Fleet::new(list, vec![release_of(AIR, "0.3.0", NEW)], false);
+    f.news(News::Answer(CABIN.into(), Ok(info("0.1.0", OLD))));
+    let mut check = |all: &[&str], out| {
+        assert_eq!(f.all_ready(), all);
+        assert_eq!(together(&f), all);
+        assert_eq!(f.cards().next().unwrap().left_out.is_some(), out);
+        f.news(News::Releases(as_published(&release_of(AIR, "0.3.0", NEW))));
+    };
+    // The image says that it is a release, and nothing else does.
+    check(&[], true);
+    check(&[CABIN], false);
+}
+
 /// Boards of every kind, and what one key does with them
 #[test]
 fn a_mixed_fleet_is_updated_only_where_it_is_right() {
@@ -450,6 +475,7 @@ fn a_mixed_fleet_is_updated_only_where_it_is_right() {
     assert_eq!(states(&f), want);
     // The one with a route has an update, but not without a question.
     assert_eq!(f.all_ready(), [at(0), at(8)]);
+    assert_eq!(together(&f), f.all_ready());
     let out: Vec<_> = f.cards().map(|c| c.left_out).collect();
     let left: Vec<_> = (0..9).filter(|&i| out[i].is_some()).collect();
     assert_eq!(left, [3, 7]);

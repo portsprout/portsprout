@@ -118,6 +118,10 @@ a board pauses while it is looked at. The installation goes on if the page is cl
 loaded again. A WireGuard file is chosen in the browser. For an installation over USB,
 images and backups are paths on this computer. The page has no private mode.
 
+Before a board is written, the page says what is lost and whether a backup exists. It also
+offers a name for the list on this computer. The name of the board in its VPN is another one
+and does not change.
+
 The last page says that the board is connected only after this computer has an answer from
 it through the tunnel. Until then it shows what the board reported over USB, and what to
 check if the answer does not come.
@@ -163,10 +167,36 @@ name, which the admin console of the tailnet shows.
 | `add-wifi` | Adds a network, or changes the passphrase of a known one. The board uses it from its next start on. `sprout add-wifi < file` reads the name and the passphrase from two lines |
 | `managers` | Shows the list of managers, or replaces it. The new list has to contain this computer |
 | `rename` | Gives a board in the list of this computer another name |
-| `forget` | Removes a board from the list of this computer. The board keeps running |
+| `forget` | Removes a board from the list of this computer. The board keeps running and keeps its access. See [the difference](#remove-or-reset-a-board) |
 
 `add-wifi` and `managers` need firmware that knows them. An older version closes the
 connection, and takes a list of several managers over USB for none.
+
+## Remove or reset a board
+
+These are three different actions:
+
+| Action | How | Effect |
+| --- | --- | --- |
+| Remove from this computer | `sprout forget BOARD` | Only the list of this computer changes. The board keeps running, and keeps its networks, keys and access |
+| Remove its access to the VPN | Tailscale: in the [admin console](https://login.tailscale.com/admin/machines). WireGuard: in the configuration of the peer. `sprout` cannot do it | The board has no connection to the VPN any more. Its keys and Wi-Fi networks stay on it |
+| Factory reset | `sprout reset`, with the board on USB | Erases the Wi-Fi networks, the managers, the tunnel settings, and the identity and keys of both services. The entry at the provider or the peer stays |
+
+The guide for a [lost, stolen or handed over board](../../docs/guides/end-of-use.md) puts
+them in order.
+
+`sprout reset` shows the board and asks for the word `erase`. Anything else changes
+nothing. `--yes` is for scripts and does not ask. `--port` and `--no-reset` work as in the
+guide. Afterwards it says what remains to be done at the provider or the peer, and
+offers to remove the board from the list.
+
+It erases the settings area of the flash and checks that the area reads as empty. For
+this the program on the board does not have to start, and its version does not matter. The
+installed program stays, and the board starts as a new one. After an interruption, run it
+again. A board with another program is refused, as is one with secure boot or flash
+encryption.
+
+There is no factory reset over the network.
 
 ## WireGuard
 
@@ -251,6 +281,9 @@ simulated boards and a list of its own. `tests/qemu.rs` describes the tests with
 
 `python3 -m unittest discover tests/browser` opens the page in headless Chrome after
 `cargo build --examples`. Other browsers and real boards were not tried with it.
+
+`sprout reset` was tried with simulated boards and, for both services, in the emulator, not
+on a real board.
 
 `sprout devices` updated a series of one real and one simulated board, with a third one
 that did not answer.

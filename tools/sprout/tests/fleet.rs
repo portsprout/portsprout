@@ -160,6 +160,20 @@ fn names_are_unique_and_short() {
     }
     store::rename(&mut list, HOME, "HOME").unwrap();
     assert_eq!(list[0].name, "HOME");
+
+    // The guide does not ask again when another board has the name.
+    let long = "x".repeat(24);
+    for (name, given) in [
+        (" Office ", "Office"),
+        ("home", "home"),
+        ("cabin", "cabin 2"),
+        (&long, &long),
+    ] {
+        store::call(&mut list, HOME, name);
+        assert_eq!(list[0].name, given);
+    }
+    store::call(&mut list, CABIN, &long);
+    assert_eq!(list[1].name, format!("{} 2", "x".repeat(22)));
 }
 
 #[test]

@@ -5,7 +5,7 @@ mod guide;
 mod web;
 
 use std::ffi::OsStr;
-use std::io::{self, IsTerminal, Write, stdout};
+use std::io::{self, BufRead, IsTerminal, Write, stdin, stdout};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::Arc;
@@ -21,9 +21,11 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use sprout::app::Key;
+use sprout::reset;
 use sprout::secret::Secret;
 use sprout::store::Store;
 use sprout::ui::{self, Palette, Theme};
+use sprout::usb::Usb;
 use sprout::wireguard::base64;
 
 const HELP: &str = "\
@@ -32,6 +34,7 @@ Sets up Portsprout boards over USB and manages them over the network.
 Usage: sprout [--port PATH [--no-reset]] [--private] [--light | --dark]
        sprout devices [--private] [--light | --dark]
        sprout web [--port PATH [--no-reset]] [--no-browser]
+       sprout reset [--port PATH [--no-reset]] [--yes]
        sprout COMMAND [BOARD] ...
 
 Without a command sprout guides through the installation over USB:
@@ -51,6 +54,10 @@ update is ready, and updates them. If the output is not a terminal it prints the
 sprout web shows the guide and the list as a page in the browser of this computer. No
 other computer can open the page. --no-browser only prints where it is.
 
+sprout reset erases the Wi-Fi networks, the managers, the tunnel settings and the keys of
+the VPN from a board on USB. The installed program stays. It asks before it erases,
+unless --yes is given. It does not remove the board from the VPN or from the list.
+
 Commands for a board that runs. BOARD is its name in this list, its tunnel address or
 its name in the tailnet, by default portsprout-air. update, add-wifi and managers need
 a computer that may manage the board:
@@ -65,7 +72,8 @@ a computer that may manage the board:
   managers [BOARD [ADDRESS...]]    Show or replace the list of computers that may
                                    manage the board
   rename BOARD NAME                Give a board in the list another name
-  forget BOARD                     Remove a board from the list";
+  forget BOARD                     Remove a board from this list only. The board
+                                   keeps running and keeps its access to the VPN";
 
 struct Options {
     port: Option<String>,
@@ -75,6 +83,8 @@ struct Options {
     devices: bool,
     web: bool,
     no_browser: bool,
+    reset: bool,
+    yes: bool,
     command: Option<Remote>,
 }
 
@@ -89,12 +99,16 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)
         devices: false,
         web: false,
         no_browser: false,
+        reset: false,
+        yes: false,
         command: None,
     };
     if args.next_if(|a| a == "devices").is_some() {
         o.devices = true;
     } else if args.next_if(|a| a == "web").is_some() {
         o.web = true;
+    } else if args.next_if(|a| a == "reset").is_some() {
+        o.reset = true;
     } else if let Some(name) = args.next_if(|a| !a.starts_with('-')) {
         let unknown = || (format!("Unknown command {name}. See sprout --help."), true);
         let command = Remote::parse(&name, args).ok_or_else(unknown)?;
@@ -109,9 +123,10 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)
             }
             "--no-reset" if !o.devices => o.no_reset = true,
             "--no-browser" if o.web => o.no_browser = true,
-            "--private" if !o.web => o.private = true,
-            "--light" if !o.web => o.light = Some(true),
-            "--dark" if !o.web => o.light = Some(false),
+            "--yes" if o.reset => o.yes = true,
+            "--private" if !o.web && !o.reset => o.private = true,
+            "--light" if !o.web && !o.reset => o.light = Some(true),
+            "--dark" if !o.web && !o.reset => o.light = Some(false),
             "--help" | "-h" => return Err((HELP.into(), false)),
             "--version" => return Err((format!("sprout {}", env!("CARGO_PKG_VERSION")), false)),
             _ => return Err((format!("Unknown option {arg}. See sprout --help."), true)),
@@ -155,6 +170,15 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if options.reset {
+        return match factory_reset(options, &store) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(text) => {
+                eprintln!("{text}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if !stdout().is_terminal() && options.devices {
         return match devices::print(&store) {
             Ok(()) => ExitCode::SUCCESS,
@@ -208,6 +232,16 @@ fn main() -> ExitCode {
     let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
     end(result)
+}
+
+fn factory_reset(options: Options, store: &Store) -> Result<(), String> {
+    let mut input = stdin().lock();
+    if !options.yes && !input.is_terminal() {
+        return Err("Without a terminal, sprout reset needs --yes.".into());
+    }
+    let mut usb = Usb::new(options.port, options.no_reset);
+    let answers = (!options.yes).then_some(&mut input as &mut dyn BufRead);
+    reset::run(&mut usb, store, answers, &mut stdout())
 }
 
 fn end(result: io::Result<()>) -> ExitCode {
@@ -324,6 +358,10 @@ mod tests {
         assert!(parse(&["--port"]).is_err_and(|e| e.1));
         assert!(parse(&["--no-reset"]).is_err_and(|e| e.1));
         assert!(parse(&["--help"]).is_err_and(|e| !e.1));
+        assert!(parse(&["--yes"]).is_err_and(|e| e.1));
+        assert!(parse(&["reset", "cabin"]).is_err_and(|e| e.1));
+        assert!(parse(&["reset"]).is_ok_and(|o| o.reset && !o.yes));
+        assert!(parse(&["reset", "--yes"]).is_ok_and(|o| o.reset && o.yes));
         let o = parse(&["--port", "/dev/example", "--no-reset"])
             .ok()
             .unwrap();

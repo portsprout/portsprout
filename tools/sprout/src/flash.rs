@@ -129,6 +129,18 @@ impl Table {
         sound.then_some(layout)
     }
 
+    /// The settings of any layout, also of one that this tool cannot write.
+    fn settings(&self) -> Option<Range<u32>> {
+        let settings = self.data(2)?;
+        let sound = !settings.is_empty()
+            && settings.start >= TABLE_OFFSET + SECTOR
+            && settings.end <= HEAD
+            && settings.start % SECTOR == 0
+            && settings.end % SECTOR == 0;
+        let shared = self.0.iter().filter(|p| overlap(&p.range(), &settings));
+        (sound && shared.count() == 1).then_some(settings)
+    }
+
     /// The application partition the bootloader starts.
     pub fn starts(&self, head: &[u8]) -> Option<Range<u32>> {
         let mut slots: Vec<_> = self
@@ -469,8 +481,7 @@ impl Board {
     }
 
     /// The settings, and the services that have keys in them.
-    fn stored(&self, layout: &Layout) -> (Settings, Vec<&'static Service>) {
-        let r = &layout.settings;
+    fn stored(&self, r: &Range<u32>) -> (Settings, Vec<&'static Service>) {
         let store = self
             .head
             .bytes()
@@ -485,10 +496,18 @@ impl Board {
 
     /// The contents of the settings area of `layout`.
     pub fn settings(&self, layout: &Layout) -> Settings {
-        self.stored(layout).0
+        self.stored(&layout.settings).0
     }
 
-    fn service(&self) -> Option<&'static Service> {
+    /// The settings area in the layout of the board, what it contains and the services
+    /// that have keys in it.
+    pub fn own_settings(&self) -> Option<(Range<u32>, Settings, Vec<&'static Service>)> {
+        let area = Table::parse(table_bytes(self.head.bytes()))?.settings()?;
+        let (settings, keys) = self.stored(&area);
+        Some((area, settings, keys))
+    }
+
+    pub fn service(&self) -> Option<&'static Service> {
         match self.program {
             Program::Portsprout { service, .. } => Some(service),
             _ => None,
@@ -499,7 +518,7 @@ impl Board {
     /// identity of one service, and `wanted` would find a network without its own
     /// configuration.
     pub fn other_service(&self, layout: &Layout, wanted: &Service) -> Option<&'static Service> {
-        let (settings, keys) = self.stored(layout);
+        let (settings, keys) = self.stored(&layout.settings);
         let network = matches!(settings, Settings::Portsprout(Some(_)));
         match self.service() {
             Some(runs) if runs != wanted => {
@@ -515,7 +534,7 @@ impl Board {
 
     /// The settings contain keys of a service.
     pub fn holds_keys(&self, layout: &Layout) -> bool {
-        !self.stored(layout).1.is_empty()
+        !self.stored(&layout.settings).1.is_empty()
     }
 
     pub fn is_blank(&self) -> bool {

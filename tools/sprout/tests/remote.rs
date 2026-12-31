@@ -172,7 +172,9 @@ fn commands_note_the_board() {
     );
     let line = format!("Cabin\t{address}\tTailscale\t01010101\tanswers\t\n");
     assert_eq!(run(&["devices"]), (true, line));
-    assert!(run(&["forget", "Cabin"]).0);
+    let (forgotten, text) = run(&["forget", "Cabin"]);
+    assert!(forgotten && text.contains("keeps its\naccess to the VPN"));
+    assert!(text.contains("Tailscale: remove") && !text.contains("WireGuard"));
     assert!(!run(&["forget", "Cabin"]).0);
     assert_eq!(run(&["devices"]), (true, String::new()));
     std::fs::remove_dir_all(folder).unwrap();

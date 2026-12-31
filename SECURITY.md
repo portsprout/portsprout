@@ -40,10 +40,15 @@ This image has not run on hardware.
 
 ## Known limitations
 
-- The node key, and Wi-Fi credentials when stored, are unencrypted in flash.
-  Physical access exposes them. Remove a lost board from the tailnet or the WireGuard
-  peer, and change the Wi-Fi passphrase and the preshared key.
-- Secure boot and flash encryption are not enabled.
+- The keys of the board, the preshared key and the Wi-Fi credentials are unencrypted in
+  flash. Whoever has the board in hand can read them within seconds over USB. See
+  [lost, stolen or handed over](docs/guides/end-of-use.md) for what else can be read, and
+  what to do.
+- Secure boot and flash encryption are not enabled. Whoever has the board can also
+  replace its program.
+- A factory reset erases the settings area of the flash and checks that it reads as
+  empty. It is not known to resist an examination of the chip in a laboratory. It does
+  not change backups on a computer.
 - Whoever controls a manager can replace the firmware, add Wi-Fi networks and change the
   list of managers. A manager is known by its tailnet address, which an administrator of
   the tailnet can give to another node.

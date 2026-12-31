@@ -7,8 +7,11 @@ pub const MAX: usize = 4;
 pub const MAX_LEN: usize = 4 * MAX;
 
 const AREA: &CStr = c"air";
-/// Without the first one, which versions that knew only one store by itself.
-const OTHERS: &CStr = c"managers";
+/// The whole list in one value, so that a loss of power leaves the old or the new one.
+const LIST: &CStr = c"managers";
+/// Comes before the addresses. Earlier versions stored all but the first one here,
+/// without this byte.
+const WHOLE: u8 = 1;
 
 /// The first one is the reserved peer. 0 marks an empty place.
 pub type Managers = [u32; MAX];
@@ -38,19 +41,25 @@ pub fn to_bytes(list: &Managers) -> [u8; MAX_LEN] {
     out
 }
 
-/// The stored list, from its first address and what is stored beside it.
+/// The stored list. `first` is its first address, which is also stored by itself.
 pub fn stored(first: u32, store: &impl Store) -> Managers {
-    let mut buf = [0; MAX_LEN];
+    let mut buf = [0; 4 + 1 + MAX_LEN];
     buf[..4].copy_from_slice(&first.to_be_bytes());
-    let n = store.get(AREA, OTHERS, &mut buf[4..]).unwrap_or(0);
-    match parse(&buf[..4 + n]) {
-        Some(list) if n <= MAX_LEN - 4 => list,
-        _ => [first, 0, 0, 0],
+    let n = store.get(AREA, LIST, &mut buf[4..]).unwrap_or(0);
+    match buf[4..4 + n].split_first() {
+        Some((&WHOLE, list)) if list.len() % 4 == 0 => parse(list),
+        _ => parse(&buf[..4 + n]),
     }
+    .unwrap_or([first, 0, 0, 0])
 }
 
 pub fn store(list: &Managers, store: &mut impl Store) -> bool {
     let count = list.iter().take_while(|&&a| a != 0).count();
-    // This also removes the others.
-    store.reserve(list[0]) && (count < 2 || store.put(AREA, OTHERS, &to_bytes(list)[4..4 * count]))
+    let mut value = [WHOLE; 1 + MAX_LEN];
+    value[1..].copy_from_slice(&to_bytes(list));
+    let ok = store.put(AREA, LIST, &value[..1 + 4 * count]);
+    if ok {
+        store.reserve(list[0]);
+    }
+    ok
 }

@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use http::{Guard, Request, Response, refusal};
-use sprout::app::{Sign, WEAK, image_error};
+use sprout::app::{Listed, Sign, WEAK, image_error};
 use sprout::files;
 use sprout::flash::Release;
 use sprout::fleet::{Card, Choice, Effect, Fleet, Mark, News, span};
@@ -380,21 +380,25 @@ impl State {
         devices::carry_out(effects, &mut self.fleet, &self.store, &self.sender);
     }
 
-    /// Whether this computer reaches the board that the guide has set up.
-    fn reached(&self) -> Option<bool> {
+    /// What the list knows about the board that the guide has set up
+    fn listed(&self) -> Option<Listed> {
         let address = self.guide.as_ref()?.noted.as_ref()?;
         let card = self.fleet.cards().find(|c| c.device.address == *address)?;
-        match card.line.sign {
-            Mark::Quiet => None,
-            Mark::Of(Sign::Failed) => Some(false),
-            _ => Some(true),
-        }
+        Some(Listed {
+            name: card.device.name.clone(),
+            address: address.clone(),
+            reached: match card.line.sign {
+                Mark::Quiet => None,
+                Mark::Of(Sign::Failed) => Some(false),
+                _ => Some(true),
+            },
+        })
     }
 
     fn json(&self) -> Json {
         let setup = self.guide.as_ref().map(|guide| {
             Json::Object(vec![
-                ("page", guide.app.page(self.reached()).into()),
+                ("page", guide.app.page(self.listed().as_ref()).into()),
                 ("busy", guide.app.is_busy().into()),
             ])
         });

@@ -561,14 +561,19 @@ fn a_new_board_is_set_up() {
     assert!(web.state().contains("Entered already"));
     web.say("wifi", "next", r#","passphrase":"","managers":"""#);
     assert!(web.state().contains("Ready to install."));
-    web.say("review", "next", "");
+    web.say("review", "next", r#","label":"-x""#);
+    assert!(
+        web.state()
+            .contains("A name starts with a letter or a digit.")
+    );
+    web.say("review", "next", r#","label":" Living room ""#);
     web.until("The board cannot join example-wifi.");
     web.say("refused", "retry", r#","passphrase":"not a secret""#);
     let state = web.until("Sign in to Tailscale.");
     assert!(state.contains(r#""link":"https://login.example.com/a/1f2e3d4c5b6a""#));
     let state = web.until("Not reachable yet.");
     assert!(state.contains("Signed in") && state.contains("Open Tailscale on this computer"));
-    assert!(state.contains(r#""address":"127.0.0.1","name":"A""#));
+    assert!(state.contains(r#""address":"127.0.0.1","name":"Living room""#));
     assert!(!state.contains("You’re connected."));
     // The next answer changes it.
     air.lock().unwrap().silent = false;
@@ -615,7 +620,8 @@ fn a_board_changes_to_wireguard_after_a_backup() {
     let copy = web.folder.join("backup.bin");
     let path = format!(r#","path":"{}""#, copy.display());
     web.say("backup file", "next", &path);
-    let state = web.until("Ready to install.");
+    let state = web.until("Replace what is on the board?");
+    assert!(state.contains("Your backup can bring it back."));
     assert!(state.contains("198.51.100.2 to vpn.example.com"));
     assert!(fs::read(&copy).unwrap() == flash);
     web.say("review", "next", "");

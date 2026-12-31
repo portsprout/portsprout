@@ -487,6 +487,7 @@ fn an_older_version_needs_a_clear_request() {
     assert!(state.contains(r#""word":"On the board""#));
 }
 
+#[cfg(feature = "online")]
 #[test]
 fn a_failed_update_ends_the_series() {
     let board = |breaks| Board {
@@ -679,6 +680,7 @@ fn a_board_that_is_written_is_not_left_alone() {
 }
 
 /// From GitHub to the board, there and back
+#[cfg(feature = "online")]
 #[test]
 fn a_published_version_is_installed() {
     let github = GitHub::start();

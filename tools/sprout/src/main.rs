@@ -21,7 +21,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use sprout::app::Key;
-use sprout::github::Releases;
+use sprout::github::{ONLINE, Releases};
 use sprout::reset;
 use sprout::secret::Secret;
 use sprout::store::Store;
@@ -79,7 +79,8 @@ a computer that may manage the board:
                                    keeps running and keeps its access to the VPN
 
 sprout asks GitHub for the published versions with versions, update, devices and web. With
---offline, anywhere on the command line, it uses what is on this computer.";
+--offline, anywhere on the command line, it uses what is on this computer. A sprout that was
+built without the feature online always does.";
 
 struct Options {
     port: Option<String>,
@@ -138,7 +139,15 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)
             "--light" if !o.web && !o.reset => o.light = Some(true),
             "--dark" if !o.web && !o.reset => o.light = Some(false),
             "--help" | "-h" => return Err((HELP.into(), false)),
-            "--version" => return Err((format!("sprout {}", env!("CARGO_PKG_VERSION")), false)),
+            "--version" => {
+                let more = if ONLINE {
+                    ""
+                } else {
+                    ", without access to GitHub"
+                };
+                let text = format!("sprout {}{more}", env!("CARGO_PKG_VERSION"));
+                return Err((text, false));
+            }
             _ => return Err((format!("Unknown option {arg}. See sprout --help."), true)),
         }
     }

@@ -82,6 +82,10 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+          # Without network access: no TLS library, and everything else works.
+          if cargo tree --locked --no-default-features -e normal | grep -E 'ureq|rustls|aws-lc'; then exit 1; fi
+          cargo clippy --locked --no-default-features --all-targets -- -D warnings
+          cargo test --locked --no-default-features
           cargo build --locked --examples
           CHROME=google-chrome python3 -m unittest discover tests/browser
         working-directory: tools/sprout

@@ -22,7 +22,8 @@ The guide installs images that were built on this computer. Build
 cargo run --release
 ```
 
-It runs on macOS and Linux. The build needs a C compiler. On Linux the user needs access to the serial port, often
+It runs on macOS and Linux. The build needs a C compiler for the TLS library, unless it is
+[without network access](#without-network-access). On Linux the user needs access to the serial port, often
 through the group `dialout` or `uucp`.
 
 | Option | Effect |
@@ -138,6 +139,18 @@ signed, so it does not protect against somebody who can publish in this reposito
 
 The files are in `$XDG_CACHE_HOME/portsprout` or `~/.cache/portsprout`, readable only by the
 user, and are checked again when they are used. The folder can be deleted at any time.
+
+### Without network access
+
+```sh
+cargo build --release --no-default-features
+```
+
+This `sprout` has no TLS library and cannot ask GitHub. It uses versions that another one has
+left in the folder above, builds in the `firmware` directories and files, and does everything
+else as before. `sprout --version` says which kind it is.
+
+Measured with Rust 1.101 for macOS on arm64: 4.4 MB with network access, 2.8 MB without.
 
 ## The page in the browser
 

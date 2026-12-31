@@ -1,0 +1,7 @@
+# Credential storage on ESP-IDF's simulated flash:
+#   idf.py -C test/storage -B "$BUILD" --preview set-target linux build
+#   "$BUILD/storage_test.elf"
+cmake_minimum_required(VERSION 3.22)
+include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+set(COMPONENTS main)
+project(storage_test)

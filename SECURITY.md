@@ -18,6 +18,7 @@ Never send credentials, keys or unredacted captures.
 | Control connection, relay, path discovery and node identity | Classical cryptography |
 | Access control | The packet filter of the tailnet. A filter that cannot be read denies new inbound traffic. |
 | Routes and exit node | Neither is advertised |
+| Test service | Accepts connections from the tunnel only, one at a time |
 | Updates | Accepted from one reserved peer only. The image hash is checked. Images are not signed. |
 | Failed update | The previous version returns if the reserved peer cannot reach the new one within ten minutes |
 
@@ -27,8 +28,13 @@ Never send credentials, keys or unredacted captures.
   Physical access exposes them. Remove a lost board from the tailnet and change
   the Wi-Fi passphrase.
 - Secure boot and flash encryption are not enabled.
-- Whoever controls the reserved peer can replace the firmware.
-- The refusal of updates from other peers has not been tested on hardware.
+- Whoever controls the reserved peer can replace the firmware. The peer is known by
+  its tailnet address, which an administrator of the tailnet can give to another
+  node.
+- The version of an update is not checked, so an older one with known defects can be
+  installed again.
+- The refusal of updates from other peers and of connections from the local network
+  is tested on a computer, not on hardware.
 - The ML-KEM implementation and the changes to MicroLink are not audited.
 
 ## Dependencies

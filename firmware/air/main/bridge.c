@@ -13,14 +13,34 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "listen.h"
 #include "lwip/dns.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
-#include "lwip/sockets.h"
 #include "lwip/tcpip.h"
 #include "microlink.h"
-#include "nvs.h"
 #include "nvs_flash.h"
+#include "storage.h"
+
+// A build directory keeps its old configuration when the defaults change.
+#ifdef CONFIG_ML_OTA_ROLLBACK
+#error "MicroLink would keep an update that the reserved peer cannot reach: turn off ML_OTA_ROLLBACK"
+#endif
+#ifndef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+#error "An update that does not work would stay: turn on BOOTLOADER_APP_ROLLBACK_ENABLE"
+#endif
+#ifndef CONFIG_ML_PACKET_FILTER_ENFORCE
+#error "The access rules of the tailnet would not apply: choose ML_PACKET_FILTER_ENFORCE"
+#endif
+#ifndef CONFIG_ML_DERP_VERIFY_CERT
+#error "Any relay would be trusted: turn on ML_DERP_VERIFY_CERT"
+#endif
+#ifndef CONFIG_LWIP_NETIF_LOOPBACK
+#error "The tunnel is interface 0. Without loopback Wi-Fi could be 0 too and reach the service: turn on LWIP_NETIF_LOOPBACK"
+#endif
+#ifdef CONFIG_ML_ENABLE_CONFIG_HTTPD
+#error "The configuration server stores and serves credentials: turn off ML_ENABLE_CONFIG_HTTPD"
+#endif
 
 #define CHECK(x) do { if (!(x)) return false; } while (0)
 #define OK(x) CHECK((x) == ESP_OK)
@@ -36,7 +56,6 @@ static volatile bool got_ip;
 static bool have_network;
 static microlink_t *ml;
 static struct netif usb_if;
-static uint32_t reserved_peer;
 
 int air_usb_read(uint8_t *buf, size_t len, uint32_t ms) {
     return usb_serial_jtag_read_bytes(buf, len, pdMS_TO_TICKS(ms));
@@ -103,43 +122,14 @@ int air_rssi(void) { // 0 when not associated
     return got_ip && esp_wifi_sta_get_rssi(&rssi) == ESP_OK ? rssi : 0;
 }
 
-// Optional start without USB. The passphrase is then stored unencrypted in
-// flash, like the node key.
-size_t air_saved(uint8_t *buf, size_t len, uint32_t *peer) {
-    nvs_handle_t nvs;
-    if (nvs_open("air", NVS_READONLY, &nvs) != ESP_OK) return 0;
-    if (nvs_get_blob(nvs, "wifi", buf, &len) != ESP_OK || nvs_get_u32(nvs, "peer", peer) != ESP_OK) len = 0;
-    nvs_close(nvs);
-    return len;
-}
-bool air_save(const uint8_t *buf, size_t len, uint32_t peer) {
-    nvs_handle_t nvs;
-    OK(nvs_open("air", NVS_READWRITE, &nvs));
-    bool ok = nvs_set_blob(nvs, "wifi", buf, len) == ESP_OK && nvs_set_u32(nvs, "peer", peer) == ESP_OK &&
-              nvs_commit(nvs) == ESP_OK;
-    nvs_close(nvs);
-    return ok;
-}
 void air_forget(void) {
-    nvs_handle_t nvs;
-    if (nvs_open("air", NVS_READWRITE, &nvs) == ESP_OK) {
-        nvs_erase_all(nvs);
-        nvs_commit(nvs);
-        nvs_close(nvs);
-    }
+    air_erase();
     esp_restart();
 }
 
-// Updates. WireGuard authenticates the source address of every tunnel packet,
-// and only the reserved peer may write.
+// Updates. Only the reserved peer may write.
 static esp_ota_handle_t ota;
 static const esp_partition_t *ota_slot;
-bool air_from_reserved_peer(int fd) {
-    struct sockaddr_in from;
-    socklen_t len = sizeof from;
-    return reserved_peer && getpeername(fd, (struct sockaddr *)&from, &len) == 0 &&
-           from.sin_family == AF_INET && ntohl(from.sin_addr.s_addr) == reserved_peer;
-}
 bool air_ota_begin(uint32_t size) {
     ota_slot = esp_ota_get_next_update_partition(NULL);
     CHECK(ota_slot && size && size <= ota_slot->size);
@@ -214,7 +204,7 @@ void air_uplink_input(const uint8_t *packet, size_t len) {
 }
 
 bool air_ts_start(uint32_t priority_peer) {
-    reserved_peer = priority_peer;
+    air_reserve(priority_peer);
     // No auth key: the control server answers with a login link.
     microlink_config_t config = {
         .device_name = "portsprout-air",
@@ -234,19 +224,6 @@ size_t air_ts_url(char *buf, size_t len) {
     return microlink_get_auth_url(ml, buf, len) == ESP_OK ? strnlen(buf, len) : 0;
 }
 
-int air_listen(uint32_t ip, uint16_t port) {
-    struct sockaddr_in local = {
-        .sin_family = AF_INET, .sin_port = htons(port), .sin_addr.s_addr = htonl(ip)};
-    struct timeval wait = {.tv_sec = 5};
-    int fd = socket(AF_INET, SOCK_STREAM, 0);
-    if (fd < 0) return -1;
-    if (bind(fd, (struct sockaddr *)&local, sizeof local) || listen(fd, 1) ||
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait)) {
-        close(fd);
-        return -1;
-    }
-    return fd;
-}
 static void server_task(void *arg) { air_server(); }
 void air_spawn_server(void) { xTaskCreate(server_task, "service", 4096, NULL, 4, NULL); }
 

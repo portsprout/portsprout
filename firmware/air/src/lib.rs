@@ -7,6 +7,7 @@ mod device;
 // Exports the C interface that MicroLink calls.
 use pq_handshake as _;
 
+mod serve;
 mod slip;
 #[cfg(test)]
 mod tests;

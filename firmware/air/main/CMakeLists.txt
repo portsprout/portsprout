@@ -1,4 +1,4 @@
-idf_component_register(SRCS "bridge.c"
+idf_component_register(SRCS "bridge.c" "listen.c" "storage.c"
     PRIV_REQUIRES microlink esp_driver_usb_serial_jtag esp_wifi esp_netif esp_event esp_timer lwip nvs_flash app_update esp_app_format
         esp_eth) # only because CONFIG_ESP_NETIF_BRIDGE_EN compiles against it
 if(NOT IDF_TARGET STREQUAL "esp32c3")

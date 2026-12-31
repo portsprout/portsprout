@@ -8,6 +8,8 @@ const ICONS = {
   wait: 'M12 3A9 9 0 1 1 3 12M12 7V12L15 14',
   ready: 'M12 20V5M6 11 12 5 18 11',
   next: 'M9 5 16 12 9 19',
+  back: 'M15 5 8 12 15 19',
+  copy: 'M9 9H20V20H9ZM5 15H4V4H15V5',
 };
 
 export function el(name, attributes, ...children) {
@@ -21,7 +23,7 @@ export function el(name, attributes, ...children) {
       made.setAttribute(key, value);
     }
   }
-  made.append(...children.flat().filter((c) => c !== undefined && c !== null && c !== false));
+  made.append(...children.flat(2).filter((c) => c !== undefined && c !== null && c !== false));
   return made;
 }
 
@@ -42,11 +44,22 @@ export function sign(name, text, note) {
   return el('span.sign', null, icon(name), el('span', null, text, note && el('small', null, note)));
 }
 
-/** `item`: a label, a value and what goes with it. */
-function fact(item) {
+/** Copies a text that stands before it, and says so for a moment. */
+function copying(text, { press, copied }) {
+  const done = copied === text;
+  const action = { copy: text, beside: true };
+  return el('span.copying', null,
+    el('button', { type: 'button', 'aria-label': `Copy ${text}`, press: () => press(action) },
+      icon(done ? 'ok' : 'copy')),
+    el('span', { role: 'status' }, done && 'Copied'));
+}
+
+/** `item`: a label, a value and what goes with it. `copy`: the text for a button. */
+function fact(item, how) {
+  const button = item.copy && copying(item.copy, how);
   const value = item.sign
-    ? sign(item.sign, item.value, item.note)
-    : [item.code ? el('code', null, item.value) : item.value];
+    ? sign(item.sign, item.value, item.note && [item.note, button])
+    : [item.code ? el('code', null, item.value) : item.value, button];
   return el('div', null, el('dt', null, item.name), el('dd', null, value));
 }
 
@@ -100,9 +113,9 @@ function visibility(id) {
   return made;
 }
 
-function more(item) {
+function more(item, how) {
   return el('details', { open: item.open }, el('summary', null, icon('next'), item.title),
-    el('div', null, items(item.body)));
+    el('div', null, items(item.body, how)));
 }
 
 const KINDS = {
@@ -120,15 +133,15 @@ const KINDS = {
   node: (i) => i.node,
 };
 
-/** Facts and choices that follow each other form one list. */
-function items(list, firmware = false) {
+/** Facts and choices that follow each other form one list. `how`: see `render`. */
+function items(list, how, firmware = false) {
   const out = [];
   let open = null;
   const choices = list.filter((i) => i.kind === 'choice');
   for (const item of list) {
     const row = item.kind === 'fact' ? 'DL' : item.kind === 'choice' ? 'FIELDSET' : null;
     if (!row) {
-      out.push(KINDS[item.kind](item));
+      out.push(KINDS[item.kind](item, how));
       open = null;
       continue;
     }
@@ -137,7 +150,7 @@ function items(list, firmware = false) {
       out.push(open);
     }
     if (row === 'DL') {
-      open.append(fact(item));
+      open.append(fact(item, how));
       continue;
     }
     const option = choice(item, choices.indexOf(item));
@@ -165,19 +178,22 @@ function button(action, press, busy) {
   return el(`button.${name}`, { type: 'button', disabled: busy, press: () => press(action) }, label);
 }
 
-/** `press`: what an action does. `busy`: an action goes on. */
+/** `press`: what an action does. `busy`: an action goes on. `page.copied`: the text that
+ * was copied a moment ago. */
 export function render(page, press, busy) {
   const actions = page.actions ?? [];
-  const body = items(page.body ?? [], page.id === 'firmware');
+  const how = { press, copied: page.copied };
+  const body = items(page.body ?? [], how, page.id === 'firmware');
   return el(`div${page.wide ? '.wide' : ''}`, null,
     page.step && steps(page.step),
+    page.back && el('a.up', { href: `#${page.back.go}` }, icon('back'), page.back.label),
     el('h1', { tabindex: -1 }, page.title),
     // A word joiner keeps the two parts on one line.
     // Read aloud when it changes while the page stays.
     page.text && el('p.lead', { 'aria-live': 'polite' }, page.text.replaceAll('Wi-Fi', 'Wi-\u2060Fi')),
     body.length > 0 && el('div.body', null, body),
     actions.length > 0 && el('div.actions', null, actions.map((a) => button(a, press, busy))),
-    (page.more ?? []).map(more));
+    (page.more ?? []).map((item) => more(item, how)));
 }
 
 function steps(current) {

@@ -4,6 +4,7 @@ import { INTRO, setupPage } from './setup.js';
 import { el, sign } from './view.js';
 
 export const pathOf = (board, page = '') => `/board/${encodeURIComponent(board.address)}${page}`;
+const LIST = { label: 'Your boards', go: '/' };
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 
 const OPEN = 'cable=on board=on wifi=on net=on vpn=on you=on';
@@ -81,7 +82,7 @@ function one({ notice, busy }, board) {
       body.push({ kind: 'fact', name: 'Wi-Fi', sign: board.weak ? 'warn' : 'ok', value: 'Connected', note: `Signal ${board.signal}${weak}` });
     }
     const known = uptime === null ? { value: board.address } : { sign: 'ok', value: 'Connected', note: board.address };
-    body.push({ kind: 'fact', name: board.service || 'Address', ...known });
+    body.push({ kind: 'fact', name: board.service || 'Address', copy: board.address, ...known });
     if (board.build) {
       const note = board.ready ? `Build ${board.ready} on this computer can replace it.` : undefined;
       body.push({ kind: 'fact', name: 'Software', sign: board.ready ? 'ready' : undefined, value: `Build ${board.build}`, note });
@@ -103,6 +104,7 @@ function one({ notice, busy }, board) {
   if (board.updating) text = 'It is offline for about half a minute when it restarts.';
   return {
     key: `board ${board.address} ${board.updating}`,
+    back: LIST,
     title: title(board),
     text,
     body,
@@ -199,6 +201,8 @@ export function pageFor(path, state, extra) {
   if (page === 'update' && board.ready && !state.busy) return update(board);
   if (page === 'rename') return rename(board);
   if (page === 'forget' && !board.updating) return forget(board);
-  if (page === 'advanced') return { ...advanced(state, board, pathOf(board), tab, extra), way: wayOf(board) };
+  if (page === 'advanced') {
+    return { ...advanced(state, board, pathOf(board), tab, extra), back: LIST, way: wayOf(board) };
+  }
   return one(state, board);
 }

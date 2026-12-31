@@ -69,7 +69,7 @@ tailnet. Afterwards the board starts from any USB power supply.
 | --- | --- |
 | Without `-save` | Credentials stay in memory and are needed after each restart |
 | Without `-wifi` | Internet access through the computer's USB port, for development |
-| `-forget` | Erases stored credentials and restarts the board |
+| `-erase-settings` | Erases the Wi-Fi networks and the managers, and restarts the board. The Tailscale node identity stays. A [factory reset](#factory-reset) erases it as well |
 | `-status 1s` | Shows the state and signal strength every second |
 
 ## Operate and update
@@ -166,7 +166,7 @@ of the board as allowed address. The board then reports `state=connected`. Delet
 `tunnel.conf` afterwards.
 
 `airctl -board` and `-update` work as above, with
-`build-wireguard/portsprout_air_wireguard.bin`. `-forget` also erases the private key.
+`build-wireguard/portsprout_air_wireguard.bin`. `-erase-settings` also erases the private key.
 
 ## Change the service
 

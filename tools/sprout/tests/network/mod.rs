@@ -29,6 +29,105 @@ pub struct Board {
     pub breaks: Option<usize>,
     pub network: Vec<u8>,
     pub managers: Vec<u8>,
+    /// `None`: an early board, which does not know the question
+    pub route: Option<Route>,
+}
+
+/// The route of a board, as `firmware/air/src/route.rs` keeps it
+#[derive(Clone)]
+pub struct Route {
+    /// From the generation on, without it an empty one
+    pub record: Vec<u8>,
+    /// Name and hardware address of the router of the network that the board is on
+    pub here: (Vec<u8>, [u8; 6]),
+    /// The state of an open route: 8 control server silent, 9 not approved, 10 open
+    pub open: u8,
+    pub counters: Vec<u32>,
+    /// Seconds since the host answered
+    pub answered: u32,
+    /// The address since the start
+    pub host: [u8; 4],
+    pub stores: bool,
+    /// The rule that the board finds broken at the next change
+    pub refuses: u8,
+}
+
+impl Route {
+    #[allow(dead_code)] // not every test shares something
+    pub fn new() -> Self {
+        Self {
+            record: vec![0; 4],
+            here: (b"example-wifi".to_vec(), [2, 0, 0, 0, 0, 1]),
+            open: 10,
+            counters: vec![0; 14],
+            answered: u32::MAX,
+            host: [0; 4],
+            stores: true,
+            refuses: 0,
+        }
+    }
+
+    fn is_on(record: &[u8]) -> bool {
+        record.len() > 50 && record[5] & 1 != 0 && record[50..].chunks(20).any(|s| s[1] & 1 != 0)
+    }
+
+    fn state(&self) -> u8 {
+        let r = &self.record;
+        if r.len() == 4 {
+            0
+        } else if !Self::is_on(r) {
+            1
+        } else if r[6..10] != self.host {
+            7
+        } else if r[11..][..r[10] as usize] != self.here.0 {
+            3
+        } else if r[43..49] != self.here.1 {
+            4
+        } else {
+            self.open
+        }
+    }
+
+    /// Result and rule
+    fn replace(&mut self, request: &[u8]) -> (u8, u8) {
+        assert!(request.len() == 4 || request.len() == 50 + 20 * request[49] as usize);
+        if self.refuses != 0 {
+            return (2, self.refuses);
+        }
+        if Self::is_on(request) {
+            if request[11..][..request[10] as usize] != self.here.0 {
+                return (2, 15);
+            } else if request[43..49] != self.here.1 {
+                return (2, 16);
+            }
+        }
+        if request[..4] != self.record[..4] {
+            return (3, 0);
+        }
+        if !self.stores {
+            return (5, 0);
+        }
+        self.record = request.to_vec();
+        self.record[3] += 1;
+        let restarts = Self::is_on(request) && request[6..10] != self.host;
+        (restarts as u8, 0)
+    }
+
+    fn answer(&self, (result, rule): (u8, u8)) -> Vec<u8> {
+        let mut b = vec![result, rule, self.state(), 0, self.here.0.len() as u8];
+        b.extend(&self.here.0);
+        b.resize(37, 0);
+        b.extend(self.here.1);
+        b.extend(7u32.to_be_bytes());
+        b.extend(self.answered.to_be_bytes());
+        b.extend([0, 2, self.counters.len() as u8]);
+        b.extend(self.counters.iter().flat_map(|c| c.to_be_bytes()));
+        b.extend((self.record.len() as u16).to_be_bytes());
+        b.extend(&self.record);
+        // As a later board could answer
+        b.extend(b"more");
+        b
+    }
 }
 
 /// What an image says after its descriptor
@@ -63,6 +162,7 @@ impl Board {
             breaks: None,
             network: Vec::new(),
             managers: vec![100, 64, 0, 1],
+            route: None,
         }
     }
 
@@ -118,6 +218,23 @@ impl Board {
                 b[0] = self.accepts as u8;
                 b[1..1 + self.managers.len()].copy_from_slice(&self.managers);
                 c.write_all(&b)
+            }
+            b'R' => {
+                let Some(route) = &mut self.route else {
+                    return Ok(());
+                };
+                let result = match &body[..] {
+                    [] => (0, 0),
+                    new => route.replace(new),
+                };
+                let answer = route.answer(result);
+                if result.0 == 1 {
+                    thread::sleep(self.restart);
+                    route.host = route.record[6..10].try_into().unwrap();
+                    self.started = Instant::now();
+                }
+                c.write_all(&(answer.len() as u16).to_be_bytes())?;
+                c.write_all(&answer)
             }
             b'U' => {
                 self.image = vec![0; self.breaks.unwrap_or(n)];

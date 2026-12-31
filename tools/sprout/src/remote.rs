@@ -134,6 +134,21 @@ impl Remote {
         Ok(answer)
     }
 
+    /// Reads or replaces the route of the board. The answer starts with its own length.
+    pub fn route(&self, body: &[u8]) -> Result<Vec<u8>, Trouble> {
+        let mut c = self.connect()?;
+        c.set_read_timeout(Some(Duration::from_secs(15)))
+            .map_err(|e| Trouble::NoAnswer(e.kind()))?;
+        let message = [&head(b'R', body.len()), body].concat();
+        let mut len = [0; 2];
+        c.write_all(&message)
+            .and_then(|()| c.read_exact(&mut len))
+            .map_err(unanswered)?;
+        let mut answer = vec![0; u16::from_be_bytes(len).into()];
+        c.read_exact(&mut answer).map_err(unanswered)?;
+        Ok(answer)
+    }
+
     /// If this computer manages the board, this also keeps a new version.
     pub fn info(&self) -> Result<Info, Trouble> {
         let b: [u8; 26] = self.request(b'I', &[])?;

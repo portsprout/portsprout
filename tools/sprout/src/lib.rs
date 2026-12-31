@@ -1,4 +1,5 @@
 //! Sets up Portsprout boards over USB and manages them over the network.
+pub mod access;
 pub mod app;
 pub mod device;
 pub mod files;

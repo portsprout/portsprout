@@ -229,6 +229,45 @@ name, which the admin console of the tailnet shows.
 `add-wifi` and `managers` need firmware that knows them. An older version closes the
 connection, and takes a list of several managers over USB for none.
 
+## Share services of the LAN
+
+A Tailscale board can let others reach one device on its Wi-Fi network, on up to eight
+listed TCP and UDP ports. The [firmware](../../firmware/air/README.md#route-to-one-lan-host)
+has to be able to store a route. Nothing is shared until this is set.
+
+```sh
+sprout access cabin                                    # what is shared, and whether it is open
+sprout access cabin allow "$ADDRESS" 443=Web udp:53    # share, add or rename ports of a device
+sprout access cabin disable web                        # by name or port
+sprout access cabin off                                # all of them, on brings them back
+sprout access cabin verify
+```
+
+Before anything is opened, `sprout` shows the device, the ports and the network, and asks.
+`--yes` answers for scripts. Closing needs no answer and holds at once. The board restarts
+for another device, and when the first service is turned on. Another device takes the place
+of the one before. `remove` deletes services, and `clear` everything. The router of the
+network is refused as a device unless `--router` is given.
+
+The services belong to one Wi-Fi network, known by its name and its router. Elsewhere the
+board keeps them closed, also on a network with the same name, passphrase and addresses.
+To share there, confirm the network with `on` or `allow`. `--yes` does not cover this
+without `--new-network`.
+
+| `sprout access` says | Meaning |
+| --- | --- |
+| Turned off | The settings are kept, and nothing passes |
+| Waiting for approval | The route has to be [approved](../../docs/guides/air-lan-host.md) in the admin console of the VPN |
+| Closed | With the reason, such as another network or a silent VPN |
+| Open | Nothing on the board stops the listed ports. A line below tells when the device last answered through the board. Whether it works for a certain person also depends on the rules of the VPN |
+
+`verify` connects from this computer to each shared TCP port and to one port that is not
+shared, and compares the counters of the board. A port counts as reached or refused only if
+the board has seen the attempt. On the same network as the device nothing is shown, because
+the connection does not need the board. UDP ports and other devices are not tested.
+
+Turning a route off does not withdraw its approval in the admin console.
+
 ## Remove or reset a board
 
 These are three different actions:
@@ -338,6 +377,8 @@ simulated boards, a server that plays GitHub and a list of its own. `tests/qemu.
 
 `python3 -m unittest discover tests/browser` opens the page in headless Chrome after
 `cargo build --examples`. Other browsers and real boards were not tried with it.
+
+`sprout access` was tried with simulated boards only.
 
 `sprout reset` was tried with simulated boards and, for both services, in the emulator, not
 on a real board.

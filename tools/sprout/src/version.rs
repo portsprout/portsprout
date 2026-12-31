@@ -52,15 +52,9 @@ impl From<&Release> for Build {
     }
 }
 
-<<<<<<< ours
-/// A build that is not a release says so with `-dev`.
-pub fn is_local(version: &Version) -> bool {
-    version.pre.split('.').any(|p| p == "dev")
-=======
 /// A build that is not a release says so with `-dev`, also after another suffix.
 pub fn is_local(version: &Version) -> bool {
     version.pre.split(['.', '-']).any(|p| p == "dev")
->>>>>>> theirs
 }
 
 /// The version if it is a semantic one, or nothing. ESP-IDF puts the state of the
@@ -189,11 +183,7 @@ impl Change {
         Self {
             relation,
             lost,
-<<<<<<< ours
-            unsure: board.options.is_none() && relation != Relation::Same,
-=======
             doubt,
->>>>>>> theirs
             release,
             services: (relation == Relation::OtherService).then(|| {
                 [board, image].map(|b| {

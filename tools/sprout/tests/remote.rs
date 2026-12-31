@@ -216,7 +216,9 @@ fn the_command_updates_only_as_asked() {
     // The board, the image, what is written after the board, and what the program says
     #[rustfmt::skip]
     let cases = [
-        (Some(("0.1.0", 1, 0)), "0.2.0", &[][..], true, "The board runs version 0.2.0 and keeps it."),
+        (Some(("0.1.0", 1, 0)), "0.2.0", &["local"][..], true, "The board runs version 0.2.0 and keeps it."),
+        // The image says that it is a release, but nobody has published it.
+        (Some(("0.1.0", 1, 0)), "0.2.0", &[], false, "is not among the releases"),
         // Not newer, or nobody can tell: nothing happens by itself.
         (None, "0.2.0", &[], false, "There is no newer release"),
         (None, "", &[], false, "sprout cannot tell which one is newer"),
@@ -229,8 +231,8 @@ fn the_command_updates_only_as_asked() {
         // An older version and lost options need their word.
         (Some(("0.3.0", 1, 0)), "0.2.0", &["local"], false, "add --downgrade."),
         (Some(("0.3.0", 1, 0)), "0.2.0", &["local", "--downgrade"], true, "version 0.2.0"),
-        (Some(("0.1.0", 1, 1)), "0.2.0", &[], false, "add --remove-options."),
-        (Some(("0.1.0", 1, 1)), "0.2.0", &["--remove-options"], true, "takes away the route"),
+        (Some(("0.1.0", 1, 1)), "0.2.0", &["local"], false, "add --remove-options."),
+        (Some(("0.1.0", 1, 1)), "0.2.0", &["local", "--remove-options"], true, "takes away the route"),
         (Some(("0.3.0", 1, 1)), "0.2.0", &["local", "--downgrade"], false, "add --downgrade --remove-options."),
         // Nothing gets around the security version.
         (Some(("0.1.0", 2, 0)), "0.2.0", &["local", "--downgrade", "--remove-options"], false, "The board refuses it"),

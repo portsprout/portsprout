@@ -335,6 +335,12 @@ fn choose(
             change.notes().join(" ")
         ));
     }
+    if by_itself && !releases.known().has(&image) {
+        return Err(format!(
+            "The newer version on this computer is not among the releases that sprout knows. To \
+             install it, write {name} after the board."
+        ));
+    }
     if let Err(mut why) = change.permit(agreed) {
         let asks = change.asks();
         let mut options = Vec::new();

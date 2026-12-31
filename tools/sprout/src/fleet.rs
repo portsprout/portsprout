@@ -132,13 +132,10 @@ pub struct Card<'a> {
     pub version: String,
     /// The newer release, if there is one
     pub update: Option<Choice>,
-<<<<<<< ours
     /// The newest version that is published for its service
     pub newest: Option<String>,
-=======
     /// Why it does not get a release when all boards are updated
     pub left_out: Option<String>,
->>>>>>> theirs
     pub choices: Vec<Choice>,
     /// How much of an update it has, in percent
     pub sent: Option<usize>,
@@ -153,8 +150,22 @@ pub struct Choice {
     /// The date of a release, or where the image is
     pub place: String,
     pub change: Change,
+    /// It is one of the releases. A build on this computer can only say so about itself.
+    pub published: bool,
     /// What is new in it, on GitHub
     pub page: Option<String>,
+}
+
+impl Choice {
+    /// Why a board does not get this release together with others
+    fn left_out(&self) -> Option<String> {
+        let own = self.change.is_update() && !self.published;
+        let unknown = "The newer version on this computer is not among the releases that sprout \
+                       knows. Update this board by itself if you know where it comes from.";
+        self.change
+            .left_out()
+            .or_else(|| own.then(|| unknown.into()))
+    }
 }
 
 /// The newest image that was built on this computer
@@ -369,6 +380,7 @@ impl Fleet {
                 place,
                 name: image.name(),
                 change: Change::new(&board, &image),
+                published: self.catalog.has(&image),
                 page,
             })
             .collect()
@@ -390,7 +402,7 @@ impl Fleet {
     pub fn all_ready(&self) -> Vec<String> {
         let plain = |r: &&Row| {
             let ready = self.ready(r);
-            ready.is_some_and(|c| c.change.permit(Agreed::default()).is_ok())
+            ready.is_some_and(|c| c.left_out().is_none())
         };
         let ready = self.rows.iter().filter(plain);
         ready.map(|r| r.device.address.clone()).collect()
@@ -398,10 +410,8 @@ impl Fleet {
 
     /// Why this board keeps its version when all are updated, if there is a release for it
     fn left_out(&self, row: &Row) -> Option<String> {
-        let choices = self.choices(row).into_iter().filter(|c| c.id != FILE);
-        let first = choices
-            .map(|c| c.change)
-            .find(|c| c.is_update() || c.left_out().is_some())?;
+        let mut choices = self.choices(row).into_iter().filter(|c| c.id != FILE);
+        let first = choices.find(|c| c.change.is_update() || c.left_out().is_some())?;
         first.left_out()
     }
 
@@ -610,7 +620,7 @@ impl Fleet {
             let row = self.rows.iter().find(|r| r.device.address == address);
             let image = row.and_then(|r| {
                 let choice = self.ready(r)?;
-                choice.change.permit(Agreed::default()).ok()?;
+                choice.left_out().is_none().then_some(())?;
                 self.image(r, &choice.id)
             });
             if let Some(image) = image {
@@ -704,11 +714,8 @@ impl Fleet {
                 _ => r.device.runs().name(),
             },
             update: self.ready(r),
-<<<<<<< ours
             newest: self.catalog.newest(&r.device.project).map(str::to_owned),
-=======
             left_out: self.left_out(r),
->>>>>>> theirs
             choices: self.choices(r),
             sent: match r.state {
                 State::Sending(percent) => Some(percent),

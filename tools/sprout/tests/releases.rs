@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use github::{Answer, GitHub, LIST, asset};
 use sprout::github::Releases;
-use sprout::releases::Catalog;
+use sprout::releases::{self, Catalog};
 
 const A: [u8; 4] = [1; 4];
 const B: [u8; 4] = [2; 4];
@@ -391,4 +391,42 @@ fn a_strange_release_is_left_out() {
     let c = folder.releases(&github, false).look(true);
     assert_eq!(problem(&c), "The description of version 0.2.0 is damaged.");
     assert_eq!(versions(&c), ["0.1.0"]);
+}
+
+/// The examples are shared with the tool that makes releases and the installer page.
+#[test]
+fn the_description_is_read_as_it_is_written() {
+    let text = include_str!("../../release/examples/release.json");
+    let images = releases::images(text.as_bytes(), "0.2.0").unwrap();
+    let found: Vec<_> = images
+        .iter()
+        .map(|p| (p.about().project, p.options))
+        .collect();
+    let want = [(AIR, 8), (board::WIREGUARD, 0)].map(|(p, o)| (p.to_owned(), o));
+    assert_eq!(found, want);
+    assert_eq!((images[0].security, images[0].size), (1, 1344));
+    let without = text.replacen("\"options\": 8,", "", 1);
+    assert!(releases::images(without.as_bytes(), "0.2.0").is_err());
+
+    let versions: serde_json::Value =
+        serde_json::from_str(include_str!("../../release/examples/versions.json")).unwrap();
+    let list = |name: &str| versions[name].as_array().unwrap().iter();
+    let names = |kinds: &[&str]| -> String {
+        let all = kinds.iter().flat_map(|k| list(k));
+        let release = |tag: &serde_json::Value| {
+            serde_json::json!({"tag_name": format!("v{}", tag.as_str().unwrap()), "draft": false,
+                               "assets": [{"name": "release.json"}]})
+        };
+        serde_json::to_string(&all.map(release).collect::<Vec<_>>()).unwrap()
+    };
+    let read = |text: String| -> Vec<String> {
+        let all = releases::listed(text.as_bytes()).unwrap();
+        all.into_iter().map(|l| l.version).collect()
+    };
+    let newest_first: Vec<_> = list("releases")
+        .rev()
+        .map(|v| v.as_str().unwrap())
+        .collect();
+    assert_eq!(read(names(&["releases"])), newest_first);
+    assert!(read(names(&["local", "refused"])).is_empty());
 }

@@ -7,11 +7,8 @@ import { el, sign } from './view.js';
 export const pathOf = (board, page = '') => `/board/${encodeURIComponent(board.address)}${page}`;
 /** The boards that get their update without a further question */
 const together = (boards) => boards.filter((b) => b.ready?.asks === '').length;
-<<<<<<< ours
 const VERSIONS = { corner: [{ label: 'Versions', go: '/versions' }] };
-=======
 const LIST = { label: 'Your boards', go: '/' };
->>>>>>> theirs
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 
 const OPEN = 'cable=on board=on wifi=on net=on vpn=on you=on';
@@ -196,12 +193,8 @@ export function pageFor(path, state, extra) {
   const ready = together(state.boards);
   if (place === 'setup') return setupPage(state);
   if (place === 'add') return add();
-<<<<<<< ours
   if (place === 'versions') return published(state);
-  if (place === 'update' && ready && !state.busy) return updateAll(ready);
-=======
   if (place === 'update' && ready && !state.busy) return updateAll(ready, state.boards);
->>>>>>> theirs
   const board = place === 'board'
     && state.boards.find((b) => encodeURIComponent(b.address) === address);
   if (!board) return list(state);

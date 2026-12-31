@@ -21,11 +21,8 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use sprout::app::Key;
-<<<<<<< ours
 use sprout::github::Releases;
-=======
 use sprout::reset;
->>>>>>> theirs
 use sprout::secret::Secret;
 use sprout::store::Store;
 use sprout::ui::{self, Palette, Theme};
@@ -78,15 +75,11 @@ a computer that may manage the board:
   managers [BOARD [ADDRESS...]]    Show or replace the list of computers that may
                                    manage the board
   rename BOARD NAME                Give a board in the list another name
-<<<<<<< ours
-  forget BOARD                     Remove a board from the list
+  forget BOARD                     Remove a board from this list only. The board
+                                   keeps running and keeps its access to the VPN
 
 sprout asks GitHub for the published versions with versions, update, devices and web. With
 --offline, anywhere on the command line, it uses what is on this computer.";
-=======
-  forget BOARD                     Remove a board from this list only. The board
-                                   keeps running and keeps its access to the VPN";
->>>>>>> theirs
 
 struct Options {
     port: Option<String>,

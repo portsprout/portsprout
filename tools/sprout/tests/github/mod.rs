@@ -125,7 +125,7 @@ impl GitHub {
             let comma = if images.is_empty() { "" } else { "," };
             let _ = write!(
                 images,
-                r#"{comma}{{"service":"{project}","build":"{id}","security":{security},"later":true,
+                r#"{comma}{{"service":"{project}","build":"{id}","security":{security},"options":0,"later":true,
                 "image":{{"file":"{file}","size":{},"sha256":"{}"}}}}"#,
                 data.len(),
                 hash(&data),

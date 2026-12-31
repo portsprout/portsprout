@@ -61,8 +61,11 @@ fn info(version: &str, build: &str) -> (String, Info) {
 /// Two boards that answer and run an older release than the one on this computer.
 fn fleet() -> Fleet {
     let list = vec![device("Home", HOME), device("Cabin", CABIN)];
-    let (mut fleet, effects) = Fleet::new(list, vec![release_of(AIR, "0.2.0", NEW)], false);
+    let image = release_of(AIR, "0.2.0", NEW);
+    let release = as_published(&image);
+    let (mut fleet, effects) = Fleet::new(list, vec![image], false);
     assert!(matches!(&effects[..], [Effect::Ask(a), Effect::Ask(b)] if a == HOME && b == CABIN));
+    fleet.news(News::Releases(release));
     for address in [HOME, CABIN] {
         fleet.news(News::Answer(address.into(), Ok(info("0.1.0", OLD))));
     }
@@ -258,9 +261,29 @@ fn relation(board: (&str, &str, u32, u32), image: (&str, u32, u32)) -> Fleet {
         bytes = versioned(bytes, image.0, image.1, image.2);
     }
     let local = Release::new(&bytes, None).unwrap();
+    let release = as_published(&local);
     let (mut f, _) = Fleet::new(vec![device("Home", HOME)], vec![local], false);
+    f.news(News::Releases(release));
     f.news(News::Answer(HOME.into(), Ok(answer)));
     f
+}
+
+/// The releases if this image is the only one, or none if it has no version of a release.
+fn as_published(image: &Release) -> Catalog {
+    let about = Build::from(image);
+    let release = semver::Version::parse(&about.version).is_ok_and(|v| !is_local(&v));
+    let (Some(security), Some(options), true) = (about.security, about.options, release) else {
+        return Catalog::default();
+    };
+    let entry = Published {
+        build: about.id,
+        options,
+        ..published(&about.version, &about.project, security)
+    };
+    Catalog {
+        images: vec![entry],
+        ..Catalog::default()
+    }
 }
 
 fn image_bytes(build: [u8; 4]) -> Vec<u8> {
@@ -391,7 +414,9 @@ fn a_mixed_fleet_is_updated_only_where_it_is_right() {
         .enumerate()
         .map(|(i, n)| device(n, &at(i)))
         .collect();
-    let (mut f, _) = Fleet::new(list, vec![release_of(AIR, "0.2.0", NEW)], false);
+    let image = release_of(AIR, "0.2.0", NEW);
+    let release = as_published(&image);
+    let (mut f, _) = Fleet::new(list, vec![image], false);
     for (i, version, id) in [
         (0, "0.1.0", OLD),
         (1, "0.2.0", OLD),
@@ -416,6 +441,12 @@ fn a_mixed_fleet_is_updated_only_where_it_is_right() {
         want[i] = "Update ready";
     }
     want[6] = "No answer";
+    assert_eq!(states(&f), want);
+    // Until the image is known as a release, only its own word says that it is one.
+    assert!(f.all_ready().is_empty());
+    let why = f.cards().next().unwrap().left_out.unwrap();
+    assert!(why.contains("is not among the releases"), "{why}");
+    f.news(News::Releases(release));
     assert_eq!(states(&f), want);
     // The one with a route has an update, but not without a question.
     assert_eq!(f.all_ready(), [at(0), at(8)]);
@@ -555,7 +586,7 @@ fn screens() {
     Address      100.64.0.15
     Networks     Example Home
     Software     Version 0.1.0
-    Update       Version 0.2.0 (This computer)
+    Update       Version 0.2.0 (2027-01-15)
     Running for  2 h 2 min, signal −52 dBm
     Memory       146 KB free, 78 KB at the lowest
 
@@ -591,7 +622,6 @@ fn screens() {
     );
 }
 
-<<<<<<< ours
 fn published(version: &str, project: &str, security: u32) -> Published {
     Published {
         version: version.into(),
@@ -602,6 +632,7 @@ fn published(version: &str, project: &str, security: u32) -> Published {
             version.len() * 7 + usize::from(version.as_bytes()[2])
         ),
         security,
+        options: 0,
         file: "x.bin".into(),
         size: 1,
         sha256: "0".repeat(64),
@@ -729,7 +760,8 @@ fn the_versions_fit_on_the_screen() {
     assert_eq!(screen(&f, (80, 24)), want);
     assert!(matches!(f.key(Key::Char('r'))[..], [Effect::Look(true)]));
     assert!(screen(&f, (80, 24)).contains("Asking GitHub"));
-=======
+}
+
 /// The examples are shared with the tool that makes releases and the installer page.
 #[test]
 fn versions_are_read_like_elsewhere() {
@@ -749,5 +781,4 @@ fn versions_are_read_like_elsewhere() {
         assert!(is_local(&semver::Version::parse(&version).unwrap()));
         assert!(name(&version, "2c915f7d").starts_with("Local build"));
     }
->>>>>>> theirs
 }

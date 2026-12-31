@@ -498,7 +498,11 @@ fn a_failed_update_ends_the_series() {
     let (a, first) = board(None).play();
     let (b, _) = board(Some(100_000)).play();
     let (c, third) = board(None).play();
-    let web = Web::with(&[&a, &b, &c], &[], "0.2.0", None);
+    let github = GitHub::start();
+    github.publish("0.2.0", "2027-01-15", NEW, 1);
+    github.list(&["0.2.0"]);
+    let web = Web::with(&[&a, &b, &c], &[], "0.2.0", Some(&github));
+    web.until("2027-01-15");
     let end = Instant::now() + Duration::from_secs(20);
     while web.state().matches(r#""state":"Update ready""#).count() < 3 {
         assert!(Instant::now() < end);
@@ -510,7 +514,8 @@ fn a_failed_update_ends_the_series() {
     assert_eq!(web.post("forget", &forget).0, 400);
     let state = web.until("B: The transfer stopped after");
     assert!(state.contains("The other boards were not updated."));
-    assert_eq!(first.lock().unwrap().image.len(), board::IMAGE);
+    let image = github.body(&github::asset("0.2.0", "portsprout_air-0.2.0.bin"));
+    assert!(first.lock().unwrap().image == image);
     assert!(third.lock().unwrap().image.is_empty());
 }
 

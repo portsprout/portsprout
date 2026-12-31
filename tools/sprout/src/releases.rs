@@ -34,6 +34,7 @@ pub struct Published {
     pub service: &'static Service,
     pub build: String,
     pub security: u32,
+    pub options: u32,
     pub file: String,
     pub size: usize,
     pub sha256: String,
@@ -57,6 +58,11 @@ impl Catalog {
         let mut all = self.images.iter();
         let found = all.find(|p| p.service.project == project && !p.is_trial())?;
         Some(&found.version)
+    }
+
+    /// Whether an image is one of the releases, whatever it says about itself
+    pub fn has(&self, image: &Build) -> bool {
+        self.images.iter().any(|p| p.about() == *image)
     }
 }
 
@@ -143,6 +149,7 @@ pub fn images(bytes: &[u8], version: &str) -> Result<Vec<Published>, String> {
                 build: text(&entry["build"])
                     .filter(|b| b.len() == 8 && b.bytes().all(|c| c.is_ascii_hexdigit()))?,
                 security: entry["security"].as_u64()?.try_into().ok()?,
+                options: entry["options"].as_u64()?.try_into().ok()?,
                 file: text(&image["file"])
                     .filter(|f| f.bytes().all(plain) && !f.starts_with('.') && !f.is_empty())
                     .filter(|f| f != MAIN)?,
@@ -158,14 +165,13 @@ pub fn images(bytes: &[u8], version: &str) -> Result<Vec<Published>, String> {
 }
 
 impl Published {
-    /// An image with options of the build is never published.
     pub fn about(&self) -> Build {
         Build {
             project: self.service.project.to_owned(),
             version: self.version.clone(),
             id: self.build.clone(),
             security: Some(self.security),
-            options: Some(0),
+            options: Some(self.options),
         }
     }
 

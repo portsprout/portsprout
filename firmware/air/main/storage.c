@@ -41,7 +41,10 @@ size_t air_get(const char *area, const char *name, void *buf, size_t len) {
 bool air_put(const char *area, const char *name, const void *buf, size_t len) {
     nvs_handle_t nvs;
     if (nvs_open(area, NVS_READWRITE_PURGE, &nvs) != ESP_OK) return false;
-    bool ok = nvs_set_blob(nvs, name, buf, len) == ESP_OK && nvs_commit(nvs) == ESP_OK;
+    esp_err_t err = nvs_set_blob(nvs, name, buf, len);
+    // The old value was damaged. The new one is stored, and the second call compares only.
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = nvs_set_blob(nvs, name, buf, len);
+    bool ok = err == ESP_OK && nvs_commit(nvs) == ESP_OK;
     nvs_close(nvs);
     return ok;
 }

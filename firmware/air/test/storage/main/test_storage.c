@@ -49,6 +49,39 @@ static void lose_power(void) {
     EXPECT(kept > 50 && replaced > 1);
 }
 
+// The storage has checksums. A value with one changed byte is not there, before and
+// after a restart, and can be replaced.
+static void damage(void) {
+    static uint8_t page[4096];
+    uint8_t value[204], buf[204];
+    for (size_t i = 0; i < sizeof value; i++) value[i] = i + 1;
+    const esp_partition_t *p =
+        esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_DATA_NVS, NULL);
+    for (size_t i = 0; i < sizeof value; i++) {
+        EXPECT(air_put("air", "damage", value, sizeof value));
+        bool found = false;
+        for (size_t at = 0; at < p->size && !found; at += sizeof page) {
+            ESP_ERROR_CHECK(esp_partition_read_raw(p, at, page, sizeof page));
+            for (size_t j = 0; j + sizeof value <= sizeof page && !found; j += 32) {
+                if (memcmp(page + j, value, sizeof value)) continue;
+                found = true;
+                page[j + i] ^= 1 << i % 8;
+                ESP_ERROR_CHECK(esp_partition_erase_range(p, at, sizeof page));
+                ESP_ERROR_CHECK(esp_partition_write_raw(p, at, page, sizeof page));
+            }
+        }
+        EXPECT(found);
+        if (i % 2) {
+            ESP_ERROR_CHECK(nvs_flash_deinit());
+            ESP_ERROR_CHECK(nvs_flash_init());
+        }
+        size_t n = air_get("air", "damage", buf, sizeof buf);
+        EXPECT(n == 0 || n == SIZE_MAX);
+        EXPECT(air_put("air", "damage", "new", 3));
+        EXPECT(air_get("air", "damage", buf, sizeof buf) == 3 && !memcmp(buf, "new", 3));
+    }
+}
+
 void app_main(void) {
     uint8_t buf[256];
     uint32_t peer = 0;
@@ -97,6 +130,7 @@ void app_main(void) {
     EXPECT(nvs_get_blob(other, "key", buf, &len) == ESP_OK && !strcmp((char *)buf, NODE_KEY));
     nvs_close(other);
     lose_power();
+    damage();
     printf(failed ? "%d checks failed\n" : "passed\n", failed);
     fflush(stdout);
     _Exit(failed != 0);

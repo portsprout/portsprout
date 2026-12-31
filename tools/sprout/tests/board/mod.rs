@@ -335,6 +335,8 @@ pub struct Behaviour {
     pub dies_after: Option<usize>,
     /// Stop answering once after this many bytes of an erase command.
     pub dies_erasing: Option<usize>,
+    /// Stop answering once when a block at this address is read.
+    pub dies_reading: Option<usize>,
     /// The board belongs to a tailnet already, or the peer knows its key.
     pub registered: bool,
     /// Between two reports.
@@ -354,6 +356,7 @@ impl Default for Behaviour {
             block: Duration::ZERO,
             dies_after: None,
             dies_erasing: None,
+            dies_reading: None,
             registered: false,
             pace: Duration::from_millis(30),
             login: Duration::from_millis(200),
@@ -602,6 +605,12 @@ impl Machine {
                 0xd2 => {
                     let (at, n) = (u32_at(d, 0) as usize, u32_at(d, 4) as usize);
                     let block = u32_at(d, 8) as usize;
+                    let mut behaviour = self.behaviour.lock().unwrap();
+                    if behaviour.dies_reading.take_if(|a| *a == at).is_some() {
+                        drop(behaviour);
+                        while self.frame(Duration::from_secs(1)).is_ok() {}
+                        return Next::Reset;
+                    }
                     read = Some((self.flash.lock().unwrap()[at..at + n].to_vec(), block));
                 }
                 _ => {}

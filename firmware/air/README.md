@@ -108,6 +108,17 @@ Managers only: `M` returns the memory report, `U` receives an image, `W` a Wi-Fi
 `P` a list of managers and `C` the settings of [another service](#change-the-service). The
 service has one client at a time and disconnects one that is silent for 30 seconds.
 
+## Factory reset
+
+```sh
+sprout reset
+```
+
+erases over USB everything that the board has stored: Wi-Fi networks, managers, tunnel
+settings, and the identity and keys of both services. The installed program stays. It
+works with every version of the firmware, also if the program does not start. See
+[sprout](../../tools/sprout/README.md#remove-or-reset-a-board).
+
 ## Route to one LAN host
 
 A build option of the Tailscale image lets peers reach one IPv4 address on the LAN, on

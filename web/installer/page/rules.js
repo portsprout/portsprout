@@ -42,6 +42,17 @@ export class Rules {
     return Object.fromEntries(this.#list(size));
   }
 
+  /** The services that a board can run. */
+  services() {
+    const values = this.#list(this.#calls.services());
+    const out = [];
+    for (const [name, value] of values) {
+      if (name === 'project') out.push({});
+      out.at(-1)[name] = value;
+    }
+    return out;
+  }
+
   release(bootloader, table, image) {
     this.#put(bootloader, table, image);
     return this.#answer(this.#calls.release(bootloader.length, table.length));

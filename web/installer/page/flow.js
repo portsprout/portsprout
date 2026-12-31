@@ -2,6 +2,7 @@
 // has the words. The order of the questions and the meaning of the reports are those of
 // tools/sprout/src/app.rs.
 import { BLOCK, Board, choose, converse, Fault } from './board.js';
+import { compare, ImageProblem, isRelease } from './images.js';
 
 /** The rules read this much from the start of the flash. */
 const HEAD = 2 * BLOCK;
@@ -20,12 +21,9 @@ export class Flow {
   #stopping = false;
   #hangUp = null;
 
-  /** `images`: a function that loads the releases. `changed`: draws the page. */
-  constructor({ rules, images, changed }) {
-    this.rules = rules;
-    this.load = images;
-    this.changed = changed;
-    this.releases = null;
+  /** `list` and `load`: see images.js. `changed`: draws the page. */
+  constructor({ rules, list, load, changed }) {
+    Object.assign(this, { rules, list, load, changed, images: null, problem: null });
     this.#clear();
     this.screen = 'start';
   }
@@ -37,8 +35,8 @@ export class Flow {
     this.rules.forgetTunnel();
     this.forgetBackup();
     Object.assign(this, {
-      found: null, flash: 0, release: null, about: {}, plan: null, done: 0, notice: '',
-      agreed: false, network: 'keep', leftovers: 'keep', tunnel: null, ssid: '',
+      found: null, flash: 0, release: null, wanted: null, about: {}, plan: null, done: 0,
+      notice: '', agreed: false, network: 'keep', leftovers: 'keep', tunnel: null, ssid: '',
       saved: false, from: '', installed: false, asking: false, report: null, link: '',
       key: '', address: '', signal: null, started: false, gone: false, fault: null,
     });
@@ -71,18 +69,47 @@ export class Flow {
     return Boolean(this.#passphrase);
   }
 
-  // The images.
+  // The versions.
 
-  async loadImages() {
+  async loadList() {
     this.problem = null;
     this.changed();
     try {
-      this.releases = await this.load();
+      this.images = await this.list(this.rules);
     } catch (e) {
-      if (!e.kind) throw e;
+      if (!(e instanceof ImageProblem)) throw e;
       this.problem = e;
     }
     this.changed();
+  }
+
+  /** The board refuses updates with a lower security version than its own. */
+  #accepts({ security }) {
+    return (security ?? -1) >= Number(this.found.security ?? -1);
+  }
+
+  /** The services that this board can get, each with its versions and the one to install. */
+  get services() {
+    return this.rules.services().flatMap((service) => {
+      const versions = this.images.filter((i) => i.project === service.project
+        && this.#accepts(i));
+      if (versions.length === 0) return [];
+      const newest = versions.find((i) => i.version && !i.early) ?? versions[0];
+      const chosen = versions.includes(this.release) ? this.release : newest;
+      return [{ ...service, versions, newest, chosen }];
+    });
+  }
+
+  /** How many versions of a service the board would refuse. */
+  refused(project) {
+    return this.images.filter((i) => i.project === project && !this.#accepts(i)).length;
+  }
+
+  /** The board has a newer version. Unknown if one of the two has no number. */
+  get older() {
+    const on = this.found.version;
+    return Boolean(this.release?.version) && isRelease(on ?? '')
+      && compare(this.release.version, on) < 0;
   }
 
   // What the board and the answers mean.
@@ -131,6 +158,10 @@ export class Flow {
   }
 
   back() {
+    if (['versions', 'loading', 'unloaded'].includes(this.screen)) {
+      this.show('service');
+      return;
+    }
     const all = this.#questions;
     const at = all.indexOf(this.screen === 'tunnel-good' ? 'tunnel' : this.screen);
     this.show(all[Math.max(0, at - 1)]);
@@ -189,10 +220,6 @@ export class Flow {
     }
     this.found = found;
     this.flash = board.flash;
-    const small = this.releases?.map((r) => this.rules.plan(r.number, true).error ?? '');
-    if (small?.length && small.every((e) => e.startsWith('flash-too-small'))) {
-      throw new Fault('small', `${board.flash >> 20} MB`);
-    }
   }
 
   /** Starts the program on the board, forgets everything and shows a page. */
@@ -269,14 +296,44 @@ export class Flow {
   }
 
   service({ at }) {
-    const release = this.releases[Number(at)];
+    return this.#take(this.services[Number(at)].chosen);
+  }
+
+  /** `at`: the service whose versions are shown. */
+  versions({ at }) {
+    this.show('versions', { wanted: this.services[Number(at)] });
+  }
+
+  version({ at }) {
+    return this.#take(this.wanted.versions[Number(at)]);
+  }
+
+  loadAgain() {
+    return this.#take(this.wanted);
+  }
+
+  async #take(release) {
+    this.show('loading', { wanted: release });
+    // Another page can have come when the files are here.
+    const waits = () => this.screen === 'loading' && this.wanted === release;
+    try {
+      await this.load(this.rules, release);
+    } catch (e) {
+      if (!(e instanceof ImageProblem)) throw e;
+      if (waits()) this.show('unloaded', { unloaded: e });
+      return;
+    }
+    if (waits()) this.#use(release);
+  }
+
+  #use(release) {
     const about = this.rules.settings(release.number);
     const { error } = about.error ? about : this.rules.plan(release.number, true);
     if (error) {
       this.show('service', { notice: error });
       return;
     }
-    if (this.release !== release) {
+    if (this.release?.project !== release.project) {
       this.rules.forgetTunnel();
       Object.assign(this, { tunnel: null, agreed: false, network: 'keep', leftovers: 'keep' });
     }
@@ -328,6 +385,7 @@ export class Flow {
     const size = new TextEncoder().encode(name).length;
     const again = bytes.length === 0 && this.#passphrase;
     const wrong = (size === 0 && 'name')
+      || (/\p{Cc}/u.test(name) && 'odd-name')
       || (size > 32 && 'long-name')
       || (!again && bytes.length < 8 && 'short')
       || (bytes.length > 63 && 'long');
@@ -483,7 +541,7 @@ export class Flow {
         this.#fail(new Fault('failed'), 'enter');
       }
     } else if (name === 'login') {
-      if (new URL(value).protocol === 'https:') this.show('login', { link: value });
+      if (value.startsWith('https://')) this.show('login', { link: value });
     } else if (name === 'online' && !value.startsWith('0.0.0.0 ')) {
       const [address, signal] = value.split(' ');
       const same = screen === 'online' && address === this.address && signal === this.signal;

@@ -1,9 +1,9 @@
 // Shows the page for the state of the installation and passes on what a person decides.
 import { Flow } from './flow.js';
-import { load as loadImages } from './images.js';
+import { list, load } from './images.js';
 import { broken, pageFor, unsupported } from './pages.js';
 import { Rules } from './rules.js';
-import { corner, el, morph, render } from './view.js';
+import { corner, el, morph, render, revealErrors } from './view.js';
 import { show } from './way.js';
 
 const container = document.querySelector('main');
@@ -72,6 +72,7 @@ async function press(action) {
   }
   try {
     await flow[action.call](values);
+    revealErrors(container);
   } catch (e) {
     fail(e);
   }
@@ -108,8 +109,8 @@ if (instead) {
     const source = await fetch('rules.wasm');
     if (!source.ok) throw new Error(`rules.wasm: status ${source.status}`);
     const rules = await Rules.load(await source.arrayBuffer());
-    flow = new Flow({ rules, images: () => loadImages(rules), changed: draw });
-    await flow.loadImages();
+    flow = new Flow({ rules, list, load, changed: draw });
+    await flow.loadList();
     // Some pages say more after a while.
     setInterval(() => {
       if (['starting', 'key'].includes(flow.screen)) draw();

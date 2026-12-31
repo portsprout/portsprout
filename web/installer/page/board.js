@@ -210,15 +210,16 @@ export function converse(port, { heard, opened, gone }) {
           const { value, done } = await reader.read();
           if (done) break;
           const answer = heard(value);
-          if (answer.length) {
-            const writer = port.writable.getWriter();
+          const writer = answer.length ? port.writable?.getWriter() : null;
+          if (writer) {
             await writer.write(answer).finally(() => writer.releaseLock());
             answer.fill(0);
           }
         }
       } catch (e) {
+        if (!(e instanceof DOMException)) throw e;
         // A lost byte ends the stream, but not the port.
-        if (e.name === 'NetworkError' || !(e instanceof DOMException)) return;
+        if (e.name === 'NetworkError') return;
       } finally {
         reader.releaseLock();
       }

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Puts the installer page together: build.py NEW_FOLDER [FIRMWARE_BUILD_FOLDER ...]
+"""Puts the installer page together: build.py NEW_FOLDER [FOLDER ...]
 
-Without a build folder of the firmware the page says that it has no image. Python 3.9 and
-the pinned Rust toolchain are enough.
+A folder holds a release, with its release.json, or a build of the firmware. Without one
+the page says that it has nothing to install. Python 3.9 and the pinned Rust toolchain are
+enough.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -16,6 +18,7 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPOSITORY = HERE.parent.parent
 TARGET = "wasm32-unknown-unknown"
 MARK = "    <!-- drawing -->\n"
+VERSION = re.compile(r"(0|[1-9]\d*)(\.(0|[1-9]\d*)){2}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?")
 ESPTOOL_SHA256 = "c2e3f3797d9f4f7b070d089ed7f9b07fa0caf87ab50cf284ea9aeeac40efca3d"
 FONTS = {
     "SpaceGrotesk_400Regular.ttf": "sans.ttf",
@@ -83,24 +86,73 @@ def shared():
     }
 
 
+def order(version):
+    """The precedence of Semantic Versioning."""
+    numbers, _, more = version.partition("-")
+    parts = [(0, int(p), "") if p.isdigit() else (1, 0, p) for p in more.split(".")]
+    return [int(n) for n in numbers.split(".")], not more, parts
+
+
+def check(paths):
+    """Applies the rules of the page to a bootloader, a table and an image."""
+    answer = cargo("run", "--quiet", "--locked", "--example", "check", "--", *map(str, paths),
+                   stdout=subprocess.PIPE, text=True).stdout
+    said = dict(line.partition(" ")[::2] for line in answer.splitlines())
+    security = said.get("security")
+    return said["project"], said["build"], said["version"], security and int(security)
+
+
+def release(folder):
+    """The description of a release and the files that it names."""
+    about = json.loads((folder / "release.json").read_text())
+    if about.get("format") != 1:
+        sys.exit(f"error: {folder} has format {about.get('format')}, which is not known here")
+    version = about["version"]
+    if not VERSION.fullmatch(version) or version.endswith("-dev"):
+        sys.exit(f"error: {folder} has no version of a release")
+    datetime.date.fromisoformat(about["date"])
+    # Whoever passes on the images also has to pass on these.
+    files = {f"images/{version}/NOTICES.txt": (folder / "NOTICES.txt").read_bytes()}
+    for image in about["images"]:
+        paths = []
+        for part in ("bootloader", "table", "image"):
+            name, size, checksum = (image[part][key] for key in ("file", "size", "sha256"))
+            if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+                sys.exit(f"error: {folder} names a file outside of it")
+            data = (folder / name).read_bytes()
+            if (len(data), sha256(data)) != (size, checksum):
+                sys.exit(f"error: {folder / name} is not the file of its release.json")
+            files[f"images/{version}/{name}"] = data
+            paths.append(folder / name)
+        if check(paths) != (image["service"], image["build"], version, image["security"]):
+            sys.exit(f"error: {paths[-1]} is not what its release.json says")
+    return about, files
+
+
 def image(folder):
-    """The three files that a board needs from a build folder of the firmware."""
+    """The same for a build folder of the firmware, which has no release."""
     images = sorted(folder.glob("portsprout_*.bin"))
     if len(images) != 1:
         sys.exit(f"error: {folder} holds {len(images)} images, not one")
-    files = {
+    paths = {
         "bootloader": folder / "bootloader" / "bootloader.bin",
         "table": folder / "partition_table" / "partition-table.bin",
         "image": images[0],
     }
-    cargo("run", "--quiet", "--locked", "--example", "check", "--", *map(str, files.values()))
-    return {name: path.read_bytes() for name, path in files.items()}
+    service, build, _, security = check(paths.values())
+    about, files = {"service": service, "build": build, "security": security}, {}
+    for part, path in paths.items():
+        data = path.read_bytes()
+        name = f"{part}-{service}-{build}.bin"
+        files[f"images/local/{name}"] = data
+        about[part] = {"file": name, "size": len(data), "sha256": sha256(data)}
+    return about, files
 
 
 def main():
     if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
         sys.exit(__doc__)
-    site, *builds = [pathlib.Path(a).resolve() for a in sys.argv[1:]]
+    site, *folders = [pathlib.Path(a).resolve() for a in sys.argv[1:]]
     if site.exists() and any(site.iterdir()):
         sys.exit(f"error: {site} is not empty")
     files = {p.name: p.read_bytes() for p in (HERE / "page").iterdir()}
@@ -125,18 +177,20 @@ def main():
     files["rules.wasm"] = rules()
     files.update(packages())
 
-    manifest = []
-    for build in builds:
-        entry = {}
-        for name, data in image(build).items():
-            path = f"images/{name}-{sha256(data)[:16]}.bin"
-            files[path] = data
-            entry[name] = {"path": path, "size": len(data), "sha256": sha256(data)}
-        manifest.append(entry)
-    if manifest:
+    releases, local = [], []
+    for folder in folders:
+        published = (folder / "release.json").exists()
+        about, own = (release if published else image)(folder)
+        (releases if published else local).append(about)
+        files.update(own)
+    releases.sort(key=lambda r: order(r["version"]), reverse=True)
+    if len({r["version"] for r in releases}) < len(releases):
+        sys.exit("error: two folders hold the same version")
+    if local:
         notices = REPOSITORY / "firmware" / "air" / "THIRD_PARTY.md"
         files["licenses/firmware.txt"] = notices.read_bytes()
-    files["manifest.json"] = (json.dumps({"images": manifest}, indent=2) + "\n").encode()
+    versions = {"format": 1, "releases": releases, "local": local}
+    files["releases.json"] = (json.dumps(versions, indent=2) + "\n").encode()
 
     # What is published must not tell where it was built.
     home = str(pathlib.Path.home()).encode()
@@ -147,7 +201,7 @@ def main():
         path = site / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    print(f"{len(files)} files, {len(manifest)} images: {site}")
+    print(f"{len(files)} files, {len(releases)} releases, {len(local)} local builds: {site}")
 
 
 if __name__ == "__main__":

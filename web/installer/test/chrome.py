@@ -177,7 +177,7 @@ class Page:
         return self.run("document.querySelector('main').innerText")
 
     def wait(self, title, seconds=20):
-        """Waits for a heading that starts like this."""
+        """Waits for a heading that starts like this, or like one of these."""
         end = time.monotonic() + seconds
         while time.monotonic() < end:
             if (self.title or "").startswith(title):

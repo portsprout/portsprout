@@ -1,5 +1,6 @@
 """The page in headless Chrome with simulated boards, see README.md."""
 import base64
+import hashlib
 import json
 import os
 import pathlib
@@ -33,7 +34,7 @@ AllowedIPs = 198.51.100.1/32
 
 
 def setUpModule():
-    global folder, program, browser, builds, site
+    global folder, program, browser, builds, versions, site
     if not chrome.executable():
         raise RuntimeError("Chrome was not found. CHROME can name it.")
     folder = pathlib.Path(tempfile.mkdtemp(prefix="installer-"))
@@ -44,8 +45,11 @@ def setUpModule():
     program = next(m["executable"] for m in made
                    if m.get("target", {}).get("name") == "bench" and m.get("executable"))
     builds = folder / "builds"
-    subprocess.run([program, "images", builds], check=True)
-    site = build(folder / "site", *sorted(builds.iterdir()))
+    subprocess.run([program, "images", builds, "build=2882400001", "version=0.2.0-dev"],
+                   check=True)
+    versions = [release("0.1.0", 1, "2026-11-02"), release("0.2.0", 2, "2027-01-15"),
+                release("0.3.0-rc.1", 2, "2027-02-01")]
+    site = build(folder / "site", *versions, *sorted(builds.iterdir()))
     browser = chrome.Chrome(folder / "profile")
 
 
@@ -54,9 +58,35 @@ def tearDownModule():
     shutil.rmtree(folder, ignore_errors=True)
 
 
-def build(place, *images):
-    subprocess.run([sys.executable, HERE.parent / "build.py", place, *images], check=True,
+def build(place, *folders):
+    subprocess.run([sys.executable, HERE.parent / "build.py", place, *folders], check=True,
                    stdout=subprocess.DEVNULL)
+    return place
+
+
+def release(version, security, date):
+    """A folder with the files of an invented release."""
+    place = folder / f"release-{version}"
+    made = folder / f"made-{version}"
+    number = int(hashlib.sha256(version.encode()).hexdigest()[:8], 16)
+    subprocess.run([program, "images", made, f"version={version}", f"age={security}",
+                    f"build={number}"], check=True)
+    place.mkdir()
+    images = []
+    for name in ("portsprout_air", "portsprout_air_wireguard"):
+        about = {"service": name, "build": f"{number:08x}", "security": security}
+        for part, path in (("image", f"{name}.bin"), ("bootloader", "bootloader/bootloader.bin"),
+                           ("table", "partition_table/partition-table.bin")):
+            data = (made / name / path).read_bytes()
+            file = f"{part}-{name}-{version}.bin"
+            (place / file).write_bytes(data)
+            about[part] = {"file": file, "size": len(data),
+                           "sha256": hashlib.sha256(data).hexdigest()}
+        images.append(about)
+    (place / "NOTICES.txt").write_text("Invented\n")
+    (place / "release.json").write_text(json.dumps({
+        "format": 1, "version": version, "date": date, "images": images,
+        "notes": f"https://example.com/releases/{version}"}))
     return place
 
 
@@ -100,25 +130,28 @@ class Case(unittest.TestCase):
         page.press("Connect device")
         page.wait(title)
 
+    def copy_of_the_site(self):
+        place = folder / "changed"
+        shutil.copytree(site, place)
+        self.addCleanup(shutil.rmtree, place)
+        return place
+
     def enter_wifi(self, page, password=PASSWORD):
         page.wait("Connect to your Wi-Fi.")
         page.fill(name=SSID, passphrase=password)
         page.press("Continue")
 
     def enter_tunnel(self, page, text=TUNNEL):
+        page.wait("Add your WireGuard file.")
         path = folder / "tunnel.conf"
         path.write_text(text)
         page.choose_file("Choose file", path)
 
-    def installed(self, board, name, slot=SLOT):
-        """The flash holds the files of the image and nothing else in the slot."""
-        built = builds / name
+    def installed(self, board, name, slot=SLOT, version="0.2.0"):
+        """The flash holds the files of the version."""
         flash = board.flash
-        image = (built / f"{name}.bin").read_bytes()
-        self.assertEqual(flash[slot:slot + len(image)], image)
-        for path, offset in (("bootloader/bootloader.bin", 0),
-                             ("partition_table/partition-table.bin", 0x8000)):
-            data = (built / path).read_bytes()
+        for part, offset in (("image", slot), ("bootloader", 0), ("table", 0x8000)):
+            data = (folder / f"release-{version}" / f"{part}-{name}-{version}.bin").read_bytes()
             self.assertEqual(flash[offset:offset + len(data)], data)
         return flash
 
@@ -131,16 +164,30 @@ class Installation(Case):
         before = len(page.requests)
         page.press("Continue")
         page.wait("How would you like to connect?")
+        self.assertIn("Version 0.2.0.", page.text)
+        self.assertNotIn("0.1.0", page.text)
         page.press("Continue")
+        page.wait("Connect to your Wi-Fi.")
+        self.assertIn("2.4 GHz", page.text)
+        # Only the chosen image is loaded, and nothing after it.
+        files = [f"{self.origin}/images/0.2.0/{part}-portsprout_air-0.2.0.bin"
+                 for part in ("bootloader", "table", "image")]
+        self.assertEqual(sorted(page.requests[before:]), sorted(files))
         self.enter_wifi(page)
         page.wait("Ready to install.")
         self.assertIn(SSID, page.text)
+        self.assertIn("Version 0.2.0", page.text)
         page.press("Install Portsprout")
         page.wait("Sign in to Tailscale.")
         link = page.run("document.querySelector('.actions a').href")
         self.assertEqual(link, "https://login.example.com/a/1f2e3d4c5b6a")
         page.wait("Your Portsprout is online.")
         self.assertIn("Not tried yet", page.text)
+        self.assertNotIn("connected.", page.text)
+        page.press("Copy the address")
+        address = page.run("navigator.clipboard.readText()")
+        self.assertRegex(address, r"^192\.0\.2\.\d+$")
+        self.assertIn(address, page.text)
         page.press("Finish")
         page.wait("You can unplug the board.")
 
@@ -151,16 +198,28 @@ class Installation(Case):
         slot = [SLOT + i * 0x10000 for i in range(17)]
         self.assertEqual(board.log[:17], slot)
         self.assertIn(board.log[-1], (0x10000, 0x11000))
-        self.assertEqual(page.requests[before:], [], "nothing is loaded after the start")
+        self.assertEqual(len(page.requests), before + len(files))
 
     def test_without_a_network_after_loading(self):
         board = self.board("blank")
         page = self.open(board)
-        page.run("new Promise((r) => setTimeout(r, 300))")
-        page.call("Network.emulateNetworkConditions", offline=True, latency=0,
-                  downloadThroughput=0, uploadThroughput=0)
+
+        def network(offline):
+            page.call("Network.emulateNetworkConditions", offline=offline, latency=0,
+                      downloadThroughput=-1, uploadThroughput=-1)
+        network(True)
         self.found(page)
         page.press("Continue")
+        page.press("Continue")
+        page.wait("The software could not be downloaded.")
+        self.assertIn("Nothing on the board was changed.", page.text)
+        self.assertTrue(all("DISCONNECTED" in m for m in page.messages))
+        page.messages.clear()
+        network(False)
+        page.press("Download again")
+        page.wait("Connect to your Wi-Fi.")
+        network(True)
+        page.press("Back")
         page.press("Continue")
         self.enter_wifi(page)
         page.press("Install Portsprout")
@@ -212,10 +271,35 @@ class Installation(Case):
         page.press("Continue")
         page.wait("Ready to install.")
         page.press("Install Portsprout")
-        page.wait("You’re connected.")
+        page.wait("Your Portsprout is online.")
         flash = self.installed(board, "portsprout_air", OTHER_SLOT)
         self.assertEqual(flash[SETTINGS:SETTINGS + 0x6000], before[SETTINGS:SETTINGS + 0x6000])
         self.assertEqual(flash[SLOT:SLOT + 0x100000], before[SLOT:SLOT + 0x100000])
+
+    def test_with_the_keyboard(self):
+        page = self.open(self.board("blank"))
+
+        def go(name):
+            for _ in range(8):
+                page.key("Tab", 9)
+                if page.run("document.activeElement.textContent") == name:
+                    page.key("Enter", 13)
+                    return
+            self.fail(f"{name} cannot be reached:\n{page.text}")
+        go("Connect device")
+        page.wait("Portsprout Air detected")
+        self.assertEqual(page.run("document.activeElement.tagName"), "H1")
+        go("Continue")
+        page.wait("How would you like to connect?")
+        page.key("Tab", 9)
+        page.key("ArrowDown", 40)
+        self.assertEqual(page.run("document.querySelector(':checked').value"), "1")
+        page.key("ArrowUp", 38)
+        page.key("Enter", 13)
+        self.enter_wifi(page)
+        page.wait("Ready to install.")
+        go("Install Portsprout")
+        page.wait("Your Portsprout is online.")
 
     def test_another_network_on_the_same_board(self):
         board = self.board("tailscale")
@@ -223,6 +307,7 @@ class Installation(Case):
         self.found(page, "This board already runs")
         page.press("Continue")
         page.press("Continue")
+        page.wait("Which network should the board use?")
         page.press("Change")
         page.press("Continue")
         self.enter_wifi(page)
@@ -245,8 +330,7 @@ class Installation(Case):
         page.press("Change to Tailscale")
         self.enter_wifi(page)
         page.wait("Ready to install.")
-        self.assertIn("All settings on the board are erased.",
-                      page.run("document.querySelector('main').textContent"))
+        self.assertIn("This erases all settings on the board. You have no backup.", page.text)
         page.press("Install Portsprout")
         page.wait("Your Portsprout is online.")
         self.assertNotIn(b"example-wifi", board.flash[SETTINGS:SETTINGS + 0x6000])
@@ -286,6 +370,118 @@ class Installation(Case):
         self.found(page, "This board has another program.")
         page.press("Cancel")
         self.found(page, "This board has another program.")
+
+
+class Versions(Case):
+    def to_the_versions(self, *arguments, service="Tailscale", place=None):
+        page = self.open(self.board(*arguments), place)
+        page.press("Connect device")
+        page.wait("Portsprout Air detected" if arguments[0] == "blank" else "This board")
+        page.press("Continue")
+        page.press(service)
+        page.press("Choose another version")
+        page.wait(f"Which version for {service}?")
+        return page
+
+    def names(self, page):
+        return page.run("[...document.querySelectorAll('.choice b')].map((b) => b.textContent)")
+
+    def test_an_older_version(self):
+        page = self.to_the_versions("blank", service="WireGuard")
+        self.assertEqual(self.names(page), ["Pre-release 0.3.0-rc.1", "Version 0.2.0",
+                                            "Version 0.1.0", "Local build abcdef01"])
+        self.assertEqual(page.run("document.querySelector(':checked').value"), "1")
+        self.assertIn("It lacks what 0.2.0 has fixed.", page.text)
+        page.press("Version 0.1.0")
+        page.press("Continue")
+        self.enter_tunnel(page)
+        page.wait("Your file works.")
+        page.press("Continue")
+        self.enter_wifi(page)
+        page.wait("Ready to install.")
+        self.assertIn("Version 0.1.0", page.text)
+        page.press("Install Portsprout")
+        page.wait("Your Portsprout is online.")
+        self.installed(page.board, "portsprout_air_wireguard", version="0.1.0")
+
+    def test_a_local_build(self):
+        place = build(folder / "local", *sorted(builds.iterdir()))
+        self.addCleanup(shutil.rmtree, place)
+        page = self.open(self.board("blank"), place)
+        self.found(page)
+        page.press("Continue")
+        page.wait("How would you like to connect?")
+        self.assertIn("Local build abcdef01.", page.text)
+        self.assertNotIn("Choose another version", page.text)
+        page.press("Continue")
+        self.enter_wifi(page)
+        page.wait("Ready to install.")
+        text = page.run("document.querySelector('main').textContent")
+        self.assertIn("Local build abcdef01", text)
+        self.assertNotIn("0.2.0", text)
+
+    def test_versions_that_the_board_refuses(self):
+        page = self.to_the_versions("tailscale", "age=2")
+        self.assertEqual(self.names(page), ["Pre-release 0.3.0-rc.1", "Version 0.2.0"])
+        self.assertIn("Not listed: 2, because the board refuses them.", page.text)
+
+    def test_a_board_that_refuses_all_versions(self):
+        page = self.open(self.board("tailscale", "age=3"))
+        self.found(page, "This board already runs")
+        page.press("Continue")
+        page.wait("This page has no version for your board.")
+
+    def test_settings_of_a_newer_version(self):
+        page = self.to_the_versions("tailscale", "version=0.2.0")
+        page.press("Version 0.1.0")
+        page.press("Continue")
+        page.wait("Which network should the board use?")
+        self.assertIn("The board has version 0.2.0, which is newer than 0.1.0.", page.text)
+        page.press("Back")
+        page.press("Continue")
+        page.wait("Which network should the board use?")
+
+    def test_the_order_of_versions(self):
+        page = self.open()
+        order = ["0.1.0-alpha", "0.1.0-alpha.1", "0.1.0-alpha.beta", "0.1.0-beta.2",
+                 "0.1.0-beta.11", "0.1.0-rc-1.1", "0.1.0", "0.2.0", "0.10.0", "1.0.0"]
+        got = page.run(f"""import('./images.js').then(({{ compare }}) => {{
+            const all = {json.dumps(order)};
+            return all.map((a) => all.map((b) => Math.sign(compare(a, b))));
+        }})""")
+        size = range(len(order))
+        self.assertEqual(got, [[(a > b) - (a < b) for b in size] for a in size])
+        import build as page_build
+        self.assertEqual(sorted(order[::-1], key=page_build.order), order)
+
+
+class Build(unittest.TestCase):
+    def refused(self, reason, change):
+        place = pathlib.Path(tempfile.mkdtemp(dir=folder))
+        shutil.copytree(folder / "release-0.1.0", place / "release")
+        about = json.loads((place / "release" / "release.json").read_text())
+        change(about, place / "release")
+        (place / "release" / "release.json").write_text(json.dumps(about))
+        answer = subprocess.run(
+            [sys.executable, HERE.parent / "build.py", place / "site", place / "release"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.assertNotEqual(answer.returncode, 0)
+        self.assertIn(reason, answer.stdout)
+        self.assertFalse((place / "site").exists())
+
+    def test_a_release_that_is_not_what_it_says(self):
+        image = "image-portsprout_air-0.1.0.bin"
+        for reason, change in [
+            ("format 2", lambda a, _: a.update(format=2)),
+            ("no version of a release", lambda a, _: a.update(version="0.1.0-dev")),
+            ("not what its release.json says", lambda a, _: a.update(version="0.1.1")),
+            ("not what its release.json says", lambda a, _: a["images"][0].update(security=2)),
+            ("not what its release.json says", lambda a, _: a["images"][0].update(build="0" * 8)),
+            ("a file outside", lambda a, _: a["images"][0]["table"].update(file="../table.bin")),
+            ("not the file of", lambda _, p: (p / image).write_bytes(b"other")),
+        ]:
+            with self.subTest(reason):
+                self.refused(reason, change)
 
 
 class Refusals(Case):
@@ -328,36 +524,74 @@ class Refusals(Case):
         page.press("Try again")
         page.wait("Portsprout Air detected")
 
+    def refused_image(self, place, title):
+        board = self.board("blank")
+        page = self.open(board, place)
+        self.found(page)
+        page.press("Continue")
+        page.press("Continue")
+        page.wait(title)
+        self.assertEqual(board.log, [])
+        return page
+
     def test_a_damaged_image(self):
-        place = folder / "damaged"
-        shutil.copytree(site, place)
-        self.addCleanup(shutil.rmtree, place)
-        image = next(place.glob("images/image-*.bin"))
+        place = self.copy_of_the_site()
+        image = place / "images" / "0.2.0" / "image-portsprout_air-0.2.0.bin"
+        good = image.read_bytes()
+        image.write_bytes(good[:-1000] + bytes([good[-1000] ^ 1]) + good[-999:])
+        page = self.refused_image(place, "The downloaded software is damaged.")
+        self.assertIn("Nothing on the board was changed.".lower(), page.text.lower())
+        page.press("Back")
+        page.wait("How would you like to connect?")
+        page.press("Continue")
+        page.wait("The downloaded software is damaged.")
+        image.write_bytes(good)
+        page.press("Download again")
+        page.wait("Connect to your Wi-Fi.")
+
+    def test_an_image_that_the_rules_refuse(self):
+        # The checksum of the list is right, but the image itself is not sound.
+        place = self.copy_of_the_site()
+        image = place / "images" / "0.2.0" / "image-portsprout_air-0.2.0.bin"
         data = bytearray(image.read_bytes())
         data[-1000] ^= 1
         image.write_bytes(data)
-        board = self.board("blank")
-        page = self.open(board, place, "The downloaded software is damaged.")
-        data[-1000] ^= 1
-        image.write_bytes(data)
-        page.press("Download again")
-        page.wait("Let’s set up")
-        self.assertEqual(board.resets, 0)
+        listed = place / "releases.json"
+        old = hashlib.sha256((versions[1] / image.name).read_bytes()).hexdigest()
+        new = hashlib.sha256(data).hexdigest()
+        self.assertIn(old, listed.read_text())
+        listed.write_text(listed.read_text().replace(old, new))
+        self.refused_image(place, "The downloaded software is damaged.")
 
-    def test_an_image_that_the_rules_refuse(self):
-        # The checksum of the manifest is right, but the image itself is not sound.
-        import hashlib
-        place = folder / "unsound"
-        shutil.copytree(site, place)
-        self.addCleanup(shutil.rmtree, place)
-        manifest = json.loads((place / "manifest.json").read_text())
-        entry = manifest["images"][0]["image"]
-        data = bytearray((place / entry["path"]).read_bytes())
-        data[-1000] ^= 1
-        (place / entry["path"]).write_bytes(data)
-        entry["sha256"] = hashlib.sha256(data).hexdigest()
-        (place / "manifest.json").write_text(json.dumps(manifest))
-        self.open(place=place, start="The downloaded software is damaged.")
+    def test_an_image_that_differs_from_the_list(self):
+        place = self.copy_of_the_site()
+        listed = json.loads((place / "releases.json").read_text())
+        for change in ({"version": "0.2.1"}, {"images": [
+                {**i, "security": 3} for i in listed["releases"][1]["images"]]}):
+            with self.subTest(change):
+                releases = [listed["releases"][0], {**listed["releases"][1], **change}]
+                (place / "releases.json").write_text(json.dumps({**listed, "releases": releases}))
+                (place / "images" / "0.2.1").mkdir(exist_ok=True)
+                for path in (place / "images" / "0.2.0").iterdir():
+                    shutil.copy(path, place / "images" / "0.2.1")
+                page = self.refused_image(place, "The downloaded software is damaged.")
+                self.assertIn("not what the list says",
+                              page.run("document.querySelector('main').textContent"))
+
+    def test_lists_that_the_page_refuses(self):
+        place = self.copy_of_the_site()
+        listed = place / "releases.json"
+        good = json.loads(listed.read_text())
+        elsewhere = json.loads(listed.read_text())
+        elsewhere["releases"][0]["images"][0]["image"]["file"] = "../../image.bin"
+        for text, title in [
+            (json.dumps({**good, "format": 2}), "This page is out of date."),
+            (json.dumps(elsewhere), "The downloaded software is damaged."),
+            ("[", "The downloaded software is damaged."),
+        ]:
+            with self.subTest(title):
+                listed.write_text(text)
+                self.open(place=place, start=title)
 
     def test_no_images(self):
         place = build(folder / "empty")
@@ -377,12 +611,14 @@ class Refusals(Case):
         page.fill(passphrase="short")
         page.press("Continue")
         self.assertIn("Enter the name of the network.", page.text)
+        self.assertEqual(page.run("document.activeElement.name"), "name")
         page.fill(name="ä" * 17, passphrase="long enough")
         page.press("Continue")
         self.assertIn("at most 32 bytes", page.text)
         page.fill(name=SSID, passphrase="short")
         page.press("Continue")
         self.assertIn("at least 8 characters", page.text)
+        self.assertEqual(page.run("document.activeElement.name"), "passphrase")
         page.fill(passphrase="x" * 64)
         page.press("Continue")
         self.assertIn("at most 63 characters", page.text)
@@ -454,8 +690,10 @@ class Trouble(Case):
         board = self.board("tailscale", "block=100")
         page = self.open(board)
         self.found(page, "This board already runs")
-        for _ in range(3):
-            page.press("Continue")
+        page.press("Continue")
+        page.press("Continue")
+        page.wait("Which network should the board use?")
+        page.press("Continue")
         page.press("Install Portsprout")
         page.press("Stop")
         page.wait("Stop the installation?")
@@ -464,7 +702,7 @@ class Trouble(Case):
         page.wait("You stopped the installation.")
         self.assertIn("The previous version still starts.", page.text)
         page.press("Continue installing")
-        page.wait("You’re connected.")
+        page.wait("Your Portsprout is online.")
 
     def test_a_refused_password(self):
         board = self.board("blank")
@@ -476,8 +714,17 @@ class Trouble(Case):
         page.press("Install Portsprout")
         page.wait(f"The board could not join {SSID}.")
         self.assertIn("The password is probably wrong.", page.text)
+        page.press("Show")
+        page.run("document.activeElement.blur()")
         page.fill(passphrase=PASSWORD)
-        time.sleep(0.3)  # The board repeats its report, and the field keeps its value.
+        page.run("document.querySelector('h1').focus()")
+        time.sleep(0.6)  # The board repeats its report, and the page draws itself again.
+        state = page.run("""(() => {
+            const button = document.querySelector('.field button');
+            const field = document.querySelector('[name=passphrase]');
+            return [button.ariaLabel, field.type, field.value, document.activeElement.tagName];
+        })()""")
+        self.assertEqual(state, ["Hide password", "text", PASSWORD, "H1"])
         page.press("Try again")
         page.wait("Your Portsprout is online.")
         self.assertIn(PASSWORD.encode(), board.flash[SETTINGS:SETTINGS + 0x6000])
@@ -537,7 +784,8 @@ class Emulator(Case):
         self.enter_wifi(page)
         page.press("Install Portsprout")
         # The emulator needs minutes to write, and reaches neither service.
-        page.wait("Connect your WireGuard server." if wireguard else "Connecting to", 900)
+        page.wait("Connect your WireGuard server." if wireguard
+                  else ("Connecting to", "The board has no connection."), 900)
         self.assertEqual(board.problems, [])
         flash = board.flash
         self.assertEqual(flash[SLOT:SLOT + len(image)], image)

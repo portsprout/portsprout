@@ -1,4 +1,7 @@
 // The words: one page for each state of the installation, laid out by view.js.
+import { isRelease } from './images.js';
+import { el } from './view.js';
+
 const DEVICE = 'USB JTAG/serial debug unit';
 const SOURCE = 'https://github.com/portsprout/portsprout/tree/main/tools/sprout#readme';
 /** Below this signal strength large packets are lost, see docs/benchmarks/air-tailscale.md. */
@@ -38,6 +41,7 @@ const other = (label, call) => ({ label, call });
 const danger = (label, call) => ({ label, kind: 'danger', call });
 const BACK = other('Back', 'back');
 const AGAIN = main('Connect device', 'connect');
+const RELOAD = main('Load the page again', 'reload');
 
 const HELP = steps(
   'Try another cable. Many USB cables only charge and carry no data.',
@@ -80,7 +84,7 @@ export function broken(error, writing) {
       ? 'The installation is not complete, and the board may not start. Load the page again '
         + 'and install once more.'
       : 'Load it again and start over. If the board does nothing, press its button marked RST.',
-    actions: [main('Load the page again', 'reload')],
+    actions: [RELOAD],
     more: details({ kind: 'code', text: String(error) }),
     way: '',
   };
@@ -88,26 +92,42 @@ export function broken(error, writing) {
 
 const NO_IMAGES = {
   none: ['There is no software to install here yet.',
-    'Nobody has put a Portsprout image next to this page. You can build one yourself and '
+    'Nobody has put a version of Portsprout next to this page. You can build one yourself and '
     + 'install it with sprout.'],
   offline: ['The software could not be downloaded.',
     'Check that this computer is online. Nothing on the board was changed.'],
   damaged: ['The downloaded software is damaged.',
     'It cannot be installed, and nothing on the board was changed. If this happens again, do '
     + 'not install it from this address.'],
+  unknown: ['This page is out of date.',
+    'It cannot read the list of versions. Load it again. If that does not help, whoever runs this '
+    + 'page has to update it.'],
 };
 
-function noImages({ kind, message }) {
+/** `again`: the call that loads the same once more. */
+function noImages({ kind, message }, again) {
   const [title, words] = NO_IMAGES[kind];
+  const action = {
+    none: { label: 'Read about sprout', kind: 'main', link: SOURCE },
+    unknown: RELOAD,
+  }[kind];
   return {
     title,
     text: words,
-    actions: kind === 'none'
-      ? [{ label: 'Read about sprout', kind: 'main', link: SOURCE }]
-      : [main('Download again', 'loadImages')],
+    actions: [action ?? main('Download again', again)],
     more: message ? details({ kind: 'code', text: message }) : [],
     way: WAY.plug,
   };
+}
+
+const date = (day) => new Date(day).toLocaleDateString('en-GB', {
+  day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC',
+});
+
+/** A local build has no number, and the page does not invent one. */
+function named({ version, early, build }) {
+  if (!version) return `Local build ${build}`;
+  return early ? `Pre-release ${version}` : `Version ${version}`;
 }
 
 function imageError(error) {
@@ -117,6 +137,7 @@ function imageError(error) {
       + 'for it.',
     'flash-too-small': `The board has ${megabytes(a)} MB of flash memory. This software needs `
       + `${megabytes(b)} MB.`,
+    'lower-security': 'The board refuses this version, because its security version is lower.',
     'other-layout': 'The image does not fit the layout of the board.',
   };
   return words[name] ?? `This image cannot be installed (${name}).`;
@@ -128,6 +149,7 @@ const PASSWORD = {
 };
 const NAME = {
   name: 'Enter the name of the network.',
+  'odd-name': 'The name of a network cannot contain a tab or a line break.',
   'long-name': 'The name of a network has at most 32 bytes.',
 };
 
@@ -143,10 +165,11 @@ function password(f, error) {
 }
 
 function facts(f) {
-  const { program, service, build, name } = f.found;
+  const { program, service, build, name, version = '' } = f.found;
+  const number = isRelease(version) ? `${version} ` : '';
   const holds = {
     nothing: f.found.blank === '1' ? 'Nothing' : 'No program',
-    portsprout: `Portsprout with ${service}, build ${build}`,
+    portsprout: `Portsprout ${number}with ${service}, build ${build}`,
     other: name ? `Another program, ${name}` : 'Another program',
   };
   return [
@@ -256,9 +279,20 @@ const PAGES = {
   }),
 
   service(f) {
-    if (!f.releases) {
+    if (!f.images) {
       return {
-        key: 'loading', step: 2, title: 'Loading the software.', way: WAY.tunnel,
+        key: 'loading', step: 2, title: 'Loading the list of versions.', way: WAY.tunnel,
+      };
+    }
+    const { services } = f;
+    if (services.length === 0) {
+      return {
+        step: 2,
+        title: 'This page has no version for your board.',
+        text: `The board has security version ${f.found.security} and refuses a lower one. Every `
+          + 'version on this page has a lower one. Nothing on the board was changed.',
+        actions: [main('Connect another board', 'connect'), BACK],
+        way: WAY.odd,
       };
     }
     const words = {
@@ -267,21 +301,78 @@ const PAGES = {
       peer: ['Connect to an existing WireGuard server.',
         'Experimental. You need a file from the server.'],
     };
-    const chosen = f.release ?? f.releases.find((r) => r.name === f.found.service)
-      ?? f.releases.find((r) => r.access === 'login') ?? f.releases[0];
+    const chosen = services.find((s) => s.versions.includes(f.release))
+      ?? services.find((s) => s.name === f.found.service) ?? services[0];
     return {
       step: 2,
       title: 'How would you like to connect?',
       body: [
-        ...f.releases.map((r) => {
-          const [about, more] = words[r.access];
-          return { kind: 'choice', name: r.name, text: about, note: more, on: r === chosen };
+        ...services.map((s) => {
+          const [about, more] = words[s.access];
+          const says = `${more} ${named(s.chosen)}.`;
+          return { kind: 'choice', name: s.name, text: about, note: says, on: s === chosen };
         }),
         ...(f.notice ? [problem(imageError(f.notice))] : []),
       ],
-      actions: [main('Continue', 'service'), BACK],
+      actions: [
+        main('Continue', 'service'),
+        BACK,
+        ...(services.some((s) => s.versions.length > 1)
+          ? [{ label: 'Choose another version', kind: 'plain', call: 'versions' }] : []),
+      ],
       way: WAY.tunnel,
     };
+  },
+
+  versions(f) {
+    const { name, project, versions, newest, chosen } = f.wanted;
+    const refused = f.refused(project);
+    const about = (i) => {
+      if (!i.version) return 'Built by whoever runs this page. It has no version number.';
+      if (i === newest) return 'The newest version.';
+      if (i.early) return 'For testing. It may not work.';
+      return `It lacks what ${newest.version} has fixed.`;
+    };
+    const changes = versions.filter((i) => i.version && i.notes?.startsWith('https://'));
+    return {
+      step: 2,
+      title: `Which version for ${name}?`,
+      text: 'Take the newest, unless you have a reason not to. An older one may not understand '
+        + 'the settings of a newer one that is on the board. Then you have to start over.',
+      body: [
+        ...versions.map((i) => ({
+          kind: 'choice', name: named(i), text: i.version ? date(i.date) : '', note: about(i),
+          on: i === chosen,
+        })),
+        ...(refused ? [note(`Not listed: ${refused}, because the board refuses `
+          + `${refused === 1 ? 'it' : 'them'}. The board has security version ${f.found.security}, `
+          + 'and does not go back to a lower one.')] : []),
+      ],
+      actions: [main('Continue', 'version'), BACK],
+      more: changes.length ? [{
+        title: 'What changed',
+        body: changes.map((i) => ({
+          kind: 'node',
+          node: el('p', null, el('a', {
+            href: i.notes, target: '_blank', rel: 'noopener noreferrer',
+          }, named(i))),
+        })),
+      }] : [],
+      way: WAY.tunnel,
+    };
+  },
+
+  loading: () => ({
+    step: 2,
+    title: 'Downloading the software.',
+    text: 'After this, the installation does not need the internet on this computer.',
+    actions: [BACK],
+    way: WAY.tunnel,
+  }),
+
+  unloaded(f) {
+    const page = noImages(f.unloaded, 'loadAgain');
+    return { step: 2, ...page, actions: [...page.actions, BACK], way: WAY.ready };
   },
 
   replace(f) {
@@ -314,7 +405,9 @@ const PAGES = {
       body: f.networkChoices.map((c) => {
         const [name, about, more] = words[c];
         return { kind: 'choice', name, text: about, note: more, on: c === f.network };
-      }),
+      }).concat(f.older ? [note(`The board has version ${f.found.version}, which is newer than `
+        + `${f.release.version}. If it does not connect with its old settings, install again and `
+        + 'choose “Start over”.')] : []),
       actions: [main('Continue', 'keep'), BACK],
       way: WAY.router,
     };
@@ -375,14 +468,15 @@ const PAGES = {
       text: 'Enter the network your Portsprout will use.',
       body: [
         ...(reasons[f.notice] ? [problem(reasons[f.notice])] : []),
-        { kind: 'field', name: 'name', label: 'Network name', value: f.ssid, error: NAME[f.notice] },
+        { kind: 'field', name: 'name', label: 'Network name', value: f.ssid, error: NAME[f.notice],
+          hint: 'The board needs 2.4 GHz Wi-Fi. It cannot see a network that is 5 GHz only.' },
         password(f, PASSWORD[f.notice]),
       ],
       actions: [main('Continue', 'wifi'), ...(f.installed ? [] : [BACK])],
       more: [{
         title: 'Which networks work, and where the password goes',
-        body: [text('The board uses 2.4 GHz Wi-Fi with WPA2 or newer. Networks that open a '
-          + 'sign-in page do not work. The password goes over the cable to the board, which '
+        body: [text('The network needs WPA2 or newer. Networks that open a sign-in page, as in '
+          + 'hotels, do not work. The password goes over the cable to the board, which '
           + 'stores it unencrypted. It is not sent anywhere else and this page does not keep it.')],
       }],
       way: WAY.router,
@@ -414,18 +508,24 @@ const PAGES = {
     const settings = (f.erases && 'All settings on the board are erased.')
       || (f.keeps && 'They stay as they are.')
       || 'The board stores its network when it starts.';
+    const lost = [
+      f.found.program === 'other' && 'the program',
+      f.erases && 'all settings',
+    ].filter(Boolean).join(' and ');
     return {
       step: 4,
       title: 'Ready to install.',
+      text: lost && `This erases ${lost} on the board. ${f.saved ? 'You have a backup.' : 'You have no backup.'}`,
       body: [
         fact('Device', 'Portsprout Air'),
+        fact('Software', named(release)),
         fact('Connects with', release.name),
         fact('Wi-Fi', f.networkName),
       ],
       actions: [main('Install Portsprout', 'install'), BACK],
       more: details(
-        fact('Software', `Build ${release.build}, ${kilobytes(release.size)} KB`),
-        fact('Checksum', 'Correct', 'ok', 'The file is the one that this page lists (SHA-256).'),
+        fact('Build', `${release.build}, ${kilobytes(release.size)} KB`),
+        fact('Checksum', 'Correct', 'ok', 'The files are those that this page lists (SHA-256).'),
         fact('Signature', 'Not signed', 'no', 'Nobody has vouched for who made the file.'),
         fact('Written to', `Slot ${plan.slot}. ${plan.previous === '1'
           ? 'The previous version stays in the other slot.'
@@ -493,7 +593,9 @@ const PAGES = {
     }
     if (name === 'reconnecting') {
       return {
-        step, title: 'The board lost its connection.', text: 'It tries again.', way: tunnel('busy'),
+        // A board that was never connected reports this too.
+        step, title: 'The board has no connection.', text: 'It tries again by itself.', body: slow,
+        way: tunnel('busy'),
       };
     }
     if (name === 'error') {
@@ -563,28 +665,41 @@ const PAGES = {
 
   online(f) {
     const weak = f.signal !== '' && Number(f.signal) < WEAK;
-    const place = 'any USB power supply within range of this Wi-Fi network.';
-    const see = f.peer
-      ? 'check that it answers through the tunnel.' : 'check that it appears in Tailscale.';
     return {
-      // A start from stored settings has been seen only if the board kept them.
-      title: f.keeps ? 'You’re connected.' : 'Your Portsprout is online.',
-      text: f.keeps
-        ? `Your Portsprout is ready. You can now connect it to ${place}`
-        : `It should also start by itself, but this has not been tried yet. Connect it to ${place} `
-          + `Then ${see}`,
+      title: 'Your Portsprout is online.',
+      text: 'This page cannot see whether your other devices reach it. Try that next.',
       body: [
         fact('Portsprout', 'Installed', 'ok'),
         fact('Wi-Fi', `Connected to ${f.networkName}`, weak ? 'warn' : 'ok', weak
           ? `The signal is weak, −${Math.abs(f.signal)} dBm. Updates and large files may fail. `
             + `−${-WEAK} dBm or better is recommended.` : undefined),
         fact(f.release.name, f.peer ? 'The server answers' : 'Signed in', 'ok'),
-        fact('From your devices', 'Not tried yet', 'no', f.peer
-          ? `Its address in the tunnel is ${f.address}.`
-          : `Open Tailscale on another device. The board has the address ${f.address}.`),
+        fact('From your devices', 'Not tried yet', 'no', `The board has the address ${f.address}.`),
+        steps(
+          f.peer ? `On a device that is connected to your server, run “ping ${f.address}”.`
+            : 'Open Tailscale on your phone or computer. The board should be in the list as '
+              + `“portsprout-air”, with the address ${f.address}.`,
+          'Finish here. Then connect the board to any USB power supply within range of this Wi-Fi '
+            + 'network.',
+          'Try the first step again. The board should start by itself, which can take a '
+            + 'minute.',
+        ),
         ...(f.tunnel ? [note('You can delete the file with the preshared key.')] : []),
       ],
-      actions: [main('Finish', 'finish'), other('Set up another', 'cancel')],
+      actions: [main('Finish', 'finish'), { label: 'Copy the address', copy: f.address },
+        other('Set up another', 'cancel')],
+      more: [{
+        title: 'If it does not work',
+        body: [steps(...(f.peer ? [
+          'Check that your server passes traffic on between its devices.',
+          `Check that AllowedIPs on the device contains ${f.address}, and that AllowedIPs in the `
+            + 'file for the board contains the address of the device.',
+        ] : [
+          'Check that Tailscale is on, and signed in to the same network as the board.',
+          'Check in the Tailscale admin console that the board is approved and not expired.',
+        ]), 'If the board does not come back on another power supply, move it closer to the router. '
+          + 'You can also connect it to this computer again and install once more.')],
+      }],
       way: `all low ${ONLINE} vpn=on|The way from the board into the VPN is open`,
     };
   },
@@ -702,12 +817,6 @@ const TROUBLE = {
     actions: [main('Connect another board', 'connect')],
     more: details(text('Secure boot, flash encryption or the secure download mode is on.')),
   }),
-  small: (f) => trouble(f, {
-    title: 'This board has too little memory.',
-    text: `Portsprout Air needs 4 MB and this board has ${f.fault.message}. ${UNTOUCHED}`,
-    actions: [main('Connect another board', 'connect')],
-    more: [],
-  }),
   stranger: (f) => trouble(f, {
     step: 5,
     title: 'The board runs a version that this page does not know.',
@@ -727,13 +836,13 @@ const TROUBLE = {
 };
 
 const EARLY = ['start', 'help', 'nothing', 'found', 'service', 'finished'];
-const LEAVE = ['found', 'saved', 'service', 'replace', 'network', 'tunnel', 'tunnel-good', 'wifi',
-  'leftovers', 'review', 'starting', 'login', 'key', 'trouble'];
+const LEAVE = ['found', 'saved', 'service', 'versions', 'unloaded', 'replace', 'network', 'tunnel',
+  'tunnel-good', 'wifi', 'leftovers', 'review', 'starting', 'login', 'key', 'trouble'];
 
 /** The page for the state of the installation. */
 export function pageFor(f) {
   const early = f.problem && EARLY.includes(f.screen);
-  const page = early ? noImages(f.problem) : PAGES[f.screen](f);
+  const page = early ? noImages(f.problem, 'loadList') : PAGES[f.screen](f);
   const body = [...(page.body ?? [])];
   let { way } = page;
   if (f.gone && ['starting', 'login', 'key', 'online'].includes(f.screen)) {

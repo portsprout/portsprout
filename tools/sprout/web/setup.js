@@ -2,6 +2,7 @@
 // buttons do in the browser.
 export const INTRO = {
   key: 'intro',
+  step: 1,
   title: 'Let’s set up your Portsprout.',
   text: 'Connect the board to this computer with a USB data cable. The program on a board pauses while it is looked at.',
   actions: [{ label: 'Connect device', kind: 'main', call: 'setup', then: '/setup' }],

@@ -9,6 +9,7 @@
   --bg: #f6f5fb; --surface: #fff; --fg: #191529; --muted: #635e73; --line: #dedbe8;
   --edge: #79738b; --focus: #5735bd; --bad: #a9320b; --signal: #ff622d;
   --pcb: #191529; --off: #a49fb6; --ghost: #d3cee1; --tube: #e0dbff; --grip: #514770;
+  --online: #116854; --update: #5431ba; --weak: #974209;
   --mono: "DM Mono", Menlo, monospace;
   --pad: clamp(24px, 9vw, 132px);
   --calm: cubic-bezier(.32, .72, 0, 1);
@@ -17,6 +18,7 @@
   :root {
     --bg: #191529; --surface: #252038; --fg: #f6f5fb; --muted: #c6c1d7; --line: #433b58;
     --edge: #9892ad; --focus: #b9b2ff; --bad: #ff946c;
+    --online: #74dfc2; --update: #c3b4ff; --weak: #ffb078;
     --pcb: #3b3357; --off: #6f688a; --ghost: #4c4464; --tube: #453a78; --grip: #a49fb6;
   }
 }
@@ -41,6 +43,19 @@ header img { display: block; height: 30px; width: auto }
 main { flex: 1 0 auto; padding: clamp(28px, 6vh, 60px) var(--pad) 28px }
 main > div { max-width: 640px; animation: show .3s ease-out }
 main > div.wide { max-width: 860px }
+main:has(.steps) { flex: none; padding-block: clamp(20px, 4vh, 44px) 16px }
+main:has(.steps) > div { margin-inline: auto }
+.steps {
+  display: flex; align-items: center; gap: 14px; margin-bottom: 16px;
+  color: var(--muted); font: 15px/22px var(--mono);
+}
+.track { display: flex; gap: 5px; width: min(160px, 48%) }
+.track span { flex: 1; height: 5px; border-radius: 4px; background: var(--ghost) }
+.track .filled { background: var(--focus) }
+.custom { margin: 0 }
+.custom .selected { display: none }
+.custom:not([open]):has(:checked) .selected { display: inline; font-weight: 700 }
+.custom[open] summary { margin-bottom: 8px }
 
 h1 {
   margin: 0; font-size: 48px; line-height: 52px; font-weight: 700; letter-spacing: -.035em;
@@ -125,7 +140,7 @@ input.mono { font-family: var(--mono); font-size: 17px }
 input.long { padding-right: 84px }
 .field button { position: absolute; right: 4px; top: 4px; min-width: 64px; font-size: 16px }
 
-fieldset { margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 12px }
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; display: flex; flex-direction: column; gap: 12px }
 legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
 .choice {
   display: flex; gap: 16px; padding: 16px 18px; border: 1px solid var(--edge);
@@ -154,6 +169,10 @@ progress::-moz-progress-bar { background: var(--fg) }
 .boards a:hover { background: var(--surface) }
 .boards b { display: block; font-size: 20px; line-height: 28px; overflow-wrap: anywhere }
 .boards .icon.next { color: var(--muted) }
+.boards .sign:has(.ok) { color: var(--online) }
+.boards .sign:has(.ready) { color: var(--update) }
+.boards .sign:has(.warn, .bad) { color: var(--bad) }
+.boards .sign .weak { color: var(--weak); font-weight: 700 }
 nav { display: flex; flex-wrap: wrap; gap: 0 28px; border-bottom: 1px solid var(--line) }
 nav a { display: block; min-height: 48px; padding: 10px 0 8px; border-bottom: 3px solid transparent;
   text-decoration: none }
@@ -239,10 +258,21 @@ nav a[aria-current] { border-color: var(--signal); font-weight: 700 }
 @media (max-height: 790px) {
   #scene { height: 196px } #scene.tall { height: 320px } #scene.low { height: 132px }
 }
+/* Let the drawing follow the form, including on tall displays. */
+main:has(.steps) + #scene {
+  width: min(100%, 960px); margin: 8px auto 24px;
+  height: clamp(132px, 22vh, 236px);
+}
 @media (max-width: 640px) {
+  main:has(.steps) { padding: 18px 24px 8px }
+  main:has(.steps) + #scene { height: 126px; margin-bottom: 12px }
+  .steps { margin-bottom: 12px }
+  .steps ~ .body, .steps ~ .actions { margin-top: 20px }
+  .steps ~ .body { gap: 14px }
+  .steps ~ details { margin-top: 10px }
   #scene, #scene.tall { height: 180px } #scene.low { height: 120px }
   #scene.plug svg, #scene.cable svg { width: 230%; margin-left: -130% }
-  header { gap: 12px }
+  header { gap: 12px; padding: 12px 24px 0; flex-wrap: wrap }
   header img { height: 26px }
   #corner { gap: 12px; font-size: 15px }
   #corner .plain { font-size: 15px }

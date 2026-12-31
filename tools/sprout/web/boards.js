@@ -28,7 +28,10 @@ function row(board) {
     ? el('progress', { max: 100, value: board.sent, 'aria-label': `Update of ${board.name}` })
     : board.signal && `Signal ${board.signal}${board.weak ? ', weak' : ''}`;
   const state = sign(board.sign, board.state);
-  if (about) state.lastChild.append(typeof about === 'string' ? el('small', null, about) : about);
+  if (about) {
+    const signal = board.weak ? 'small.weak' : 'small';
+    state.lastChild.append(typeof about === 'string' ? el(signal, null, about) : about);
+  }
   return el('li', null, el('a', { href: `#${pathOf(board)}` },
     el('span', null, el('b', null, board.name), el('span.note', null, board.service)),
     state, sign('next', '').firstChild));

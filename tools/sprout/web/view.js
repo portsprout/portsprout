@@ -108,7 +108,7 @@ const KINDS = {
 };
 
 /** Facts and choices that follow each other form one list. */
-function items(list) {
+function items(list, firmware = false) {
   const out = [];
   let open = null;
   const choices = list.filter((i) => i.kind === 'choice');
@@ -123,7 +123,20 @@ function items(list) {
       open = row === 'DL' ? el('dl') : el('fieldset', null, el('legend', null, 'Choose one'));
       out.push(open);
     }
-    open.append(row === 'DL' ? fact(item) : choice(item, choices.indexOf(item)));
+    if (row === 'DL') {
+      open.append(fact(item));
+      continue;
+    }
+    const option = choice(item, choices.indexOf(item));
+    // The guide puts the local image last. Keep its radio in the same group
+    // and preserve its original index when the disclosure is closed.
+    if (firmware && item === choices.at(-1)) {
+      open.append(el('details.custom', { open: item.on },
+        el('summary', null, icon('next'), 'Advanced',
+          el('span.selected', null, ' · ', item.name)), option));
+    } else {
+      open.append(option);
+    }
   }
   return out;
 }
@@ -142,8 +155,9 @@ function button(action, press, busy) {
 /** `press`: what an action does. `busy`: an action goes on. */
 export function render(page, press, busy) {
   const actions = page.actions ?? [];
-  const body = items(page.body ?? []);
+  const body = items(page.body ?? [], page.id === 'firmware');
   return el(`div${page.wide ? '.wide' : ''}`, null,
+    page.step && steps(page.step),
     el('h1', { tabindex: -1 }, page.title),
     // A word joiner keeps the two parts on one line.
     page.text && el('p.lead', null, page.text.replaceAll('Wi-Fi', 'Wi-\u2060Fi')),
@@ -152,9 +166,17 @@ export function render(page, press, busy) {
     (page.more ?? []).map(more));
 }
 
-/** The place in the guide and the way out, at the top of the page. */
-export function corner({ step, corner: actions = [] }, press, busy) {
-  return el('div', { id: 'corner' }, step && el('span', null, `Step ${step} of 5`),
+function steps(current) {
+  const count = 5;
+  const bars = Array.from({ length: count }, (_, i) =>
+    el(i < current ? 'span.filled' : 'span'));
+  return el('div.steps', null, `Step ${current} of ${count}`,
+    el('span.track', { 'aria-hidden': 'true' }, bars));
+}
+
+/** The way out, at the top of the page. */
+export function corner({ corner: actions = [] }, press, busy) {
+  return el('div', { id: 'corner' },
     actions.map((a) => button({ ...a, kind: 'plain' }, press, busy)));
 }
 

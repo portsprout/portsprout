@@ -1,0 +1,67 @@
+name: Release
+
+# Builds the firmware from a tag and leaves a draft, which a person tests and publishes.
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1.1
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compare the tag with the version
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$GITHUB_REF_NAME" = "v$(cat firmware/air/version.txt)"
+          git merge-base --is-ancestor HEAD origin/main
+      - name: Build
+        run: |
+          curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o /tmp/rustup-init
+          curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o /tmp/rustup-init.sha256
+          echo "$(cut -d' ' -f1 /tmp/rustup-init.sha256)  /tmp/rustup-init" | sha256sum --check
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y --profile minimal --default-toolchain none
+          . "$HOME/.cargo/env"
+          . "$IDF_PATH/export.sh"
+          rustup toolchain install
+          tools/release/build.sh /tmp/air -D AIR_RELEASE=ON
+          tools/release/release.py make /tmp/release /tmp/air/tailscale /tmp/air/wireguard
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release
+          path: /tmp/release
+          if-no-files-found: error
+          retention-days: 7
+
+  # Runs nothing from the build, because it may write to the repository.
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: release
+      - name: Create a draft
+        run: |
+          options=(--draft --verify-tag --title "Portsprout Air ${GITHUB_REF_NAME#v}")
+          case "$GITHUB_REF_NAME" in *-*) options+=(--prerelease) ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${options[@]}" \
+            --notes "The files are not signed. NOTICES.txt has the licenses of the components." \
+            release/*
+        env:
+          GH_TOKEN: ${{ github.token }}

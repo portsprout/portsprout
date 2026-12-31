@@ -33,6 +33,7 @@ If the scanner reports a public constant, add the exact value with a reason to
 ```sh
 python3 tools/privacy/scan.py --local
 (cd tools/privacy && python3 -m unittest)
+(cd tools/release && python3 -m unittest)
 python3 tools/check_links.py
 
 host=$(rustc -vV | sed -n 's/^host: //p')

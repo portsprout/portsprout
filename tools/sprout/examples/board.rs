@@ -8,34 +8,11 @@
 #[path = "../tests/board/mod.rs"]
 mod board;
 
-use std::time::Duration;
-
-use board::*;
+use board::example;
 
 fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
-    let has = |name: &str| args.iter().any(|a| a == name);
-    let build = [0x01, 0x23, 0x45, 0x67];
-    let flash = if has("tailscale") {
-        let mut flash = installed_flash(0, build);
-        put(&mut flash, NVS, &tailscale_settings());
-        flash
-    } else if has("wireguard") {
-        wireguard_flash(build)
-    } else if has("other") {
-        foreign_flash()
-    } else {
-        blank_flash()
-    };
-    let behaviour = Behaviour {
-        block: Duration::from_millis(600),
-        dies_after: has("fails").then_some(10),
-        pace: Duration::from_millis(500),
-        login: Duration::from_secs(8),
-        ..Behaviour::default()
-    };
-    let board = SimulatedBoard::start(flash, behaviour);
-    println!("{}", board.path);
+    println!("{}", example(&args).path);
     loop {
         std::thread::park();
     }

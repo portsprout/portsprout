@@ -1,7 +1,9 @@
 mod background;
 mod command;
 mod devices;
+mod web;
 
+use std::ffi::OsStr;
 use std::io::{self, IsTerminal, Write, stdout};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
@@ -33,6 +35,7 @@ Sets up Portsprout boards over USB and manages them over the network.
 
 Usage: sprout [--port PATH [--no-reset]] [--private] [--light | --dark]
        sprout devices [--private] [--light | --dark]
+       sprout web [--no-browser]
        sprout COMMAND [BOARD] ...
 
 Without a command sprout guides through the installation over USB:
@@ -48,6 +51,9 @@ Without a command sprout guides through the installation over USB:
 
 sprout devices shows the boards that this computer knows, their state and whether an
 update is ready, and updates them. If the output is not a terminal it prints them.
+
+sprout web shows the same list as a page in the browser of this computer. No other
+computer can open the page. --no-browser only prints where it is.
 
 Commands for a board that runs. BOARD is its name in this list, its tunnel address or
 its name in the tailnet, by default portsprout-air. update, add-wifi and managers need
@@ -68,6 +74,8 @@ struct Options {
     private: bool,
     light: Option<bool>,
     devices: bool,
+    web: bool,
+    no_browser: bool,
     command: Option<Remote>,
 }
 
@@ -80,26 +88,32 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)
         private: false,
         light: None,
         devices: false,
+        web: false,
+        no_browser: false,
         command: None,
     };
     if args.next_if(|a| a == "devices").is_some() {
         o.devices = true;
+    } else if args.next_if(|a| a == "web").is_some() {
+        o.web = true;
     } else if let Some(name) = args.next_if(|a| !a.starts_with('-')) {
         let unknown = || (format!("Unknown command {name}. See sprout --help."), true);
         let command = Remote::parse(&name, args).ok_or_else(unknown)?;
         o.command = Some(command.map_err(|text| (text, true))?);
         return Ok(o);
     }
+    let guide = !o.devices && !o.web;
     while let Some(arg) = args.next() {
         match &arg[..] {
-            "--port" if !o.devices => {
+            "--port" if guide => {
                 let missing = || ("--port needs a path.".to_owned(), true);
                 o.port = Some(args.next().ok_or_else(missing)?);
             }
-            "--no-reset" if !o.devices => o.no_reset = true,
-            "--private" => o.private = true,
-            "--light" => o.light = Some(true),
-            "--dark" => o.light = Some(false),
+            "--no-reset" if guide => o.no_reset = true,
+            "--no-browser" if o.web => o.no_browser = true,
+            "--private" if !o.web => o.private = true,
+            "--light" if !o.web => o.light = Some(true),
+            "--dark" if !o.web => o.light = Some(false),
             "--help" | "-h" => return Err((HELP.into(), false)),
             "--version" => return Err((format!("sprout {}", env!("CARGO_PKG_VERSION")), false)),
             _ => return Err((format!("Unknown option {arg}. See sprout --help."), true)),
@@ -152,17 +166,20 @@ fn main() -> ExitCode {
             }
         };
     }
-    if !stdout().is_terminal() {
+    if !stdout().is_terminal() && !options.web {
         eprintln!("sprout needs a terminal.");
         return ExitCode::FAILURE;
     }
-    // A signal ends the loop below, which restores the terminal.
+    // A signal ends the loop below, which restores the terminal or deletes a file.
     let ended = Arc::new(AtomicBool::new(false));
     for signal in [SIGHUP, SIGINT, SIGTERM] {
         if let Err(e) = signal_hook::flag::register(signal, ended.clone()) {
             eprintln!("sprout cannot handle signals: {e}");
             return ExitCode::FAILURE;
         }
+    }
+    if options.web {
+        return end(web::run(&store, &starts, !options.no_browser, &ended));
     }
     let mut terminal = match ratatui::try_init() {
         Ok(t) => t,
@@ -192,6 +209,10 @@ fn main() -> ExitCode {
     };
     let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
+    end(result)
+}
+
+fn end(result: io::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -342,14 +363,15 @@ fn carry_out(effects: Vec<Effect>, app: &mut App, tasks: &Sender<Task>, stop: &A
     quit
 }
 
-fn browse(url: &str) -> io::Result<Child> {
+/// `target`: a link or a file
+fn browse(target: impl AsRef<OsStr>) -> io::Result<Child> {
     let program = if cfg!(target_os = "macos") {
         "open"
     } else {
         "xdg-open"
     };
     Command::new(program)
-        .arg(url)
+        .arg(target)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

@@ -7,7 +7,7 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers
 use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use sprout::files;
 use sprout::flash::Release;
-use sprout::fleet::span;
+use sprout::fleet::{span, suits};
 use sprout::link::Report;
 use sprout::remote::{self, Info, Remote, Trouble, explain};
 use sprout::secret::Secret;
@@ -158,8 +158,7 @@ fn describe(service: &str, i: &Info) -> String {
 
 fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(), String> {
     let (project, info) = board.look().map_err(explain)?;
-    let running = service::by_project(&project)
-        .ok_or_else(|| format!("The board runs {project}, which sprout does not know."))?;
+    let running = service::known(&project)?;
     let release: Release = match path {
         Some(p) => files::load(&p).map_err(sprout::app::load_error)?,
         None => files::built(starts)
@@ -172,12 +171,7 @@ fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(
                 )
             })?,
     };
-    if release.service != running {
-        return Err(format!(
-            "The board runs {} and the image is {}. sprout changes the service over USB only.",
-            running.name, release.service.name
-        ));
-    }
+    suits(running, &release)?;
     if info.build == release.build {
         println!("The board already runs build {}.", info.build);
         return Ok(());

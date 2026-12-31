@@ -1,0 +1,358 @@
+//! `sprout web`: what the server refuses, and the page's requests against simulated
+//! boards. The real program runs with a list of its own.
+mod board;
+mod network;
+
+use std::fs;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use network::Board;
+use sprout::store::{self, Store};
+
+const NEW: [u8; 4] = [0x2c, 0x91, 0x5f, 0x7d];
+
+struct Web {
+    child: Child,
+    folder: PathBuf,
+    entry: PathBuf,
+    host: String,
+    key: String,
+}
+
+impl Web {
+    /// With these boards in the list, which are called A, B and so on.
+    fn start(boards: &[&str], options: &[&str]) -> Self {
+        static COUNT: AtomicUsize = AtomicUsize::new(0);
+        let n = COUNT.fetch_add(1, Ordering::Relaxed);
+        let folder = std::env::temp_dir().join(format!("sprout-web-{}-{n}", std::process::id()));
+        board::build_images(&folder, NEW);
+        let store = Store::at(folder.join("portsprout/devices"));
+        for (address, name) in boards.iter().zip(["A", "B", "C"]) {
+            let change = store.change(|all| {
+                store::remember(all, address, "portsprout_air", "");
+                store::rename(all, address, name).unwrap();
+            });
+            change.unwrap();
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_sprout"))
+            .args(["web", "--no-browser"])
+            .args(options)
+            .current_dir(&folder)
+            .env("XDG_CONFIG_HOME", &folder)
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let entry = lines.nth(2).unwrap().unwrap();
+        let text = fs::read_to_string(&entry).unwrap();
+        let (_, rest) = text.split_once("url=http://").unwrap();
+        let (host, rest) = rest.split_once("/#").unwrap();
+        let (key, _) = rest.split_once('"').unwrap();
+        assert_eq!(key.len(), 64);
+        assert!(host.starts_with("127.0.0.1:") && !entry.contains(key));
+        Self {
+            child,
+            folder,
+            entry: entry.into(),
+            host: host.into(),
+            key: key.into(),
+        }
+    }
+
+    /// Status, head and body of the answer to these bytes.
+    fn send(&self, bytes: &[u8]) -> (u16, String, Vec<u8>) {
+        let mut c = TcpStream::connect(&self.host).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        c.write_all(bytes).unwrap();
+        answer(c)
+    }
+
+    /// A head with the usual lines, except for a part that is replaced.
+    fn head(&self, first: &str, length: usize, change: (&str, &str)) -> Vec<u8> {
+        let (host, key) = (&self.host, &self.key);
+        let text = format!(
+            "{first} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nX-Sprout-Key: {key}\r\n\
+             Content-Type: application/json\r\nContent-Length: {length}\r\n\r\n"
+        );
+        assert!(text.contains(change.0), "{}", change.0);
+        text.replacen(change.0, change.1, 1).into_bytes()
+    }
+
+    fn post(&self, action: &str, body: &str) -> (u16, String) {
+        let first = format!("POST /api/{action}");
+        let mut bytes = self.head(&first, body.len(), ("", ""));
+        bytes.extend(body.as_bytes());
+        let (status, _, body) = self.send(&bytes);
+        (status, String::from_utf8(body).unwrap())
+    }
+
+    fn state(&self) -> String {
+        let (status, _, body) = self.send(&self.head("GET /api/state", 0, ("", "")));
+        assert_eq!(status, 200);
+        String::from_utf8(body).unwrap()
+    }
+
+    fn until(&self, text: &str) -> String {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let state = self.state();
+            if state.contains(text) {
+                return state;
+            }
+            assert!(Instant::now() < end, "no {text} in {state}");
+            sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+impl Drop for Web {
+    fn drop(&mut self) {
+        let pid = self.child.id().to_string();
+        let _ = Command::new("kill").args(["-INT", &pid]).status();
+        let ended = self.child.wait().is_ok_and(|s| s.success());
+        let left = self.entry.exists();
+        let _ = fs::remove_dir_all(&self.folder);
+        assert!(ended && !left || std::thread::panicking());
+    }
+}
+
+fn answer(mut c: TcpStream) -> (u16, String, Vec<u8>) {
+    let mut all = Vec::new();
+    c.read_to_end(&mut all).unwrap();
+    let at = all.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+    let head = String::from_utf8(all[..at].to_vec()).unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, head, all[at + 4..].to_vec())
+}
+
+#[test]
+fn the_page_needs_no_other_host_and_holds_no_key() {
+    let web = Web::start(&[], &[]);
+    let mode = fs::metadata(&web.entry).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+    let get = |path: &str| {
+        let host = &web.host;
+        web.send(format!("GET {path} HTTP/1.1\r\nHost: {host}\r\n\r\n").as_bytes())
+    };
+    let (status, head, page) = get("/");
+    assert_eq!(status, 200);
+    for line in [
+        "Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; ",
+        "frame-ancestors 'none'",
+        "X-Content-Type-Options: nosniff",
+        "Referrer-Policy: no-referrer",
+        "Cache-Control: no-store",
+    ] {
+        assert!(head.contains(line), "{line}");
+    }
+    assert!(!head.contains("Access-Control"));
+    let page = String::from_utf8(page).unwrap();
+    assert!(!page.contains(" style=") && !page.contains("<style") && !page.contains(" on"));
+    let mut found = 0;
+    for name in ["/app.js", "/api.js", "/view.js", "/way.js", "/boards.js"] {
+        let (status, _, script) = get(name);
+        let script = String::from_utf8(script).unwrap();
+        assert_eq!(status, 200, "{name}");
+        assert!(!script.contains("innerHTML") && !script.contains("https://"));
+        found += script.matches("fetch(").count();
+    }
+    // One module talks to the server.
+    assert_eq!(found, 1);
+    for name in ["/sans.ttf", "/OFL-SpaceGrotesk.txt", "/OFL-DMMono.txt"] {
+        assert_eq!(get(name).0, 200, "{name}");
+    }
+    for path in [
+        "/x",
+        "/../Cargo.toml",
+        "//",
+        "/app.js?x",
+        "http://example.com/",
+    ] {
+        assert_eq!(get(path).0, 404, "{path}");
+    }
+    assert_eq!(get("/api/state").0, 403);
+}
+
+#[test]
+fn a_request_has_to_come_from_the_page() {
+    let web = Web::start(&[], &[]);
+    let port = web.host.split_once(':').unwrap().1;
+    let host = format!("Host: {}", web.host);
+    let origin = format!("Origin: http://{}", web.host);
+    let key = format!("X-Sprout-Key: {}", web.key);
+    let first = web.key.starts_with('0');
+    let near = format!(
+        "X-Sprout-Key: {}{}",
+        if first { "1" } else { "0" },
+        &web.key[1..]
+    );
+    let get = |change: (&str, &str)| web.send(&web.head("GET /api/state", 0, change)).0;
+    let post = |change: (&str, &str)| {
+        let bytes = [web.head("POST /api/add", 2, change), b"{}".to_vec()].concat();
+        web.send(&bytes).0
+    };
+    assert_eq!((get(("", "")), post(("", ""))), (200, 400));
+    for wrong in [
+        "example.com",
+        "127.0.0.1",
+        "127.0.0.1:1",
+        &format!("localhost:{port}"),
+        &format!("example.com:{port}"),
+        &format!("127.0.0.1.example.com:{port}"),
+    ] {
+        let (a, b) = (format!("Host: {wrong}"), format!("Origin: http://{wrong}"));
+        assert_eq!((get((&host, &a)), post((&host, &a))), (403, 403), "{a}");
+        assert_eq!((get((&origin, &b)), post((&origin, &b))), (403, 403), "{b}");
+    }
+    let secure = format!("Origin: https://{}", web.host);
+    for (part, wrong, status) in [
+        (&host[..], "X: x", 403),
+        (&origin, "Origin: null", 403),
+        (&origin, &secure, 403),
+        (&key, "X: x", 403),
+        (&key, "X-Sprout-Key:", 403),
+        (&key, &near, 403),
+        (&key, &format!("{key}0"), 403),
+        (&key, &format!("{key}\r\n{key}"), 400),
+    ] {
+        assert_eq!((get((part, wrong)), post((part, wrong))), (status, status));
+    }
+    // A script of another page can send these without a question to the server.
+    assert_eq!(post((&origin, "X: x")), 403);
+    for kind in [
+        "text/plain",
+        "application/x-www-form-urlencoded",
+        "application/json;a",
+    ] {
+        assert_eq!(post(("application/json", kind)), 415, "{kind}");
+    }
+    for (method, status) in [("OPTIONS", 405), ("PUT", 405), ("HEAD", 405), ("GET", 400)] {
+        assert_eq!(post(("POST", method)), status, "{method}");
+    }
+    assert_eq!(post(("/api/add", "/")), 405);
+    assert_eq!(post(("/api/add", "/api/state")), 400);
+    let refused = web.head("OPTIONS /api/add", 0, ("", ""));
+    assert!(!web.send(&refused).1.contains("Access-Control"));
+}
+
+#[test]
+fn requests_have_limits() {
+    let web = Web::start(&[], &[]);
+    let post = |change: (&str, &str)| web.send(&web.head("POST /api/add", 0, change)).0;
+    assert_eq!(post(("Content-Length: 0", "X: x")), 411);
+    assert_eq!(post(("Length: 0", "Length: 6291457")), 413);
+    assert_eq!(post(("Length: 0", "Length: 99999999999999999999999")), 413);
+    for wrong in ["-1", "+1", "0x1", "1, 1", ""] {
+        assert_eq!(post(("Length: 0", &format!("Length: {wrong}"))), 400);
+    }
+    let chunked = "Transfer-Encoding: chunked";
+    assert_eq!(post(("Content-Length: 0", chunked)), 400);
+    let long = format!("X: {}\r\n", "x".repeat(40_000));
+    assert_eq!(
+        web.send(format!("GET / HTTP/1.1\r\n{long}").as_bytes()).0,
+        431
+    );
+    // A second request in one connection
+    let two = web.head("GET /api/state", 0, ("", "")).repeat(2);
+    assert_eq!(web.send(&two).0, 400);
+
+    // Clients that wait hold their place for ten seconds, and there are 32 places.
+    let start = Instant::now();
+    let slow: Vec<_> = (0..31)
+        .map(|i| {
+            let mut c = TcpStream::connect(&web.host).unwrap();
+            let head = web.head("POST /api/add", 5, ("", ""));
+            c.write_all(if i % 2 == 0 { b"GET / HT" } else { &head })
+                .unwrap();
+            c
+        })
+        .collect();
+    sleep(Duration::from_millis(300));
+    web.state();
+    let more: Vec<_> = (0..4)
+        .map(|_| TcpStream::connect(&web.host).unwrap())
+        .collect();
+    let refused = more.into_iter().filter_map(|mut c| {
+        c.set_read_timeout(Some(Duration::from_millis(500)))
+            .unwrap();
+        c.read(&mut [0]).ok()
+    });
+    assert_eq!(refused.collect::<Vec<_>>(), [0; 3]);
+    for c in slow {
+        assert_eq!(answer(c).0, 408);
+    }
+    let took = start.elapsed().as_secs();
+    assert!((9..15).contains(&took), "{took} s");
+    web.state();
+}
+
+#[test]
+fn boards_are_named_added_and_forgotten() {
+    let (a, _) = Board::new().play();
+    let (b, _) = Board::new().play();
+    let web = Web::start(&[&a], &[]);
+    let state = web.until("Update ready");
+    assert!(state.contains(r#""name":"A","service":"Tailscale","build":"01010101""#));
+    assert!(state.contains(r#""ready":"2c915f7d""#) && state.contains("−74 dBm"));
+
+    let body = format!(r#"{{"address":"{a}","name":"C\u00e4bin <b>"}}"#);
+    assert_eq!(web.post("rename", &body), (200, "{}".into()));
+    assert!(web.state().contains("\"Cäbin <b>\""));
+    let (status, text) = web.post("rename", &format!(r#"{{"address":"{a}","name":"-x"}}"#));
+    assert_eq!(status, 400);
+    assert_eq!(
+        text,
+        r#"{"error":"A name starts with a letter or a digit."}"#
+    );
+
+    assert_eq!(web.post("add", &format!(r#"{{"name":"{b}"}}"#)).0, 200);
+    web.until("Portsprout Air");
+    web.post("add", r#"{"name":"127.0.0.1:1"}"#);
+    web.until("The board does not answer (connection refused).");
+
+    assert_eq!(
+        web.post("forget", &format!(r#"{{"address":"{a}"}}"#)).0,
+        200
+    );
+    let list = Store::at(web.folder.join("portsprout/devices"))
+        .list()
+        .unwrap();
+    assert_eq!(list.iter().map(|d| &d.address).collect::<Vec<_>>(), [&b]);
+    for wrong in [r#"{"name":1}"#, "[]", "", r#"{"address":"x"}"#] {
+        assert_eq!(web.post("rename", wrong).0, 400, "{wrong}");
+    }
+}
+
+#[test]
+fn a_failed_update_ends_the_series() {
+    let board = |breaks| Board {
+        next: NEW,
+        breaks,
+        ..Board::new()
+    };
+    let (a, first) = board(None).play();
+    let (b, _) = board(Some(100_000)).play();
+    let (c, third) = board(None).play();
+    let web = Web::start(&[&a, &b, &c], &[]);
+    let end = Instant::now() + Duration::from_secs(20);
+    while web.state().matches("Update ready").count() < 3 {
+        assert!(Instant::now() < end);
+        sleep(Duration::from_millis(20));
+    }
+    assert_eq!(web.post("update", "{}").0, 200);
+    assert!(web.state().contains(r#""busy":true"#));
+    let forget = format!(r#"{{"address":"{a}"}}"#);
+    assert_eq!(web.post("forget", &forget).0, 400);
+    let state = web.until("Update failed");
+    assert!(state.contains("B: The transfer stopped after"));
+    assert!(state.contains("The other boards were not updated."));
+    assert_eq!(first.lock().unwrap().image.len(), board::IMAGE);
+    assert!(third.lock().unwrap().image.is_empty());
+}

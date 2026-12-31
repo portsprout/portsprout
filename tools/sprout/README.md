@@ -73,6 +73,35 @@ The list is in `$XDG_CONFIG_HOME/portsprout/devices` or `~/.config/portsprout/de
 readable only by its user. It holds names, tunnel addresses and names of networks, but no
 passphrase and no key. Every computer has its own list.
 
+## The page in the browser
+
+```sh
+sprout web
+```
+
+shows the same list as a page in the browser of this computer, and updates the boards.
+It runs until Control-C is pressed. `--no-browser` only prints the file that leads to
+the page.
+
+The page can replace firmware, so it is closed to everyone else:
+
+- The server listens on 127.0.0.1 only, on a free port. There is no option for another
+  address.
+- Every start makes a secret of 256 bits from the random source of the system. The page
+  sends it with every request that reads or changes something. The server also checks
+  the exact address in `Host` and `Origin`, and accepts changes only as JSON.
+- The secret reaches the browser through a file that only the user can read, because
+  the arguments of a program are visible to other users. The file is deleted at the end.
+  The page takes the secret out of the address bar and keeps it until the tab is closed.
+  The browser can keep the first address in its history.
+- The page is part of the program. It loads nothing from another host, and its policy
+  forbids inline scripts and styles.
+
+It does not protect against other programs of the same user, or against extensions of
+the browser. If the default program for HTML files is not a browser, open the file in
+one. A browser that may not read temporary files, such as one in a sandbox, asks for the
+address in the file instead.
+
 ## Manage a board over the network
 
 ```sh
@@ -175,7 +204,8 @@ cargo run -- --port "$SIMULATED_PORT" --no-reset
 ```
 
 The example prints the port of a simulated board: `blank`, `tailscale`, `wireguard` or
-`other`. `tests/qemu.rs` describes the tests with QEMU. `BLESS=1` rewrites the expected
+`other`. `cargo run --example web` prints a command that starts `sprout web` with
+simulated boards and a list of its own. `tests/qemu.rs` describes the tests with QEMU. `BLESS=1` rewrites the expected
 screens in `tests/screens.txt`.
 
 `sprout devices` updated a series of one real and one simulated board, with a third one
@@ -203,4 +233,8 @@ the peer were not part of the test.
 The code is under the [MIT license](../../LICENSE). `espflash` and its flasher stub
 write the flash (MIT or Apache-2.0), `ratatui` draws the screens (MIT). `serialport`
 is used unmodified under MPL-2.0. `rustix` (MIT, Apache-2.0 or Apache-2.0 with LLVM
-exception) reads the answer of the terminal.
+exception) reads the answer of the terminal. The page contains the fonts Space Grotesk and
+DM Mono under the SIL Open Font License 1.1, with their licences, from the
+[design kit](../../design/README.md#fonts). Its server and its JSON are part of `sprout`:
+they accept only what the page sends, and values that can be secret are overwritten after
+use.

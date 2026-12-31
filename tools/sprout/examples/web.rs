@@ -1,0 +1,55 @@
+//! Simulated boards to try `sprout web` without hardware: one on USB and three that are
+//! reached through a tunnel. It prints the command that uses them and nothing else:
+//!
+//!     cargo build
+//!     cargo run --example web -- blank
+//!
+//! The arguments are those of the example `board`. The passphrase of the network is
+//! `not a secret`.
+#[path = "../tests/board/mod.rs"]
+mod board;
+#[path = "../tests/network/mod.rs"]
+mod network;
+
+use std::time::Duration;
+
+use sprout::store::{self, Store};
+
+fn main() {
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    let folder = std::env::temp_dir().join(format!("sprout-example-{}", std::process::id()));
+    let new = [0x2c, 0x91, 0x5f, 0x7d];
+    board::build_images(&folder, new);
+    let store = Store::at(folder.join("portsprout/devices"));
+    let note = |name: &str, signal, old: [u8; 4]| {
+        let (address, _) = network::Board {
+            build: old,
+            next: new,
+            restart: Duration::from_secs(5),
+            signal,
+            block: Duration::from_millis(400),
+            ..network::Board::new()
+        }
+        .play();
+        let change = store.change(|all| {
+            store::remember(all, &address, "portsprout_air", "");
+            store::add_network(all, &address, &format!("Example {name}"));
+            store::rename(all, &address, name).unwrap();
+        });
+        change.unwrap();
+    };
+    note("Home", -52, new);
+    note("Garage", -74, [0x01, 0x23, 0x45, 0x67]);
+    note("Office", -61, [0x01, 0x23, 0x45, 0x67]);
+    let usb = board::example(&args);
+    let program = std::env::current_exe().unwrap();
+    println!(
+        "cd {0} && XDG_CONFIG_HOME={0} {1}/sprout web --port {2} --no-reset",
+        folder.display(),
+        program.ancestors().nth(2).unwrap().display(),
+        usb.path
+    );
+    loop {
+        std::thread::park();
+    }
+}

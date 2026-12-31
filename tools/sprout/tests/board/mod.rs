@@ -387,6 +387,50 @@ impl SimulatedBoard {
     }
 }
 
+/// A board to try the tool with: `blank`, `tailscale`, `wireguard` or `other`. With
+/// `fails` it falls silent once while it is written.
+pub fn example(args: &[String]) -> SimulatedBoard {
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let build = [0x01, 0x23, 0x45, 0x67];
+    let flash = if has("tailscale") {
+        let mut flash = installed_flash(0, build);
+        put(&mut flash, NVS, &tailscale_settings());
+        flash
+    } else if has("wireguard") {
+        wireguard_flash(build)
+    } else if has("other") {
+        foreign_flash()
+    } else {
+        blank_flash()
+    };
+    let behaviour = Behaviour {
+        block: Duration::from_millis(600),
+        dies_after: has("fails").then_some(10),
+        pace: Duration::from_millis(500),
+        login: Duration::from_secs(8),
+        ..Behaviour::default()
+    };
+    SimulatedBoard::start(flash, behaviour)
+}
+
+/// Writes images of both services to the build folders of `folder/firmware`.
+pub fn build_images(folder: &std::path::Path, build: [u8; 4]) {
+    for (name, size) in [("portsprout_air", IMAGE), (WIREGUARD, WIREGUARD_IMAGE)] {
+        let at = folder.join("firmware/air").join(format!("build-{name}"));
+        let write = |path: &str, data: &[u8]| {
+            let path = at.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        };
+        write(&format!("{name}.bin"), &image(name, build, size));
+        write(
+            "bootloader/bootloader.bin",
+            &image("bootloader", [0; 4], 20832),
+        );
+        write("partition_table/partition-table.bin", &table(&PARTITIONS));
+    }
+}
+
 struct Machine {
     port: TTYPort,
     input: Vec<u8>,

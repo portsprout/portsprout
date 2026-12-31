@@ -6,7 +6,7 @@ use crate::app::{Block, Key, Sign, WEAK, shorten};
 use crate::flash::Release;
 use crate::link::Report;
 use crate::remote::{Info, Trouble, explain};
-use crate::service;
+use crate::service::{self, Service};
 use crate::store::{self, Device};
 
 /// Between two questions to a board
@@ -90,6 +90,19 @@ pub enum Mark {
     Quiet,
     Ready,
     Of(Sign),
+}
+
+/// A board and its state, for a page that lays them out itself.
+pub struct Card<'a> {
+    pub device: &'a Device,
+    pub line: Line,
+    /// What the board answered last, unless it is silent or gets an update
+    pub info: Option<&'a Info>,
+    /// The build that this computer has for it
+    pub ready: Option<&'a str>,
+    /// How much of an update it has, in percent
+    pub sent: Option<usize>,
+    pub updating: bool,
 }
 
 pub struct View {
@@ -191,7 +204,7 @@ impl Fleet {
         }
     }
 
-    fn busy(&self) -> bool {
+    pub fn busy(&self) -> bool {
         self.rows.iter().any(Row::updating)
     }
 
@@ -205,7 +218,7 @@ impl Fleet {
         (image.build != info.build).then_some(image)
     }
 
-    fn all_ready(&self) -> Vec<String> {
+    pub fn all_ready(&self) -> Vec<String> {
         let ready = self.rows.iter().filter(|r| self.ready(r).is_some());
         ready.map(|r| r.device.address.clone()).collect()
     }
@@ -281,22 +294,52 @@ impl Fleet {
                 let Some(address) = address else {
                     return Vec::new();
                 };
-                let mut copy: Vec<_> = self.rows.iter().map(|r| r.device.clone()).collect();
-                if let Err(why) = store::rename(&mut copy, &address, &text) {
-                    self.screen = Screen::Rename(text);
-                    self.say(why);
-                    return Vec::new();
+                match self.rename(&address, &text) {
+                    Ok(effect) => return vec![effect],
+                    Err(why) => self.say(why),
                 }
-                return vec![Effect::Rename(address, text)];
+                self.screen = Screen::Rename(text);
             }
             Screen::Forget => return address.map(Effect::Forget).into_iter().collect(),
-            Screen::Update(list) => {
-                self.queue = list.into();
-                return self.next();
-            }
+            Screen::Update(list) => return self.update(list),
             Screen::List => {}
         }
         Vec::new()
+    }
+
+    pub fn rename(&self, address: &str, name: &str) -> Result<Effect, String> {
+        let mut copy: Vec<_> = self.rows.iter().map(|r| r.device.clone()).collect();
+        store::rename(&mut copy, address, name)?;
+        Ok(Effect::Rename(address.into(), name.into()))
+    }
+
+    /// Updates these boards one after the other.
+    pub fn update(&mut self, addresses: Vec<String>) -> Vec<Effect> {
+        if self.busy() {
+            return Vec::new();
+        }
+        self.notice = None;
+        self.queue = addresses.into();
+        self.next()
+    }
+
+    /// Gives a board an image that was not built here.
+    pub fn install(&mut self, address: &str, image: Release) -> Result<Vec<Effect>, String> {
+        if self.busy() {
+            return Err("Wait until the update has ended.".into());
+        }
+        let gone = "The board does not answer.";
+        let row = self.row(address).ok_or(gone)?;
+        let State::Known(info) = &row.state else {
+            return Err(gone.into());
+        };
+        suits(service::known(&row.device.project)?, &image)?;
+        if info.build == image.build {
+            return Err(format!("The board already runs build {}.", info.build));
+        }
+        row.state = State::Waiting;
+        self.notice = None;
+        Ok(vec![Effect::Update(address.into(), image)])
     }
 
     /// Starts the next update of the queue.
@@ -373,6 +416,27 @@ impl Fleet {
             }
         }
         Vec::new()
+    }
+
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    pub fn cards(&self) -> impl Iterator<Item = Card<'_>> {
+        self.rows.iter().enumerate().map(|(i, r)| Card {
+            device: &r.device,
+            line: self.line(i),
+            info: match &r.state {
+                State::Known(info) => Some(info),
+                _ => None,
+            },
+            ready: self.ready(r).map(|image| &image.build[..]),
+            sent: match r.state {
+                State::Sending(percent) => Some(percent),
+                _ => None,
+            },
+            updating: r.updating(),
+        })
     }
 
     pub fn view(&self) -> View {
@@ -552,6 +616,17 @@ impl Fleet {
         }
         body
     }
+}
+
+/// Whether a board that runs this service can get the image over the network.
+pub fn suits(running: &Service, image: &Release) -> Result<(), String> {
+    if image.service == running {
+        return Ok(());
+    }
+    Err(format!(
+        "The board runs {} and the image is {}. sprout changes the service over USB only.",
+        running.name, image.service.name
+    ))
 }
 
 /// Bars and words for a signal strength.

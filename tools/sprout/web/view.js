@@ -1,0 +1,172 @@
+// Turns the description of a page into elements. Texts from boards and networks only
+// ever become text nodes and attribute values.
+const ICONS = {
+  ok: 'M4 12 10 18 20 6',
+  no: 'M5 12H19',
+  bad: 'M6 6 18 18M18 6 6 18',
+  warn: 'M12 3 22 20H2ZM12 10V14M12 17v.2',
+  wait: 'M12 3A9 9 0 1 1 3 12M12 7V12L15 14',
+  ready: 'M12 20V5M6 11 12 5 18 11',
+  next: 'M9 5 16 12 9 19',
+};
+
+export function el(name, attributes, ...children) {
+  const [tag, ...classes] = name.split('.');
+  const made = document.createElement(tag);
+  if (classes.length) made.className = classes.join(' ');
+  for (const [key, value] of Object.entries(attributes ?? {})) {
+    if (key === 'press') made.press = value;
+    else if (value === true) made.setAttribute(key, '');
+    else if (value !== undefined && value !== null && value !== false) {
+      made.setAttribute(key, value);
+    }
+  }
+  made.append(...children.flat().filter((c) => c !== undefined && c !== null && c !== false));
+  return made;
+}
+
+function icon(name) {
+  const space = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(space, 'svg');
+  const path = document.createElementNS(space, 'path');
+  svg.setAttribute('class', `icon ${name}`);
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  path.setAttribute('d', ICONS[name]);
+  path.setAttribute('pathLength', '1');
+  svg.append(path);
+  return svg;
+}
+
+export function sign(name, text, note) {
+  return el('span.sign', null, icon(name), el('span', null, text, note && el('small', null, note)));
+}
+
+/** `item`: a label, a value and what goes with it. */
+function fact(item) {
+  const value = item.sign
+    ? sign(item.sign, item.value, item.note)
+    : [item.code ? el('code', null, item.value) : item.value];
+  return el('div', null, el('dt', null, item.name), el('dd', null, value));
+}
+
+function choice(item, number) {
+  const box = { type: 'radio', name: 'at', value: number, checked: item.on };
+  return el('label.choice', null, el('input', box), el('span', null,
+    el('b', null, item.name), el('span', null, item.text),
+    item.note && el('span.note', null, item.note)));
+}
+
+function field(item) {
+  const hidden = item.type === 'password';
+  const id = `field-${item.name}`;
+  const about = [item.hint && `${id}-hint`, item.error && `${id}-error`].filter(Boolean);
+  const box = el(`input${item.mono ? '.mono' : ''}${hidden ? '.long' : ''}`, {
+    id,
+    name: item.name,
+    type: item.type ?? 'text',
+    value: item.value,
+    placeholder: item.placeholder,
+    maxlength: item.longest,
+    autocomplete: 'off',
+    autocapitalize: 'none',
+    spellcheck: 'false',
+    'aria-invalid': item.error ? 'true' : undefined,
+    'aria-describedby': about.length ? about.join(' ') : undefined,
+  });
+  const toggle = (e) => {
+    const input = document.getElementById(id);
+    input.type = input.type === 'password' ? 'text' : 'password';
+    e.textContent = input.type === 'password' ? 'Show' : 'Hide';
+    e.setAttribute('aria-pressed', input.type === 'text');
+  };
+  return el('div.field', null,
+    el('label', { for: id }, item.label),
+    el('div', null, box, hidden
+      && el('button.plain', { type: 'button', press: toggle, 'aria-label': 'Show password' }, 'Show')),
+    item.hint && el('span.note', { id: `${id}-hint` }, item.hint),
+    item.error && el('span.problem', { id: `${id}-error` }, icon('warn'), item.error));
+}
+
+function more(item) {
+  return el('details', { open: item.open }, el('summary', null, icon('next'), item.title),
+    el('div', null, items(item.body)));
+}
+
+const KINDS = {
+  text: (i) => el('p', null, i.text),
+  note: (i) => el('p.note', null, i.text),
+  message: (i) => el('p.message', { role: 'status' }, i.text),
+  problem: (i) => el('p.problem', { role: 'alert' }, icon('warn'), i.text),
+  status: (i) => el('p', { role: 'status' }, i.waiting ? sign('wait', i.text) : i.text),
+  steps: (i) => el('ol', null, i.list.map((t) => el('li', null, t))),
+  code: (i) => el('pre', { tabindex: 0 }, i.text),
+  meter: (i) => el('progress', { max: i.total, value: i.done, 'aria-label': i.label }),
+  field,
+  more,
+  node: (i) => i.node,
+};
+
+/** Facts and choices that follow each other form one list. */
+function items(list) {
+  const out = [];
+  let open = null;
+  const choices = list.filter((i) => i.kind === 'choice');
+  for (const item of list) {
+    const row = item.kind === 'fact' ? 'DL' : item.kind === 'choice' ? 'FIELDSET' : null;
+    if (!row) {
+      out.push(KINDS[item.kind](item));
+      open = null;
+      continue;
+    }
+    if (open?.nodeName !== row) {
+      open = row === 'DL' ? el('dl') : el('fieldset', null, el('legend', null, 'Choose one'));
+      out.push(open);
+    }
+    open.append(row === 'DL' ? fact(item) : choice(item, choices.indexOf(item)));
+  }
+  return out;
+}
+
+/** `press`: what an action does. `busy`: an action goes on. */
+export function render(page, press, busy) {
+  const actions = page.actions ?? [];
+  const body = items(page.body ?? []);
+  return el(`div${page.wide ? '.wide' : ''}`, null,
+    el('h1', { tabindex: -1 }, page.title),
+    page.text && el('p.lead', null, page.text),
+    body.length > 0 && el('div.body', null, body),
+    actions.length > 0 && el('div.actions', null, actions.map((a) => {
+      const kind = a.kind === 'plain' ? 'button.plain' : `button.button${a.kind ? `.${a.kind}` : ''}`;
+      if (a.link) {
+        const out = { href: a.link, target: '_blank', rel: 'noopener noreferrer' };
+        return el(kind.replace('button', 'a'), out, a.label);
+      }
+      return el(kind, { type: 'button', disabled: busy, press: () => press(a) }, a.label);
+    })),
+    (page.more ?? []).map(more));
+}
+
+/** Makes `old` equal to `now` and keeps what a person has typed, opened or focused. */
+export function morph(old, now) {
+  if (old.nodeName !== now.nodeName || old.id !== now.id) {
+    old.replaceWith(now);
+    return;
+  }
+  if (old.nodeType === Node.TEXT_NODE) {
+    if (old.data !== now.data) old.data = now.data;
+    return;
+  }
+  const kept = { DETAILS: ['open'], INPUT: ['type', 'value', 'checked'] }[old.nodeName] ?? [];
+  for (const { name } of [...old.attributes]) {
+    if (!now.hasAttribute(name) && !kept.includes(name)) old.removeAttribute(name);
+  }
+  for (const { name, value } of now.attributes) {
+    if (old.getAttribute(name) !== value && !kept.includes(name)) old.setAttribute(name, value);
+  }
+  old.press = now.press;
+  if (now.classList.contains('plain') && old.hasAttribute('aria-pressed')) return;
+  const [was, is] = [[...old.childNodes], [...now.childNodes]];
+  is.forEach((child, i) => (was[i] ? morph(was[i], child) : old.append(child)));
+  was.slice(is.length).forEach((child) => child.remove());
+}

@@ -69,6 +69,8 @@ pub enum Kind {
     #[default]
     Other,
     Danger,
+    /// Next to the others, less visible
+    Plain,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -79,6 +81,8 @@ pub enum Does {
     File(&'static str),
     Open(String),
     Copy(String),
+    /// Ends the guide and shows the board with this address.
+    Show(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -176,6 +180,7 @@ impl From<Page> for Json {
             let kind = match kind {
                 Kind::Main => Some("main"),
                 Kind::Danger => Some("danger"),
+                Kind::Plain => Some("plain"),
                 Kind::Other => None,
             };
             let mut all = vec![("label", label.into()), ("kind", kind.into())];
@@ -184,6 +189,7 @@ impl From<Page> for Json {
                 Does::File(a) => vec![("answer", a.into()), ("file", true.into())],
                 Does::Open(link) => vec![("link", link.into())],
                 Does::Copy(text) => vec![("copy", text.into())],
+                Does::Show(address) => vec![("board", address.into())],
             });
             Self::Object(all)
         };

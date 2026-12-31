@@ -61,6 +61,15 @@ fn plain(text: &str) -> String {
     text.replace("passphrase", "password")
 }
 
+/// The board that was set up, in the list of this computer
+pub struct Listed {
+    pub name: String,
+    /// In the tunnel
+    pub address: String,
+    /// Whether this computer has an answer from it through the tunnel
+    pub reached: Option<bool>,
+}
+
 impl App {
     /// The board is written to or read, and must not be left alone.
     pub fn is_busy(&self) -> bool {
@@ -204,13 +213,12 @@ impl App {
         own.map_or_else(String::new, |a| a.to_string())
     }
 
-    /// `reached`: whether this computer has an answer from the board through its tunnel.
-    pub fn page(&self, reached: Option<bool>) -> Page {
+    pub fn page(&self, listed: Option<&Listed>) -> Page {
         let mut p = Page {
             id: self.id(),
             ..Page::default()
         };
-        self.lay_out(&mut p, reached);
+        self.lay_out(&mut p, listed);
         if let Some(notice) = &self.notice
             && !matches!(
                 self.screen,
@@ -233,7 +241,7 @@ impl App {
         p.way = way.into();
     }
 
-    fn lay_out(&self, p: &mut Page, reached: Option<bool>) {
+    fn lay_out(&self, p: &mut Page, listed: Option<&Listed>) {
         let plug = format!("plug tall {CONNECT}|The board is connected");
         let cable = format!("cable {CONNECT}|The computer is connected to the board");
         let tunnel =
@@ -562,7 +570,7 @@ impl App {
             }
             Screen::Online {
                 signal, unplugged, ..
-            } => self.lay_out_end(p, *signal, *unplugged, reached),
+            } => self.lay_out_end(p, *signal, *unplugged, listed),
             Screen::Trouble(t) => {
                 let (step, way) = match t.again {
                     Again::Write => (4, "cable cable=broken board=on|The cable is interrupted"),
@@ -791,8 +799,9 @@ impl App {
         p: &mut Page,
         signal: Option<i8>,
         unplugged: bool,
-        reached: Option<bool>,
+        listed: Option<&Listed>,
     ) {
+        let reached = listed.and_then(|l| l.reached);
         let vpn = self.service();
         let network = self.network_name();
         let (title, text) = match (reached, unplugged) {
@@ -825,7 +834,9 @@ impl App {
         } else {
             "Signed in"
         };
-        p.body = vec![checked("Portsprout", Mark::Ok, "Installed", "")];
+        p.body.extend(listed.map(|l| fact("Name", l.name.clone())));
+        p.body
+            .push(checked("Portsprout", Mark::Ok, "Installed", ""));
         // Without the cable only an answer through the tunnel says how the board is.
         if unplugged && reached != Some(true) {
             let waits = "Waiting for the board";
@@ -836,15 +847,21 @@ impl App {
             // The board measured it where the cable was.
             let signal = signal.filter(|_| !unplugged);
             let weak = signal.is_some_and(|s| s < WEAK);
-            let mut note =
-                signal.map_or_else(String::new, |s| format!("Signal −{} dBm", s.unsigned_abs()));
-            if weak {
-                note += ", weak. Large files may fail. Move the board closer to the router.";
-            }
+            let note = signal.map_or_else(String::new, |s| {
+                let dbm = s.unsigned_abs();
+                match weak {
+                    true => format!(
+                        "Weak signal (−{dbm} dBm). Large files may fail. Move the board closer to \
+                         the router."
+                    ),
+                    false => format!("Good signal (−{dbm} dBm)"),
+                }
+            });
             let sign = if weak { Mark::Warn } else { Mark::Ok };
             let on = format!("Connected to {network}");
             p.body.push(checked("Wi-Fi", sign, on, note));
-            p.body.push(checked(vpn, Mark::Ok, there, ""));
+            let address = listed.map_or_else(String::new, |l| l.address.clone());
+            p.body.push(checked(vpn, Mark::Ok, there, address));
         }
         let (sign, answer) = match reached {
             Some(true) => (Mark::Ok, "Reached"),
@@ -875,7 +892,22 @@ impl App {
             let text = "You can delete the file with the preshared key.";
             p.body.push(Item::Note(text.into()));
         }
-        p.actions = vec![main("Finish", "leave"), other("Set up another", "another")];
+        if reached == Some(true) {
+            let not = "This guide does not set up access to other devices on your Wi-Fi network.";
+            p.body.push(Item::Note(not.into()));
+        }
+        let plain = |label: &str, does| (label.into(), Kind::Plain, does);
+        p.actions = vec![main("Finish", "leave")];
+        if let Some(l) = listed {
+            if reached == Some(true) {
+                p.actions
+                    .push(plain("Manage this board", Does::Show(l.address.clone())));
+            }
+            p.actions
+                .push(plain("Copy VPN address", Does::Copy(l.address.clone())));
+        }
+        p.actions
+            .push(plain("Set up another", Does::Answer("another")));
         p.way = match (reached, unplugged) {
             (Some(true), _) => {
                 format!("all low charger {ONLINE} vpn=on you=on|The way to this computer is open")

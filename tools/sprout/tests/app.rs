@@ -12,9 +12,10 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
-use sprout::app::{App, Block, Effect, Key, Stage, View};
+use sprout::app::{App, Block, Effect, Key, Listed, Stage, View};
 use sprout::device::{Fault, Port};
 use sprout::link::{Link, Report};
+use sprout::page::{Does, Kind};
 use sprout::secret::Secret;
 use sprout::ui::{self, Palette, Theme};
 use sprout::wireguard::base64;
@@ -829,11 +830,22 @@ fn a_wrong_passphrase_can_be_corrected() {
 
 /// The last page of the guide in the browser, as text
 fn end(s: &Session, reached: Option<bool>) -> String {
-    let page = s.app.page(reached);
-    format!(
-        "{:?} {:?} {:?} {}",
-        page.title, page.text, page.body, page.way
-    )
+    let listed = Listed {
+        name: "Living room".into(),
+        address: "192.0.2.17".into(),
+        reached,
+    };
+    let page = s.app.page(Some(&listed));
+    // The board can be managed only if it answers, and nothing claims more than that.
+    let manage = Does::Show(listed.address.clone());
+    let has = |does: &Does| page.actions.iter().any(|(_, _, d)| d == does);
+    assert_eq!(has(&manage), reached == Some(true));
+    assert!(has(&Does::Copy(listed.address.clone())));
+    let main = page.actions.iter().filter(|(_, k, _)| *k == Kind::Main);
+    assert_eq!(main.count(), 1);
+    let (title, text, body, way) = (page.title, page.text, page.body, page.way);
+    assert!(format!("{body:?}").contains("Living room"));
+    format!("{title:?} {text:?} {body:?} {way}")
 }
 
 #[test]

@@ -1,0 +1,187 @@
+"""The page of `sprout web` in Chrome, against the simulated boards of `examples/web.rs`."""
+import os
+import pathlib
+import re
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+
+from chrome import Chrome, Page, executable
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+TARGET = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug"
+
+
+class Sprout:
+    """The program with a board on USB that is simulated like this"""
+
+    def __init__(self, *arguments):
+        self.boards = subprocess.Popen([TARGET / "examples/web", *arguments],
+                                       stdout=subprocess.PIPE, text=True)
+        folder, command = re.fullmatch(r"cd (.*?) && (.*)\n",
+                                       self.boards.stdout.readline()).groups()
+        self.folder = folder
+        setting, *program = shlex.split(command)
+        self.program = subprocess.Popen(
+            [*program, "--no-browser"], cwd=folder, stdout=subprocess.PIPE, text=True,
+            env={**os.environ, **dict([setting.split("=", 1)])})
+        entry = [self.program.stdout.readline() for _ in range(3)][-1].strip()
+        self.address = re.search(r'url=([^"]+)', pathlib.Path(entry).read_text())[1]
+
+    def close(self):
+        self.program.send_signal(signal.SIGINT)
+        self.program.wait(10)
+        self.boards.kill()
+        self.boards.wait()
+        for process in (self.program, self.boards):
+            process.stdout.close()
+        shutil.rmtree(self.folder)
+
+
+def answer_as_board(listener):
+    """What a board says through its tunnel about itself, in the format of `serve.rs`"""
+    while True:
+        try:
+            connection, _ = listener.accept()
+        except OSError:
+            return
+        with connection:
+            operation = connection.recv(5)[:1]
+            if operation == b"I":
+                connection.sendall(bytes([4, 192, 0, 2, 17]) + bytes(12)
+                                   + (-60).to_bytes(1, "big", signed=True) + bytes(8))
+            elif operation == b"N":
+                connection.sendall(b"portsprout_air".ljust(32, b"\0"))
+
+
+@unittest.skipUnless(executable(), "needs Chrome")
+class Web(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        cls.addClassCleanup(profile.cleanup)
+        cls.chrome = Chrome(profile.name)
+        cls.addClassCleanup(cls.chrome.close)
+
+    def open(self, *arguments):
+        sprout = Sprout(*arguments)
+        self.addCleanup(sprout.close)
+        page = Page(self.chrome, sprout.address)
+        self.addCleanup(page.close)
+        self.addCleanup(lambda: self.assertEqual(page.messages, []))
+        page.wait("Your boards.")
+        page.press("Set up a board")
+        page.wait("Let’s set up")
+        page.press("Connect device")
+        page.wait("How would you like to connect?")
+        return page
+
+    def open_wifi(self, *arguments):
+        page = self.open(*arguments)
+        page.press("Continue")
+        page.wait("Connect to your Wi-Fi.")
+        return page
+
+    def refresh(self, page):
+        """Waits until the page has asked for the state three times and drawn it."""
+        page.run("performance.clearResourceTimings()")
+        asked = ("performance.getEntriesByType('resource')"
+                 ".filter((e) => e.name.endsWith('/api/state')).length")
+        end = time.monotonic() + 15
+        while page.run(asked) < 3:
+            self.assertLess(time.monotonic(), end)
+            time.sleep(0.05)
+        page.run("new Promise((done) => setTimeout(done, 100))")
+
+    def test_a_visible_password_stays_visible(self):
+        page = self.open_wifi("blank")
+
+        def state():
+            return page.run("""(() => {
+                const input = document.querySelector('[name=passphrase]');
+                const button = input.nextElementSibling;
+                return [input.type, button.textContent, button.getAttribute('aria-label'),
+                    input.value];
+            })()""")
+
+        hidden = ["password", "Show", "Show password", "example-1"]
+        visible = ["text", "Hide", "Hide password", "example-1"]
+        page.fill("passphrase", "example-1")
+        for label, expected in [("Show", visible), ("Hide", hidden), ("Show", visible)]:
+            page.press(label)
+            self.assertEqual(state(), expected)
+            self.refresh(page)
+            self.assertEqual(state(), expected)
+        # An answer that is refused draws the page again as well.
+        page.press("Continue")
+        self.refresh(page)
+        self.assertEqual(page.focus, "name")
+        self.assertEqual(state(), visible)
+        # A field on another page starts hidden.
+        page.press("Back")
+        page.wait("How would you like to connect?")
+        page.press("Continue")
+        page.wait("Connect to your Wi-Fi.")
+        self.assertEqual(state()[:3], hidden[:3])
+
+    def test_an_error_is_shown_and_gets_the_focus_once(self):
+        page = self.open_wifi("blank")
+        section = "document.querySelector('[name=managers]').closest('details').open"
+        values = "[...document.querySelectorAll('.field input')].map((i) => i.value)"
+        page.fill("name", "example-wifi")
+        page.fill("passphrase", "not a secret")
+        page.press("Who may manage it without the cable")
+        page.fill("managers", "x")
+        page.press("Who may manage it without the cable")
+        self.assertFalse(page.run(section))
+        page.press("Continue")
+        self.refresh(page)
+        self.assertTrue(page.run(section))
+        self.assertEqual(page.focus, "managers")
+        self.assertIn("Enter up to four IPv4 addresses", page.text)
+        self.assertEqual(page.run(values), ["example-wifi", "not a secret", "x"])
+
+        # The person goes on, and closes the section again.
+        page.run("document.querySelector('[name=passphrase]').focus()")
+        page.press("Who may manage it without the cable")
+        page.run("document.querySelector('[name=passphrase]').focus()")
+        self.refresh(page)
+        self.assertEqual(page.focus, "passphrase")
+        self.assertFalse(page.run(section))
+
+        # The first error counts, and the Enter key works like the button.
+        page.fill("name", "")
+        page.enter()
+        self.refresh(page)
+        self.assertEqual(page.focus, "name")
+        self.assertEqual(page.run(values), ["", "not a secret", "x"])
+
+    def test_only_an_answer_of_the_board_means_connected(self):
+        page = self.open_wifi("blank", "silent")
+        page.fill("name", "example-wifi")
+        page.fill("passphrase", "not a secret")
+        page.press("Continue")
+        page.wait("Ready to install.")
+        page.press("Install Portsprout")
+        page.wait("Not reachable yet.", 60)
+        for text in ("Installed", "Signed in", "Not reached", "Open Tailscale on this computer"):
+            self.assertIn(text, page.text)
+        self.assertNotIn("You’re connected", page.text)
+        page.run("[...document.querySelectorAll('button')]"
+                 ".find((b) => b.textContent === 'Finish').focus()")
+        with socket.create_server(("127.0.0.1", 7777)) as listener:
+            threading.Thread(target=answer_as_board, args=[listener], daemon=True).start()
+            page.wait("You’re connected.", 45)
+        self.assertIn("Reached", page.text)
+        self.assertNotIn("Open Tailscale", page.text)
+        self.assertEqual(page.focus, "Finish")
+
+
+if __name__ == "__main__":
+    unittest.main()

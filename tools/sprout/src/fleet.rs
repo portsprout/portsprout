@@ -179,6 +179,16 @@ impl Fleet {
         effects
     }
 
+    /// Asks a board and forgets its last answer, which came before something changed.
+    pub fn ask_anew(&mut self, address: &str) -> Vec<Effect> {
+        let now = self.now;
+        let Some(r) = self.row(address).filter(|r| !r.updating()) else {
+            return Vec::new();
+        };
+        (r.state, r.asked) = (State::Asking, now);
+        vec![Effect::Ask(address.into())]
+    }
+
     pub fn say(&mut self, text: String) {
         self.notice = Some(text);
     }

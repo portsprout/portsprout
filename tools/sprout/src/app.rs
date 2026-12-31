@@ -328,6 +328,14 @@ impl App {
         ))
     }
 
+    /// Whether the cable was removed from a board that is set up.
+    pub fn unplugged(&self) -> Option<bool> {
+        match self.screen {
+            Screen::Online { unplugged, .. } => Some(unplugged),
+            _ => None,
+        }
+    }
+
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
     }

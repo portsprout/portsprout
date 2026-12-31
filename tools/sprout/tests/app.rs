@@ -827,6 +827,61 @@ fn a_wrong_passphrase_can_be_corrected() {
     assert_eq!(n.passphrase.bytes(), b"not a secret");
 }
 
+/// The last page of the guide in the browser, as text
+fn end(s: &Session, reached: Option<bool>) -> String {
+    let page = s.app.page(reached);
+    format!(
+        "{:?} {:?} {:?} {}",
+        page.title, page.text, page.body, page.way
+    )
+}
+
+#[test]
+fn the_page_claims_only_what_is_known() {
+    let run = |s: &mut Session, online: fn(i8) -> News| {
+        s.enter().news(News::Finished(Ok(())));
+        assert_eq!(s.app.unplugged(), None);
+        s.news(online(-63));
+        assert_eq!(s.app.unplugged(), Some(false));
+    };
+    let (mut tailscale, mut wireguard) = (Session::review(), Session::with(blank_flash()));
+    wireguard.down().enter().tunnel().wifi("example-wifi");
+    run(&mut tailscale, online);
+    run(&mut wireguard, tunnelled);
+    for (s, vpn, help) in [
+        (&mut tailscale, "Signed in", "Open Tailscale"),
+        (
+            &mut wireguard,
+            "The server answers",
+            "Turn on the WireGuard tunnel",
+        ),
+    ] {
+        let [trying, missing, reached] = [None, Some(false), Some(true)].map(|r| end(s, r));
+        for text in [&trying, &missing, &reached] {
+            for known in ["Installed", "Connected to example-wifi", "−63 dBm", vpn] {
+                assert!(text.contains(known), "{known}: {text}");
+            }
+        }
+        assert!(trying.contains("Checking the connection.") && !trying.contains(help));
+        assert!(missing.contains("Not reachable yet.") && missing.contains(help));
+        assert!(reached.contains("You’re connected.") && !reached.contains(help));
+        for text in [&trying, &missing] {
+            assert!(!text.contains("You’re connected") && !text.contains("you=on"));
+        }
+
+        s.news(News::Unplugged);
+        assert_eq!(s.app.unplugged(), Some(true));
+        for text in [None, Some(false)].map(|r| end(s, r)) {
+            assert!(text.contains("The cable was removed.") && text.contains("Installed"));
+            for old in ["Connected to", vpn, "dBm", "=on"] {
+                assert!(!text.contains(old), "{old}: {text}");
+            }
+        }
+        let text = end(s, Some(true));
+        assert!(text.contains("You’re connected.") && !text.contains("dBm"));
+    }
+}
+
 #[test]
 fn long_input_fits_and_is_bounded() {
     let long = "example-network-with-32-characte";

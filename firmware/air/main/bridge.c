@@ -169,20 +169,13 @@ int air_rssi(void) { // 0 when not associated
     int rssi;
     return got_ip && esp_wifi_sta_get_rssi(&rssi) == ESP_OK ? rssi : 0;
 }
-// Address, netmask and gateway on the Wi-Fi network, in host byte order, and its name.
-// Returns the length of the name, or 0 without a network.
-size_t air_lan(uint32_t address[3], char name[32]) {
-    esp_netif_ip_info_t ip;
+// The interface to the network that the board has joined, and its name. NULL without one.
+esp_netif_t *air_network(char name[32], size_t *len) {
     wifi_ap_record_t ap;
-    if (!got_ip || esp_wifi_sta_get_ap_info(&ap) != ESP_OK ||
-        esp_netif_get_ip_info(esp_netif_get_handle_from_ifkey("WIFI_STA_DEF"), &ip) != ESP_OK || !ip.ip.addr)
-        return 0;
-    address[0] = ntohl(ip.ip.addr);
-    address[1] = ntohl(ip.netmask.addr);
-    address[2] = ntohl(ip.gw.addr);
-    size_t len = strnlen((char *)ap.ssid, 32);
-    memcpy(name, ap.ssid, len);
-    return len;
+    if (!got_ip || esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return NULL;
+    *len = strnlen((char *)ap.ssid, 32);
+    memcpy(name, ap.ssid, *len);
+    return esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
 }
 
 void air_forget(void) {

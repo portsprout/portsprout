@@ -8,26 +8,34 @@
 //! | 1 | Flags: 1 on, 2 the host may be the gateway of the LAN |
 //! | 4 | Address of the host |
 //! | 33 | Length and name of its Wi-Fi network, padded with zeros |
+//! | 6 | Hardware address of the gateway of that network. Zeros: not confirmed |
 //! | 1 | Number of services, 1 to 8 |
 //! | 20 each | Protocol (6 or 17), flags (1 on), port, name in printable ASCII, padded with zeros |
 //!
-//! All numbers are big-endian. A record that ends after the generation is empty.
-use super::change::Store;
+//! All numbers are big-endian. A record that ends after the generation is empty. One that
+//! has no service that is on is off.
+//!
+//! Two places can use the same name, passphrase and addresses. The gateway tells them
+//! apart, and it is the same at all access points of one network. This is against
+//! accidents: a hardware address can be copied. It is not logged.
+use super::change::{Store, TAILSCALE};
 use core::ffi::CStr;
 use core::net::Ipv4Addr;
 
-const HEAD: usize = 44;
+const HEAD: usize = 50;
 const SERVICE: usize = 20;
 /// Longest record, and longest request
 pub const MAX_LEN: usize = HEAD + 8 * SERVICE;
-/// Length of the rest, result and its rule, state and its rule, then the record
-const ANSWER_HEAD: usize = 6;
+/// What the answer has before the record. See README.md.
+const ANSWER_HEAD: usize = 58;
 pub const MAX_ANSWER: usize = ANSWER_HEAD + MAX_LEN;
 
 const FORMAT: u8 = 1;
 const ON: u8 = 1;
 const GATEWAY: u8 = 2;
 const NAME: &CStr = c"route";
+/// Not observed, or not confirmed
+const NO_ROUTER: [u8; 6] = [0; 6];
 
 /// Why a record is refused, or the route closed. These numbers and those below are part
 /// of the answer and never change their meaning.
@@ -45,8 +53,6 @@ pub enum Rule {
     Name,
     /// The same protocol and port twice
     Duplicate,
-    /// Behind the tunnel, or the tunnel address of the board
-    Tunnel,
     /// The address of the board on the LAN
     Own,
     /// Not on the LAN
@@ -55,6 +61,10 @@ pub enum Rule {
     Edge,
     /// The gateway of the LAN, without the flag for it
     Gateway,
+    /// The board is not on the Wi-Fi network of the record.
+    Elsewhere,
+    /// The gateway is another one, or none is confirmed, or the board does not know it yet.
+    Router,
 }
 
 #[derive(Clone, Copy)]
@@ -68,27 +78,31 @@ enum Outcome {
     Unconfirmed = 4,
     /// The answer has what is stored now.
     NotStored = 5,
+    /// This image has no routes.
+    Unsupported = 6,
 }
 
-/// Only [`State::Closed`] fulfils all conditions that this version can check.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 enum State {
     Empty = 0,
     Off = 1,
     Unreadable = 2,
-    /// The board is not on the Wi-Fi network of the record.
     OtherNetwork = 3,
+    /// The network has the name, but it is not known to be the same one.
+    NeedsConfirmation = 4,
     /// The address breaks a rule here.
-    Unsuitable = 4,
-    /// This version cannot open a route.
-    Closed = 5,
+    Unsuitable = 5,
+    /// This image cannot open a route.
+    Unsupported = 6,
 }
 
 /// The Wi-Fi network that the board is on.
-pub struct Lan {
+pub struct Network {
     pub address: u32,
     pub mask: u32,
     pub gateway: u32,
+    /// Hardware address of the gateway, zeros until it is known
+    pub router: [u8; 6],
     pub name: [u8; 32],
     pub name_len: usize,
 }
@@ -96,9 +110,7 @@ pub struct Lan {
 /// What the board knows, apart from the record.
 pub struct Board {
     pub confirmed: bool,
-    pub lan: Option<Lan>,
-    /// Whether an address is behind the tunnel, or that of the board in it.
-    pub tunnel: fn(Ipv4Addr) -> bool,
+    pub network: Option<Network>,
 }
 
 /// A text at the start, and zeros after it.
@@ -110,6 +122,8 @@ struct Record<'a> {
     flags: u8,
     host: Ipv4Addr,
     network: &'a [u8],
+    router: [u8; 6],
+    services: &'a [[u8; SERVICE]],
 }
 
 impl<'a> Record<'a> {
@@ -119,7 +133,7 @@ impl<'a> Record<'a> {
             return Err(Rule::Format);
         }
         let (head, services) = record.split_at_checked(HEAD).ok_or(Rule::Length)?;
-        let (flags, count) = (head[5], head[43]);
+        let (flags, count) = (head[5], head[49]);
         if flags & !(ON | GATEWAY) != 0 {
             return Err(Rule::Flags);
         }
@@ -158,34 +172,34 @@ impl<'a> Record<'a> {
             flags,
             host,
             network: &network[..len],
+            router: *head[43..].first_chunk().unwrap(),
+            services,
         })
     }
 
     fn is_on(&self) -> bool {
-        self.flags & ON != 0
+        self.flags & ON != 0 && self.services.iter().any(|s| s[1] & ON != 0)
     }
 
-    /// `None` if the board is not on the network of the record.
-    fn suits(&self, board: &Board) -> Option<Result<(), Rule>> {
-        if (board.tunnel)(self.host) {
-            return Some(Err(Rule::Tunnel));
-        }
-        let lan = board.lan.as_ref()?;
-        if &lan.name[..lan.name_len] != self.network {
-            return None;
-        }
+    /// Whether the board is on the network of the record, and the host can be there.
+    fn suits(&self, network: Option<&Network>) -> Result<(), Rule> {
+        let here = network
+            .filter(|n| &n.name[..n.name_len] == self.network)
+            .ok_or(Rule::Elsewhere)?;
         let host = self.host.to_bits();
-        Some(if host == lan.address {
+        if self.router == NO_ROUTER || self.router != here.router {
+            Err(Rule::Router)
+        } else if host == here.address {
             Err(Rule::Own)
-        } else if (host ^ lan.address) & lan.mask != 0 {
+        } else if (host ^ here.address) & here.mask != 0 {
             Err(Rule::Outside)
-        } else if host & !lan.mask == 0 || host | lan.mask == u32::MAX {
+        } else if host & !here.mask == 0 || host | here.mask == u32::MAX {
             Err(Rule::Edge)
-        } else if host == lan.gateway && self.flags & GATEWAY == 0 {
+        } else if host == here.gateway && self.flags & GATEWAY == 0 {
             Err(Rule::Gateway)
         } else {
             Ok(())
-        })
+        }
     }
 }
 
@@ -194,19 +208,14 @@ fn generation(record: &[u8]) -> u32 {
 }
 
 /// Replaces the record if it still is the one that the client has read.
-fn replace(
-    request: &[u8],
-    board: &Board,
-    area: &CStr,
-    store: &mut impl Store,
-) -> (Outcome, Option<Rule>) {
+fn replace(request: &[u8], board: &Board, store: &mut impl Store) -> (Outcome, Option<Rule>) {
     if !board.confirmed {
         return (Outcome::Unconfirmed, None);
     }
     let rule = match Record::parse(request) {
         _ if request.len() == 4 => None,
         // One that is off can be stored anywhere.
-        Ok(record) if record.is_on() => record.suits(board).and_then(Result::err),
+        Ok(record) if record.is_on() => record.suits(board.network.as_ref()).err(),
         Ok(_) => None,
         Err(rule) => Some(rule),
     };
@@ -214,7 +223,7 @@ fn replace(
         return (Outcome::Refused, rule);
     }
     let mut buf = [0; MAX_LEN];
-    let n = store.get(area, NAME, &mut buf).unwrap_or(0);
+    let n = store.get(TAILSCALE, NAME, &mut buf).unwrap_or(0);
     let expected = generation(request);
     if generation(&buf[..n]) != expected {
         return (Outcome::Changed, None);
@@ -223,8 +232,8 @@ fn replace(
     let record = &mut buf[..request.len()];
     record.copy_from_slice(request);
     record[..4].copy_from_slice(&next);
-    let stored = store.put(area, NAME, record)
-        && store.get(area, NAME, &mut buf) == Some(request.len())
+    let stored = store.put(TAILSCALE, NAME, record)
+        && store.get(TAILSCALE, NAME, &mut buf) == Some(request.len())
         && buf[..4] == next
         && buf[4..request.len()] == request[4..];
     let outcome = if stored {
@@ -236,55 +245,81 @@ fn replace(
 }
 
 fn state(record: &[u8], board: &Board) -> (State, Option<Rule>) {
-    match Record::parse(record) {
-        _ if record.len() == 4 => (State::Empty, None),
-        Err(rule) => (State::Unreadable, Some(rule)),
-        Ok(record) if !record.is_on() => (State::Off, None),
-        Ok(record) => match record.suits(board) {
-            None => (State::OtherNetwork, None),
-            Some(Err(rule)) => (State::Unsuitable, Some(rule)),
-            Some(Ok(())) => (State::Closed, None),
-        },
+    let record = match Record::parse(record) {
+        _ if record.len() == 4 => return (State::Empty, None),
+        Err(rule) => return (State::Unreadable, Some(rule)),
+        Ok(record) if !record.is_on() => return (State::Off, None),
+        Ok(record) => record,
+    };
+    match record.suits(board.network.as_ref()) {
+        Ok(()) => (State::Unsupported, None),
+        Err(Rule::Elsewhere) => (State::OtherNetwork, None),
+        Err(Rule::Router) => (State::NeedsConfirmation, None),
+        Err(rule) => (State::Unsuitable, Some(rule)),
     }
 }
 
-/// Answers an empty request with what is stored in the area of the service, and any other
-/// one after replacing it. The generation in such a request is that of the record that it
-/// replaces. Returns the length of the answer.
-pub fn answer(
-    request: &[u8],
-    board: &Board,
-    area: &CStr,
-    store: &mut impl Store,
+/// Writes all that comes before a record of this length. Returns the length of both.
+fn head(
     out: &mut [u8],
+    (outcome, refused): (Outcome, Option<Rule>),
+    (state, closed): (State, Option<Rule>),
+    network: Option<&Network>,
+    record: usize,
 ) -> usize {
-    let (outcome, refused) = if request.is_empty() {
+    let number = |rule: Option<Rule>| rule.map_or(0, |r| r as u8);
+    let short = |n: usize| (n as u16).to_be_bytes();
+    let head = &mut out[..ANSWER_HEAD];
+    head.fill(0);
+    head[..2].copy_from_slice(&short(ANSWER_HEAD - 2 + record));
+    head[2..6].copy_from_slice(&[outcome as u8, number(refused), state as u8, number(closed)]);
+    if let Some(n) = network {
+        head[6] = n.name_len as u8;
+        head[7..][..n.name_len].copy_from_slice(&n.name[..n.name_len]);
+        head[39..45].copy_from_slice(&n.router);
+    }
+    // Neither the control server nor the host was heard from, and there are no counters.
+    head[45..53].fill(0xff);
+    head[56..].copy_from_slice(&short(record));
+    ANSWER_HEAD + record
+}
+
+/// Answers an empty request with what is stored, and any other one after replacing it. The
+/// generation in such a request is that of the record that it replaces. Returns the length
+/// of the answer.
+pub fn answer(request: &[u8], board: &Board, store: &mut impl Store, out: &mut [u8]) -> usize {
+    let result = if request.is_empty() {
         (Outcome::Done, None)
     } else {
-        replace(request, board, area, store)
+        replace(request, board, store)
     };
-    let (head, record) = out[..MAX_ANSWER].split_at_mut(ANSWER_HEAD);
-    let (n, state, closed) = match store.get(area, NAME, record) {
+    let (start, record) = out[..MAX_ANSWER].split_at_mut(ANSWER_HEAD);
+    let (n, now) = match store.get(TAILSCALE, NAME, record) {
         Some(n @ 4..) => {
-            let (state, rule) = state(&record[..n], board);
+            let now = state(&record[..n], board);
             // Of a record that is not understood only the generation is passed on.
-            let n = match state {
-                State::Unreadable => 4,
-                _ => n,
-            };
-            (n, state, rule)
+            (if now.0 == State::Unreadable { 4 } else { n }, now)
         }
         // Nothing, or without a generation, or longer than any record
         short => {
             record[..4].fill(0);
             match short {
-                Some(0) => (4, State::Empty, None),
-                _ => (4, State::Unreadable, Some(Rule::Length)),
+                Some(0) => (4, (State::Empty, None)),
+                _ => (4, (State::Unreadable, Some(Rule::Length))),
             }
         }
     };
-    head[..2].copy_from_slice(&((ANSWER_HEAD - 2 + n) as u16).to_be_bytes());
-    let number = |rule: Option<Rule>| rule.map_or(0, |r| r as u8);
-    head[2..].copy_from_slice(&[outcome as u8, number(refused), state as u8, number(closed)]);
-    ANSWER_HEAD + n
+    head(start, result, now, board.network.as_ref(), n)
+}
+
+/// The answer of an image that has no routes. It stores nothing.
+#[cfg_attr(not(any(test, feature = "wireguard")), allow(dead_code))]
+pub fn unsupported(request: &[u8], out: &mut [u8]) -> usize {
+    let outcome = if request.is_empty() {
+        Outcome::Done
+    } else {
+        Outcome::Unsupported
+    };
+    out[ANSWER_HEAD..][..4].fill(0);
+    head(out, (outcome, None), (State::Unsupported, None), None, 4)
 }

@@ -320,69 +320,29 @@ func TestBoardManagers(t *testing.T) {
 	list(1)
 }
 
-// The emulated board is on no Wi-Fi network. This covers the record only.
+// This image has no routes: it says so, and stores nothing.
 func TestBoardRoute(t *testing.T) {
-	const done, refused, changed, unconfirmed = 0, 2, 3, 4
-	const empty, off, otherNetwork = 0, 1, 3
 	s := newBoardSetup(t, hostAddress)
 	s.reports(stateConnected, 30*time.Second)
 	s.answers('I', 26)
-	// The rest of the record, and how it begins in the answer
-	ask := func(result, rule, state byte, request, record []byte) {
-		t.Helper()
-		want := append([]byte{0, byte(4 + len(record)), result, rule, state, 0}, record...)
-		b, err := s.peer.request('R', uint32(len(request)), request, len(want))
+	record := make([]byte, 70)
+	copy(record, []byte{0, 0, 0, 0, 1, 0, 10, 0, 0, 9, 7})
+	copy(record[11:], "example")
+	copy(record[49:], []byte{1, 6, 1, 443 >> 8, 443 & 0xff})
+	for _, c := range []struct {
+		request []byte
+		result  byte
+	}{{nil, 0}, {record, 6}, {make([]byte, 4), 6}, {nil, 0}} {
+		want := make([]byte, 62)
+		copy(want, []byte{0, 60, c.result, 0, 6, 0})
+		copy(want[45:], bytes.Repeat([]byte{0xff}, 8))
+		want[57] = 4
+		b, err := s.peer.request('R', uint32(len(c.request)), c.request, len(want))
 		if err != nil || !bytes.Equal(b, want) {
 			t.Fatalf("answer %v instead of %v: %v", b, want, err)
 		}
 	}
-	record := func(generation, flags, lastByte byte) []byte {
-		b := make([]byte, 64)
-		copy(b, []byte{0, 0, 0, generation, 1, flags, 10, 0, 0, lastByte, 7})
-		copy(b[11:], "example")
-		copy(b[43:], []byte{1, 6, 1, 443 >> 8, 443 & 0xff})
-		copy(b[48:], "web")
-		return b
-	}
-	restart := func() {
-		t.Helper()
-		s.stop()
-		s.start()
-		s.reports(stateConnected, 30*time.Second)
-		s.peer.reaches(t, 5*time.Second)
-	}
-	ask(done, 0, empty, nil, make([]byte, 4))
-	ask(done, 0, otherNetwork, record(0, 1, 9), record(1, 1, 9))
-	restart()
-	ask(done, 0, otherNetwork, nil, record(1, 1, 9))
-	ask(changed, 0, otherNetwork, record(0, 1, 8), record(1, 1, 9))
-	ask(refused, 3, otherNetwork, record(1, 4, 9), record(1, 1, 9))
-	ask(done, 0, off, record(1, 0, 9), record(2, 0, 9))
-
-	image, err := os.ReadFile(filepath.Join(os.Getenv("WGTEST_BUILD"), wireGuardName+".bin"))
-	check(t, err)
-	image = change(image, 144, []byte{1, 2, 3, 4}, true)
-	if b, err := s.peer.request('U', uint32(len(image)), image, 1); err != nil || b[0] != 1 {
-		t.Fatalf("refused the update: %v", err)
-	}
-	time.Sleep(2 * time.Second)
-	s.reports(stateConnected, 30*time.Second)
-	s.peer.reaches(t, 10*time.Second)
-	ask(unconfirmed, 0, off, record(2, 1, 9), record(2, 0, 9))
-	ask(unconfirmed, 0, off, []byte{0, 0, 0, 2}, record(2, 0, 9))
-	if b, err := s.peer.build(); err != nil || b != "01020304" {
-		t.Fatalf("the board runs %s: %v", b, err)
-	}
-	ask(done, 0, empty, []byte{0, 0, 0, 2}, []byte{0, 0, 0, 3})
-	restart()
-	ask(done, 0, otherNetwork, record(3, 1, 9), record(4, 1, 9))
-
-	// Room for the report of the stack sizes
-	time.Sleep(11 * time.Second)
-	s.reportMemory()
-	s.send('f', nil)
-	s.reports(stateReady, 10*time.Second)
-	if s.contains(record(4, 1, 9)[4:20]) {
-		t.Error("the record is left in flash")
+	if s.contains(record[4:]) {
+		t.Error("the record is in flash")
 	}
 }

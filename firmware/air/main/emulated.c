@@ -3,6 +3,7 @@
 //
 // The build adds "_qemu" to the name of the image. A board refuses such an update,
 // and airctl reports the name.
+#include <string.h>
 #include "esp_eth.h"
 #include "esp_event.h"
 #include "esp_heap_caps.h"
@@ -70,3 +71,8 @@ bool __wrap_air_wifi_start(const uint8_t *ssid, size_t ssid_len, const uint8_t *
 }
 bool __wrap_air_wifi_up(void) { return got_ip; }
 int __wrap_air_rssi(void) { return 0; }
+esp_netif_t *__wrap_air_network(char name[32], size_t *len) {
+    if (!got_ip) return NULL;
+    *len = strlen(strcpy(name, "emulated"));
+    return esp_netif_get_handle_from_ifkey("ETH_DEF");
+}

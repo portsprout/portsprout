@@ -410,6 +410,9 @@ impl Fleet {
 
     /// Why this board keeps its version when all are updated, if there is a release for it
     fn left_out(&self, row: &Row) -> Option<String> {
+        if self.ready(row).is_some_and(|c| c.left_out().is_none()) {
+            return None;
+        }
         let mut choices = self.choices(row).into_iter().filter(|c| c.id != FILE);
         let first = choices.find(|c| c.change.is_update() || c.left_out().is_some())?;
         first.left_out()

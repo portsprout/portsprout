@@ -32,6 +32,8 @@ pub enum Item {
     Waiting(String),
     Status(String),
     Problem(String),
+    /// What a person should read before the next step
+    Warning(String),
     Steps(Vec<String>),
     /// Text to copy
     Code(String),
@@ -105,6 +107,7 @@ impl From<Item> for Json {
             Item::Note(t) => text("note", t),
             Item::Status(t) => text("status", t),
             Item::Problem(t) => text("problem", t),
+            Item::Warning(t) => text("warning", t),
             Item::Code(t) => text("code", t),
             Item::Waiting(t) => [text("status", t), vec![("waiting", true.into())]].concat(),
             Item::Steps(list) => vec![("kind", "steps".into()), ("list", list.into())],

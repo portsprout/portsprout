@@ -12,6 +12,8 @@ use crate::flash::printable;
 const TITLE: &str = "# Portsprout boards. Tabs separate name, address, program, build, \
                      time of the last answer and Wi-Fi networks.";
 pub const LONGEST_NAME: usize = 24;
+/// Of a board that nobody has named
+pub const NAME: &str = "Portsprout Air";
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Device {
@@ -71,19 +73,26 @@ pub fn find<'a>(list: &'a [Device], text: &str) -> Option<&'a Device> {
     list.iter().find(same)
 }
 
+/// This name, or the first one with a number that no other board has
+fn free(list: &[Device], address: &str, name: &str) -> String {
+    let other = |n: &String| find(list, n).is_some_and(|d| d.address != address);
+    let numbered = |n: u32| match n {
+        1 => name.to_owned(),
+        n => {
+            let end = format!(" {n}");
+            let start: String = name.chars().take(LONGEST_NAME - end.len()).collect();
+            format!("{}{end}", start.trim_end())
+        }
+    };
+    (1..).map(numbered).find(|n| !other(n)).unwrap()
+}
+
 /// Notes what a board has answered. A new board gets a name.
 pub fn remember(list: &mut Vec<Device>, address: &str, project: &str, build: &str) {
     let at = list.iter().position(|d| d.address == address);
     let at = at.unwrap_or_else(|| {
-        let name = (1..)
-            .map(|n| match n {
-                1 => "Portsprout Air".to_owned(),
-                n => format!("Portsprout Air {n}"),
-            })
-            .find(|n| find(list, n).is_none())
-            .unwrap();
         list.push(Device {
-            name,
+            name: free(list, address, NAME),
             address: address.to_owned(),
             ..Device::default()
         });
@@ -104,13 +113,28 @@ pub fn add_network(list: &mut [Device], address: &str, network: &str) {
     }
 }
 
-pub fn rename(list: &mut [Device], address: &str, name: &str) -> Result<(), String> {
+/// Why this cannot be the name of a board
+pub fn name_problem(name: &str) -> Option<String> {
     let name = name.trim();
     if name.is_empty() || name.starts_with(['-', '#']) || name.chars().any(char::is_control) {
-        return Err("A name starts with a letter or a digit.".into());
+        return Some("A name starts with a letter or a digit.".into());
     }
-    if name.chars().count() > LONGEST_NAME {
-        return Err(format!("A name has up to {LONGEST_NAME} characters."));
+    let long = name.chars().count() > LONGEST_NAME;
+    long.then(|| format!("A name has up to {LONGEST_NAME} characters."))
+}
+
+/// Gives a board this name, with a number if another board has it.
+pub fn call(list: &mut [Device], address: &str, name: &str) {
+    let name = free(list, address, name.trim());
+    if let Some(d) = list.iter_mut().find(|d| d.address == address) {
+        d.name = name;
+    }
+}
+
+pub fn rename(list: &mut [Device], address: &str, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if let Some(problem) = name_problem(name) {
+        return Err(problem);
     }
     if find(list, name).is_some_and(|d| d.address != address) {
         return Err("Another board has this name.".into());

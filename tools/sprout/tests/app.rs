@@ -882,6 +882,62 @@ fn the_page_claims_only_what_is_known() {
     }
 }
 
+/// The review in the browser, as text
+fn review_page(s: &Session) -> String {
+    let page = s.app.page(None);
+    assert_eq!(page.id, "review");
+    format!("{page:?}")
+}
+
+#[test]
+fn the_page_says_what_is_lost_before_it_is_replaced() {
+    let new = Session::review();
+    let text = review_page(&new);
+    for part in [
+        "Ready to install.",
+        "Install Portsprout",
+        "From this computer, or",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains("Warning") && !text.contains("Danger"));
+
+    let mut other = Session::with(foreign_flash());
+    other.enter().wifi("example-wifi");
+    while other.app.page(None).id != "backup" {
+        other.enter();
+    }
+    other.down().enter();
+    let text = review_page(&other);
+    for part in [
+        "Replace what is on the board?",
+        "This removes",
+        "cannot undo it",
+        "Danger",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+
+    let mut flash = installed_flash(0, [1; 4]);
+    put(&mut flash, NVS, &tailscale_settings());
+    let mut same = Session::with(flash.clone());
+    same.enter().enter().enter();
+    let text = review_page(&same);
+    assert!(text.contains("all settings stay as they are") && !text.contains("Warning"));
+
+    let mut change = Session::with(flash);
+    change
+        .down()
+        .enter()
+        .down()
+        .enter()
+        .tunnel()
+        .wifi("example-wifi");
+    change.down().enter();
+    let text = review_page(&change);
+    assert!(text.contains("This erases the board’s Tailscale identity") && text.contains("Danger"));
+}
+
 #[test]
 fn long_input_fits_and_is_bounded() {
     let long = "example-network-with-32-characte";

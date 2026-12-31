@@ -27,6 +27,16 @@ mod kind {
     pub const READY: u8 = b'R';
 }
 
+/// Receive and transmit buffers of the USB port. A board with stored
+/// credentials never carries packets there, only commands, status and logs.
+fn usb_buffers(credentials_stored: bool) -> (u32, u32) {
+    if credentials_stored {
+        (1024, 2048)
+    } else {
+        (4096, 8192)
+    }
+}
+
 /// Wi-Fi credentials: SSID length, SSID, then the passphrase.
 fn parse_wifi(body: &[u8]) -> Option<(&[u8], &[u8])> {
     let (&n, rest) = body.split_first()?;
@@ -48,6 +58,8 @@ enum Request {
     Sink(u32),
     /// Report the state of the board.
     Info,
+    /// Report heap and stack margins, reserved peer only.
+    Memory,
     /// Receive a new application of this many bytes, reserved peer only.
     Update(u32),
 }
@@ -65,6 +77,7 @@ impl Request {
             b'S' => Some(Self::Source(n)),
             b'D' => Some(Self::Sink(n)),
             b'I' => Some(Self::Info),
+            b'M' => Some(Self::Memory),
             b'U' => Some(Self::Update(n)),
             _ => None,
         }

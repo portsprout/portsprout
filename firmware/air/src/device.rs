@@ -1,8 +1,9 @@
 use super::serve::{Client, serve};
-use super::{kind, parse_wifi, priority_peer, slip};
+use super::{kind, parse_wifi, priority_peer, slip, usb_buffers};
 use core::ffi::{c_int, c_void};
 
 unsafe extern "C" {
+    fn air_usb_start(rx: u32, tx: u32);
     fn air_usb_read(buf: *mut u8, len: usize, ms: u32) -> c_int;
     fn air_usb_write(buf: *const u8, len: usize, ms: u32) -> bool;
     fn air_wifi_start(ssid: *const u8, ssid_len: usize, pass: *const u8, pass_len: usize) -> bool;
@@ -27,9 +28,10 @@ unsafe extern "C" {
     fn air_ts_ip() -> u32;
     fn air_ts_url(buf: *mut u8, len: usize) -> usize;
     fn air_heap(out: &mut [u32; 3]);
+    fn air_memory(out: *mut u8, len: usize) -> usize;
     fn air_listen(ip: u32, port: u16) -> c_int;
     fn air_accept(listener: c_int) -> c_int;
-    fn air_spawn_server();
+    fn air_spawn_server() -> bool;
     fn air_sleep(ms: u32);
     fn lwip_recv(fd: c_int, buf: *mut c_void, len: usize, flags: c_int) -> isize;
     fn lwip_send(fd: c_int, buf: *const c_void, len: usize, flags: c_int) -> isize;
@@ -51,12 +53,11 @@ fn frame(kind: u8, body: &[u8]) {
 /// Sends one IP packet to the USB uplink. Called on the lwIP thread only.
 /// A full buffer drops the packet, as a network interface would.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn air_packet_out(packet: *const u8, len: usize) {
-    static mut OUT: [u8; 3004] = [0; 3004];
+unsafe extern "C" fn air_packet_out(packet: *const u8, len: usize, out: *mut u8, out_len: usize) {
     let (packet, out) = unsafe {
         (
             core::slice::from_raw_parts(packet, len),
-            &mut *core::ptr::addr_of_mut!(OUT),
+            core::slice::from_raw_parts_mut(out, out_len),
         )
     };
     if let Some(n) = slip::encode(kind::PACKET_OUT, packet, out) {
@@ -109,6 +110,8 @@ extern "C" fn air_main() -> ! {
     let (mut idle, mut last, mut serving) = (0u32, -1, false);
     let mut peer = 0;
     let n = unsafe { air_saved(buf.as_mut_ptr(), buf.len(), &mut peer) };
+    let (rx, tx) = usb_buffers(n > 0);
+    unsafe { air_usb_start(rx, tx) };
     if n > 0 {
         phase = join(&buf[..n]);
         wipe(&mut buf);
@@ -189,8 +192,8 @@ extern "C" fn air_main() -> ! {
             }
         }
         if state == CONNECTED && !serving {
-            serving = true;
-            unsafe { air_spawn_server() };
+            // Without memory for the task, the next status tries again.
+            serving = unsafe { air_spawn_server() };
         }
         last = state;
     }
@@ -217,6 +220,9 @@ impl Client for Socket {
         unsafe { air_build(&mut build) };
         out[22..].copy_from_slice(&build);
         out
+    }
+    fn memory(&self, out: &mut [u8]) -> usize {
+        unsafe { air_memory(out.as_mut_ptr(), out.len()) }
     }
     fn confirm(&mut self) {
         unsafe { air_confirm() }

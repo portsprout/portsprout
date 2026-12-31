@@ -73,16 +73,23 @@ The reserved peer can inspect the board and install a new version over the tailn
 ../../tools/airctl/airctl -board "$BOARD_IP" -update build/portsprout_air.bin
 ```
 
+With `-memory` the first command also lists the free heap that DMA can use, the
+number of failed allocations, how often two handshake tasks held memory at once, and
+the stack bytes that each task has never used.
+
 The previous version stays in flash. It returns if the reserved peer cannot reach
 the new one within ten minutes. The node identity is kept.
 
 The test service listens on TCP port 7777 of the tailnet address. A request is one
 byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
-answers with the count, `I` returns the state of the board. It serves one client at a
-time and disconnects one that is silent for 30 seconds.
+answers with the count, `I` returns the state of the board, and `M` returns the memory
+report, to the reserved peer only. The service has one client at a time and disconnects
+one that is silent for 30 seconds.
 
 ## Limitations
 
-- Four peers at a time. `-peer` reserves one slot.
-- Transmit power is 11 dBm and 802.11n is disabled, based on one board.
+- Four peers at a time. A peer that makes contact gets the slot of one that has been idle
+  for 45 seconds. `-peer` reserves one slot.
+- Transmit power is 11 dBm and aggregated reception is off, based on one board and one
+  access point.
 - Log output on the USB port can name peers. Do not publish it.

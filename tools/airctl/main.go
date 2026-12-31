@@ -305,6 +305,7 @@ func main() {
 	save := flag.Bool("save", false, "store the -wifi credentials and -peer on the board, so that it starts without USB")
 	forget := flag.Bool("forget", false, "erase stored credentials from the board and restart it")
 	board := flag.String("board", "", "tailnet address of a running board: show its state, or see -update")
+	margins := flag.Bool("memory", false, "with -board: also show its heap and stack margins")
 	update := flag.String("update", "", "with -board: application image to install over the tailnet")
 	flag.Parse()
 	var priority []byte
@@ -318,6 +319,11 @@ func main() {
 	if *board != "" {
 		if err := control(*board, *update); err != nil {
 			log.Fatal(err)
+		}
+		if *margins {
+			if err := showMemory(*board); err != nil {
+				log.Fatal(err)
+			}
 		}
 		return
 	}

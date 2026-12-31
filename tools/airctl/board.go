@@ -16,11 +16,11 @@ import (
 const servicePort = "7777"
 
 type info struct {
-	state     byte
-	rssi      int8
-	free, min uint32
-	uptime    time.Duration
-	build     string
+	state              byte
+	rssi               int8
+	free, min, largest uint32
+	uptime             time.Duration
+	build              string
 }
 
 func parseInfo(b []byte) (info, error) {
@@ -28,9 +28,62 @@ func parseInfo(b []byte) (info, error) {
 		return info{}, errors.New("unexpected answer from the board")
 	}
 	return info{
-		state: b[0], free: binary.BigEndian.Uint32(b[5:]), min: binary.BigEndian.Uint32(b[9:]), rssi: int8(b[17]),
+		state: b[0], free: binary.BigEndian.Uint32(b[5:]), min: binary.BigEndian.Uint32(b[9:]),
+		largest: binary.BigEndian.Uint32(b[13:]), rssi: int8(b[17]),
 		uptime: time.Duration(binary.BigEndian.Uint32(b[18:])) * time.Second, build: hex.EncodeToString(b[22:]),
 	}, nil
+}
+
+// memory holds margins of the board. The heap figures count only memory that
+// DMA can use, which leaves out 8 KB that the status includes.
+type memory struct {
+	free, min, largest, failures, overlaps uint32
+	tasks                                  []task
+}
+
+type task struct {
+	name   string
+	unused uint32
+}
+
+func readMemory(r io.Reader) (memory, error) {
+	var head [21]byte
+	if _, err := io.ReadFull(r, head[:]); err != nil {
+		return memory{}, err
+	}
+	n := func(at int) uint32 { return binary.BigEndian.Uint32(head[at:]) }
+	m := memory{free: n(1), min: n(5), largest: n(9), failures: n(13), overlaps: n(17)}
+	for range head[0] {
+		var b [20]byte
+		if _, err := io.ReadFull(r, b[:]); err != nil {
+			return memory{}, err
+		}
+		name, _, _ := bytes.Cut(b[:16], []byte{0})
+		m.tasks = append(m.tasks, task{string(name), binary.BigEndian.Uint32(b[16:])})
+	}
+	return m, nil
+}
+
+func showMemory(address string) error {
+	c, err := net.DialTimeout("tcp4", net.JoinHostPort(address, servicePort), 8*time.Second)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := c.Write([]byte{'M', 0, 0, 0, 0}); err != nil {
+		return err
+	}
+	m, err := readMemory(c)
+	if err != nil {
+		return fmt.Errorf("no report; only the reserved peer gets one: %w", err)
+	}
+	fmt.Printf("DMA heap free=%d min=%d largest=%d, failed allocations=%d, overlapping handshake tasks=%d\nunused stack:\n",
+		m.free, m.min, m.largest, m.failures, m.overlaps)
+	for _, t := range m.tasks {
+		fmt.Printf("%7d %q\n", t.unused, t.name)
+	}
+	return nil
 }
 
 // imageBuild returns the identity that the board reports for an image: the
@@ -98,7 +151,7 @@ func control(address, path string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("state=%s rssi=%d heap free=%d min=%d uptime=%s build=%s\n", states[now.state], now.rssi, now.free, now.min, now.uptime, now.build)
+	fmt.Printf("state=%s rssi=%d heap free=%d min=%d largest=%d uptime=%s build=%s\n", states[now.state], now.rssi, now.free, now.min, now.largest, now.uptime, now.build)
 	if path == "" {
 		return nil
 	}

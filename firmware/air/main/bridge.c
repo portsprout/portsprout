@@ -1,4 +1,5 @@
 // MIT. ESP-IDF and MicroLink calls for the Rust application.
+#include <stdlib.h>
 #include <string.h>
 #include "driver/usb_serial_jtag.h"
 #include "driver/usb_serial_jtag_vfs.h"
@@ -12,6 +13,7 @@
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/freertos_debug.h"
 #include "freertos/task.h"
 #include "listen.h"
 #include "lwip/dns.h"
@@ -50,13 +52,18 @@
 
 extern void air_main(void) __attribute__((noreturn));
 extern void air_server(void) __attribute__((noreturn));
-extern void air_packet_out(const uint8_t *packet, size_t len);
+extern void air_packet_out(const uint8_t *packet, size_t len, uint8_t *frame, size_t frame_len);
 
 static volatile bool got_ip;
 static bool have_network;
 static microlink_t *ml;
 static struct netif usb_if;
 
+void air_usb_start(uint32_t rx, uint32_t tx) {
+    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = tx, .rx_buffer_size = rx};
+    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
+    usb_serial_jtag_vfs_use_driver();
+}
 int air_usb_read(uint8_t *buf, size_t len, uint32_t ms) {
     return usb_serial_jtag_read_bytes(buf, len, pdMS_TO_TICKS(ms));
 }
@@ -68,6 +75,51 @@ void air_heap(uint32_t out[3]) {
     out[0] = heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     out[1] = heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     out[2] = heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+}
+
+// The memory report. The handshake task lives for a few seconds at most, so its
+// stack is measured when it ends.
+static uint32_t allocation_failures, handshake_overlaps, ended_handshake_stack = UINT32_MAX;
+static void on_allocation_failure(size_t size, uint32_t caps, const char *function) {
+    // MicroLink asks for external memory first, which this board does not have.
+    if (!(caps & MALLOC_CAP_SPIRAM)) allocation_failures++;
+}
+void vTaskPreDeletionHook(void *task) {
+    if (strcmp(pcTaskGetName(task), "wg_hs")) return;
+    uint32_t unused = uxTaskGetStackHighWaterMark(task);
+    if (unused < ended_handshake_stack) ended_handshake_stack = unused;
+    // The idle task frees a stack. Until then a second task can get another one.
+    if (xTaskGetHandle("wg_hs")) handshake_overlaps++;
+}
+static size_t put(uint8_t *out, size_t at, uint32_t value) {
+    value = htonl(value);
+    memcpy(out + at, &value, 4);
+    return at + 4;
+}
+static size_t put_task(uint8_t *out, size_t at, const char *name, uint32_t unused) {
+    strncpy((char *)out + at, name, 16);
+    out[0]++;
+    return put(out, at + 16, unused);
+}
+// Free, minimum free and largest block of the memory that DMA can use, failed
+// allocations, handshake tasks whose memory overlapped, then the name and the
+// unused stack bytes of each task.
+size_t air_memory(uint8_t *out, size_t len) {
+    size_t at = 1;
+    out[0] = 0; // number of tasks
+    at = put(out, at, heap_caps_get_free_size(MALLOC_CAP_DMA));
+    at = put(out, at, heap_caps_get_minimum_free_size(MALLOC_CAP_DMA));
+    at = put(out, at, heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+    at = put(out, at, allocation_failures);
+    at = put(out, at, handshake_overlaps);
+    if (ended_handshake_stack != UINT32_MAX) at = put_task(out, at, "wg_hs ended", ended_handshake_stack);
+    TaskIterator_t it = {0};
+    vTaskSuspendAll();
+    while (at + 20 <= len && xTaskGetNext(&it) != -1)
+        if (it.pxTaskHandle)
+            at = put_task(out, at, pcTaskGetName(it.pxTaskHandle), uxTaskGetStackHighWaterMark(it.pxTaskHandle));
+    xTaskResumeAll();
+    return at;
 }
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
@@ -97,9 +149,9 @@ bool air_wifi_start(const uint8_t *ssid, size_t ssid_len, const uint8_t *pass, s
     OK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL));
     OK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, on_event, NULL));
     OK(esp_wifi_set_mode(WIFI_MODE_STA));
-    // Without 802.11n. With it the tested board lost up to half of the packets
-    // sent to it, on a link that is otherwise nearly free of loss.
-    OK(esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G));
+    // With 802.11n, but without aggregated reception (sdkconfig.defaults).
+    // Limited to 802.11b/g, the access point fell back to 1 Mbit/s.
+    OK(esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N));
     if (have_network) {
         memcpy(sta.sta.ssid, ssid, ssid_len);
         memcpy(sta.sta.password, pass, pass_len);
@@ -163,11 +215,14 @@ uint32_t air_uptime(void) { return esp_timer_get_time() / 1000000; }
 void air_build(uint8_t out[4]) { memcpy(out, esp_app_get_description()->app_elf_sha256, 4); }
 
 // Development uplink: IP packets over the USB port instead of Wi-Fi.
+static struct {
+    uint8_t packet[1500];
+    uint8_t frame[3004]; // every byte escaped
+} *uplink; // allocated when the uplink starts, and never freed
 static err_t uplink_output(struct netif *netif, struct pbuf *p, const ip4_addr_t *to) {
-    static uint8_t flat[1500];
-    if (p->tot_len > sizeof flat) return ERR_BUF;
-    pbuf_copy_partial(p, flat, p->tot_len, 0);
-    air_packet_out(flat, p->tot_len);
+    if (p->tot_len > sizeof uplink->packet) return ERR_BUF;
+    pbuf_copy_partial(p, uplink->packet, p->tot_len, 0);
+    air_packet_out(uplink->packet, p->tot_len, uplink->frame, sizeof uplink->frame);
     return ERR_OK;
 }
 static err_t uplink_init(struct netif *netif) {
@@ -184,6 +239,7 @@ bool air_uplink_start(void) {
     IP4_ADDR(&mask, 255, 255, 255, 252);
     IP4_ADDR(&gw, 198, 18, 0, 1);
     ip_addr_t dns = IPADDR4_INIT_BYTES(198, 18, 0, 1);
+    CHECK(uplink = malloc(sizeof *uplink));
     LOCK_TCPIP_CORE();
     bool ok = netif_add(&usb_if, &ip, &mask, &gw, NULL, uplink_init, tcpip_input) != NULL;
     if (ok) {
@@ -225,12 +281,10 @@ size_t air_ts_url(char *buf, size_t len) {
 }
 
 static void server_task(void *arg) { air_server(); }
-void air_spawn_server(void) { xTaskCreate(server_task, "service", 4096, NULL, 4, NULL); }
+bool air_spawn_server(void) { return xTaskCreate(server_task, "service", 4096, NULL, 4, NULL) == pdPASS; }
 
 void app_main(void) {
-    usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 8192, .rx_buffer_size = 4096};
-    ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
-    usb_serial_jtag_vfs_use_driver();
+    heap_caps_register_failed_alloc_callback(on_allocation_failure);
     // Never erase on error: the node identity lives here.
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(esp_netif_init());

@@ -15,6 +15,7 @@ mod service;
 compile_error!("an image contains one service");
 
 mod change;
+mod networks;
 mod serve;
 mod slip;
 #[cfg(test)]
@@ -85,6 +86,8 @@ enum Request {
     /// Receive the settings of another service, reserved peer only. The board
     /// then accepts an image of that service. See `change`.
     Change(u32),
+    /// Receive a Wi-Fi network to use from the next start on, reserved peer only.
+    Network(u32),
 }
 
 impl Request {
@@ -104,6 +107,7 @@ impl Request {
             b'N' => Some(Self::Name),
             b'U' => Some(Self::Update(n)),
             b'C' => Some(Self::Change(n)),
+            b'W' => Some(Self::Network(n)),
             _ => None,
         }
     }

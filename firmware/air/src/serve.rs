@@ -1,5 +1,5 @@
 //! The test service: one connection, from the first request to the last.
-use super::{Request, change, wipe};
+use super::{Request, change, networks, wipe};
 
 /// A connected client and the board it talks to.
 pub trait Client {
@@ -18,6 +18,8 @@ pub trait Client {
     /// Stores the settings of another service and returns the public key of the
     /// board for it, or zeros.
     fn change(&mut self, settings: &[u8]) -> Option<[u8; 32]>;
+    /// Stores one more Wi-Fi network.
+    fn network(&mut self, credentials: &[u8]) -> bool;
     fn ota_begin(&mut self, size: u32) -> bool;
     fn ota_write(&mut self, data: &[u8]) -> bool;
     /// Verifies a complete image and selects it, or discards an incomplete one.
@@ -113,6 +115,18 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
                     answer[1..].copy_from_slice(&public);
                 }
                 if client.send(&answer) != 33 {
+                    return;
+                }
+            }
+            Some(Request::Network(size)) => {
+                let size = size as usize;
+                if !client.reserved() || size > networks::MAX_LEN.min(buf.len()) {
+                    return;
+                }
+                let credentials = &mut buf[..size];
+                let ok = read_exact(client, credentials) && client.network(credentials);
+                wipe(credentials);
+                if client.send(&[ok as u8]) != 1 {
                     return;
                 }
             }

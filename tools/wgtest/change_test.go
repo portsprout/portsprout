@@ -258,3 +258,40 @@ func TestBoardChanged(t *testing.T) {
 		}
 	})
 }
+
+// The emulated board has no radio. This covers the storage only.
+func TestBoardNetwork(t *testing.T) {
+	s := newBoardSetup(t, hostAddress)
+	s.reports(stateConnected, 30*time.Second)
+	s.answers('I', 26)
+	add := func(ssid, passphrase string) bool {
+		t.Helper()
+		body := append([]byte{byte(len(ssid))}, ssid+passphrase...)
+		b, err := s.peer.request('W', uint32(len(body)), body, 1)
+		check(t, err)
+		return b[0] == 1
+	}
+	for i := range 3 {
+		if !add(fmt.Sprintf("network %d", i), fmt.Sprintf("example passphrase %d", i)) {
+			t.Fatalf("refused network %d", i)
+		}
+	}
+	if add("network 3", "example passphrase 3") || add("network 0", "short") {
+		t.Fatal("accepted a fifth network or an invalid one")
+	}
+	if !add("network 1", "example replacement") {
+		t.Fatal("refused another passphrase")
+	}
+	for text, want := range map[string]bool{
+		"example passphrase 0": true, "example passphrase 1": false, "example passphrase 2": true,
+		"example passphrase 3": false, "example replacement": true, "not a real passphrase": true,
+	} {
+		if s.contains([]byte(text)) != want {
+			t.Errorf("%q in flash: %t", text, !want)
+		}
+	}
+	s.stop()
+	s.start()
+	s.reports(stateConnected, 30*time.Second)
+	s.peer.reaches(t, 5*time.Second)
+}

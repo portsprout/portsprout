@@ -1,4 +1,5 @@
 use super::change::{self, Name, Store};
+use super::networks::{self, Networks};
 use super::serve::{Client, serve};
 use super::{Request, parse_wifi, priority_peer, slip, usb_buffers};
 use core::ffi::CStr;
@@ -111,6 +112,7 @@ fn requests_are_checked() {
         Some(Request::Update(1 << 20))
     );
     assert_eq!(Request::parse(b"C\0\0\x01\0"), Some(Request::Change(256)));
+    assert_eq!(Request::parse(b"W\0\0\0\x20"), Some(Request::Network(32)));
     assert_eq!(Request::parse(b"X\0\0\0\0"), None);
 }
 
@@ -168,6 +170,11 @@ impl Client for Script {
         self.log.push("change");
         self.settings = settings.to_vec();
         (settings[0] != b'!').then_some([6; 32])
+    }
+    fn network(&mut self, credentials: &[u8]) -> bool {
+        self.log.push("network");
+        self.settings = credentials.to_vec();
+        true
     }
     fn ota_begin(&mut self, size: u32) -> bool {
         self.log.push("begin");
@@ -654,4 +661,93 @@ fn a_start_without_a_change_touches_nothing() {
         assert!(change::settle(&name(own), &mut m));
         assert_eq!(m.values, before.values);
     }
+}
+
+#[test]
+fn only_the_reserved_peer_adds_a_network() {
+    let request = b"W\0\0\0\x0c\x03abcpassword";
+    let c = run(Script::default(), request);
+    assert!(c.output.is_empty() && c.log.is_empty());
+    let c = run(reserved(), request);
+    assert_eq!((c.output, c.log), (vec![1], vec!["network"]));
+    assert_eq!(c.settings, b"\x03abcpassword");
+    // Unfinished, and longer than any network
+    let c = run(reserved(), &request[..9]);
+    assert_eq!((c.output, c.log.len()), (vec![0], 0));
+    let c = run(reserved(), b"W\0\0\0\x61");
+    assert!(c.output.is_empty() && c.log.is_empty());
+}
+
+fn network(ssid: &str, pass: &str) -> Vec<u8> {
+    [&[ssid.len() as u8], ssid.as_bytes(), pass.as_bytes()].concat()
+}
+
+#[test]
+fn the_networks_take_turns() {
+    let mut n = Networks::new();
+    assert!(n.current().is_none());
+    assert!(!n.add(b""));
+    assert!(n.add(&network("home", "password1")));
+    let ssid = |n: &Networks| String::from_utf8(n.current().unwrap().0.into()).unwrap();
+    // One network is tried for ever.
+    for _ in 0..600 {
+        assert!(!n.failed(false));
+        assert_eq!(ssid(&n), "home");
+    }
+    assert!(n.add(&network("cabin", "password2")));
+    assert!(n.add(&network("phone", "password3")));
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        seen.push(ssid(&n));
+        n.failed(false);
+    }
+    let twice = ["home", "home", "cabin", "cabin", "phone", "phone"];
+    assert_eq!(seen, [&twice[..], &twice[..2]].concat());
+
+    // A network that worked gets two more attempts after a loss.
+    assert_eq!(ssid(&n), "cabin");
+    n.failed(false);
+    assert!(!n.failed(true) && !n.failed(false));
+    assert_eq!(ssid(&n), "cabin");
+    assert!(n.failed(false));
+    assert_eq!(ssid(&n), "phone");
+    assert_eq!(n.current().unwrap().1, b"password3");
+}
+
+#[test]
+fn networks_are_stored_beside_the_first_one() {
+    let mut m = Memory::default().powered();
+    let long = network(&"s".repeat(32), &"p".repeat(63));
+    assert_eq!(long.len(), networks::MAX_LEN);
+    for (i, n) in [
+        network("home", "password1"),
+        network("cabin", "password2"),
+        long,
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(networks::store(n, &mut m));
+        assert_eq!(m.values.len(), i + 1);
+    }
+    assert_eq!(m.value("air", "wifi"), network("home", "password1"));
+    assert_eq!(m.value("air", "wifi1"), network("cabin", "password2"));
+
+    // A new passphrase replaces the entry.
+    assert!(networks::store(&network("cabin", "password4"), &mut m));
+    assert!(networks::store(&network("home", "password5"), &mut m));
+    assert_eq!(m.values.len(), 3);
+    assert_eq!(m.value("air", "wifi1"), network("cabin", "password4"));
+    assert_eq!(m.value("air", "wifi"), network("home", "password5"));
+
+    assert!(networks::store(&network("phone", "password3"), &mut m));
+    let full = m.clone();
+    assert!(!networks::store(&network("fifth", "password6"), &mut m));
+    assert!(!networks::store(b"\x05short", &mut m));
+    assert_eq!(m.contents(), full.contents());
+
+    let mut n = Networks::new();
+    assert!(n.add(m.value("air", "wifi")));
+    n.add_stored(&m);
+    assert!(!n.add(&network("fifth", "password6")), "all four are there");
 }

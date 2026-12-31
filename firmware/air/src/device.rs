@@ -1,3 +1,4 @@
+use super::networks::{self, Networks};
 use super::serve::{Client, serve};
 use super::{change, kind, parse_wifi, priority_peer, service, slip, usb_buffers, wipe};
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -7,6 +8,7 @@ unsafe extern "C" {
     fn air_usb_read(buf: *mut u8, len: usize, ms: u32) -> c_int;
     fn air_usb_write(buf: *const u8, len: usize, ms: u32) -> bool;
     fn air_wifi_start(ssid: *const u8, ssid_len: usize, pass: *const u8, pass_len: usize) -> bool;
+    fn air_wifi_use(ssid: *const u8, ssid_len: usize, pass: *const u8, pass_len: usize) -> bool;
     fn air_wifi_up() -> bool;
     fn air_rssi() -> c_int;
     fn air_saved(buf: *mut u8, len: usize, peer: &mut u32) -> usize;
@@ -91,14 +93,36 @@ enum Phase {
     Failed,
 }
 
-/// Starts Wi-Fi with an SSID and a passphrase.
-fn join(credentials: &[u8]) -> Phase {
-    let ok = parse_wifi(credentials)
-        .is_some_and(|(s, p)| unsafe { air_wifi_start(s.as_ptr(), s.len(), p.as_ptr(), p.len()) });
+/// Belongs to the main task until Wi-Fi starts, and then to the task that handles
+/// its events.
+static mut NETWORKS: Networks = Networks::new();
+
+/// Starts Wi-Fi with an SSID and a passphrase, and the stored networks after it.
+fn join(credentials: &[u8], stored: bool) -> Phase {
+    let networks = unsafe { &mut *core::ptr::addr_of_mut!(NETWORKS) };
+    let first = networks.add(credentials);
+    if stored {
+        networks.add_stored(&Flash);
+    }
+    let ok = first
+        && networks.current().is_some_and(|(s, p)| unsafe {
+            air_wifi_start(s.as_ptr(), s.len(), p.as_ptr(), p.len())
+        });
     if ok && service::prepare() {
         Phase::WaitWifi
     } else {
         Phase::Failed
+    }
+}
+
+/// Called after a connection to Wi-Fi has ended or was not possible.
+#[unsafe(no_mangle)]
+extern "C" fn air_wifi_failed(worked: bool) {
+    let networks = unsafe { &mut *core::ptr::addr_of_mut!(NETWORKS) };
+    if networks.failed(worked)
+        && let Some((s, p)) = networks.current()
+    {
+        unsafe { air_wifi_use(s.as_ptr(), s.len(), p.as_ptr(), p.len()) };
     }
 }
 
@@ -155,7 +179,7 @@ extern "C" fn air_main() -> ! {
     let (rx, tx) = usb_buffers(n > 0);
     unsafe { air_usb_start(rx, tx) };
     if n > 0 {
-        phase = join(&buf[..n]);
+        phase = join(&buf[..n], true);
         wipe(&mut buf);
     }
     loop {
@@ -184,7 +208,7 @@ extern "C" fn air_main() -> ! {
                     {
                         Phase::Failed
                     } else {
-                        join(body)
+                        join(body, save)
                     };
                 }
                 kind::FORGET => {
@@ -303,6 +327,9 @@ impl Client for Socket {
         let (name, public) = change::prepare(&own_name(), settings, &mut Flash)?;
         unsafe { air_ota_expect(&name) };
         Some(public)
+    }
+    fn network(&mut self, credentials: &[u8]) -> bool {
+        networks::store(credentials, &mut Flash)
     }
     fn ota_begin(&mut self, size: u32) -> bool {
         unsafe { air_ota_begin(size) }

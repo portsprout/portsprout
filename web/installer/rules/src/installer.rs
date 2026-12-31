@@ -5,20 +5,56 @@ use std::fmt::Write;
 use crate::device::Port;
 use crate::flash::{
     Area, Board, Boot, Chip, DESCRIPTOR_END, HEAD, ImageError, Plan, Program, Release, Settings,
+    printable,
 };
 use crate::link::{Decoder, Network, Provisioning, Report};
 use crate::secret::Secret;
 use crate::service::{Access, SERVICES, Service};
 use crate::wireguard::{self, base64};
 
+macro_rules! line {
+    ($out:expr, $($text:tt)*) => { writeln!($out, $($text)*).unwrap() };
+}
+
 /// Bytes of an application that say what it is.
 const START: usize = DESCRIPTOR_END.next_multiple_of(512);
 
+/// What an image says about its age.
+#[derive(Clone, Default)]
+struct Age {
+    version: String,
+    /// Images from before the security version was introduced have none.
+    security: Option<u32>,
+}
+
+impl Age {
+    /// `start`: at least [`START`] bytes of an application. The security version follows
+    /// the descriptor, see `firmware/air/main/update.c`.
+    fn read(start: &[u8]) -> Self {
+        let version = start[48..80].split(|&b| b == 0).next().unwrap_or_default();
+        let (mark, number) = start[DESCRIPTOR_END..DESCRIPTOR_END + 8].split_at(4);
+        let number = u32::from_le_bytes(number.try_into().unwrap());
+        Self {
+            version: printable(version),
+            security: (mark == b"PSPR").then_some(number),
+        }
+    }
+
+    fn tell(&self, out: &mut String) {
+        line!(out, "version {}", self.version);
+        if let Some(security) = self.security {
+            line!(out, "security {security}");
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Installer {
-    releases: Vec<Release>,
+    releases: Vec<(Release, Age)>,
     contents: Option<Contents>,
     board: Option<Board>,
+    /// The Portsprout version on the board
+    installed: Age,
     plan: Option<Plan>,
     /// The tunnel for the board, with the preshared key.
     config: Option<Secret>,
@@ -37,10 +73,6 @@ struct Talk {
     greeting: &'static str,
     provisioning: Provisioning,
     decoder: Decoder,
-}
-
-macro_rules! line {
-    ($out:expr, $($text:tt)*) => { writeln!($out, $($text)*).unwrap() };
 }
 
 fn copy(secret: &Secret) -> Secret {
@@ -63,7 +95,25 @@ fn refused(e: ImageError) -> String {
     format!("error {text}\n")
 }
 
+fn access(service: &Service) -> &'static str {
+    match service.access {
+        Access::Login => "login",
+        Access::Peer => "peer",
+    }
+}
+
 impl Installer {
+    /// The services that a board can run, in the order in which they are offered.
+    pub fn services(&self) -> String {
+        let mut out = String::new();
+        for service in &SERVICES {
+            line!(out, "project {}", service.project);
+            line!(out, "name {}", service.name);
+            line!(out, "access {}", access(service));
+        }
+        out
+    }
+
     /// Checks the files of one service and keeps them.
     pub fn release(&mut self, bootloader: &[u8], table: &[u8], image: &[u8]) -> String {
         let release = Boot::new(bootloader, table).and_then(|b| Release::new(image, Some(b)));
@@ -71,18 +121,16 @@ impl Installer {
             Ok(r) => r,
             Err(e) => return refused(e),
         };
+        let age = image.get(..START).map(Age::read).unwrap_or_default();
         let mut out = String::new();
-        let access = match release.service.access {
-            Access::Login => "login",
-            Access::Peer => "peer",
-        };
         line!(out, "number {}", self.releases.len());
         line!(out, "project {}", release.service.project);
         line!(out, "name {}", release.service.name);
-        line!(out, "access {access}");
+        line!(out, "access {}", access(release.service));
         line!(out, "build {}", release.build);
         line!(out, "size {}", release.size());
-        self.releases.push(release);
+        age.tell(&mut out);
+        self.releases.push((release, age));
         out
     }
 
@@ -135,6 +183,8 @@ impl Installer {
             Ok(board) => board,
             Err(at) => return format!("read {at} {START}\n"),
         };
+        // The rules ask for applications until they find one that starts.
+        let running = c.applications.last().map(|(_, start)| Age::read(start));
         self.contents = None;
         let mut out = String::new();
         line!(out, "blank {}", u8::from(board.is_blank()));
@@ -144,6 +194,8 @@ impl Installer {
                 line!(out, "program portsprout");
                 line!(out, "service {}", service.name);
                 line!(out, "build {build}");
+                self.installed = running.unwrap_or_default();
+                self.installed.tell(&mut out);
             }
             Program::Other(name) => {
                 line!(out, "program other");
@@ -156,7 +208,7 @@ impl Installer {
 
     /// What the settings on the board mean for a release.
     pub fn settings(&self, release: usize) -> String {
-        let (Some(board), Some(release)) = (&self.board, self.releases.get(release)) else {
+        let (Some(board), Some((release, _))) = (&self.board, self.releases.get(release)) else {
             return "error board\n".into();
         };
         let Some(layout) = release.layout(board) else {
@@ -186,9 +238,13 @@ impl Installer {
 
     /// Decides what is written, in which order.
     pub fn plan(&mut self, release: usize, erase: bool) -> String {
-        let (Some(board), Some(release)) = (&self.board, self.releases.get(release)) else {
+        let (Some(board), Some((release, age))) = (&self.board, self.releases.get(release)) else {
             return "error board\n".into();
         };
+        // The program on the board would refuse it as an update.
+        if age.security < self.installed.security {
+            return "error lower-security\n".into();
+        }
         let plan = match Plan::new(board, release, erase) {
             Ok(plan) => plan,
             Err(e) => return refused(e),
@@ -281,7 +337,7 @@ impl Installer {
     /// Prepares the conversation with the program of a release. Without a name the board
     /// keeps its network. Otherwise it also gets the tunnel, which is forgotten here.
     pub fn talk(&mut self, release: usize, name: &[u8], passphrase: &[u8]) -> String {
-        let Some(service) = self.releases.get(release).map(|r| r.service) else {
+        let Some(service) = self.releases.get(release).map(|(r, _)| r.service) else {
             return "error release\n".into();
         };
         let network = if name.is_empty() {
@@ -292,7 +348,9 @@ impl Installer {
             let Ok(ssid) = std::str::from_utf8(name) else {
                 return "error network\n".into();
             };
-            let fits = name.len() <= 32 && (8..=63).contains(&passphrase.len());
+            let fits = name.len() <= 32
+                && !ssid.contains(char::is_control)
+                && (8..=63).contains(&passphrase.len());
             if !fits || peer != config.is_some() {
                 return "error network\n".into();
             }

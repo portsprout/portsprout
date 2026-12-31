@@ -52,6 +52,11 @@ extern "C" fn output() -> *const u8 {
     STATE.with_borrow(|state| state.output.bytes().as_ptr())
 }
 
+#[unsafe(no_mangle)]
+extern "C" fn services() -> usize {
+    answer(|i, _| i.services().into())
+}
+
 /// The input is the bootloader, the partition table and the image.
 #[unsafe(no_mangle)]
 extern "C" fn release(bootloader: usize, table: usize) -> usize {

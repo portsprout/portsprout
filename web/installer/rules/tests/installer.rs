@@ -8,12 +8,20 @@ use sha2::{Digest, Sha256};
 
 /// A sound image of this program.
 fn image(project: &str) -> Vec<u8> {
+    versioned(project, "0.2.0", Some(1))
+}
+
+fn versioned(project: &str, version: &str, security: Option<u8>) -> Vec<u8> {
     let mut b = vec![0; 24 + 8 + 1000];
     b[..2].copy_from_slice(&[0xe9, 1]);
     b[12] = 5; // ESP32-C3
     b[23] = 1; // a hash follows
     b[28..32].copy_from_slice(&1000u32.to_le_bytes());
     b[32..36].copy_from_slice(&0xabcd_5432u32.to_le_bytes());
+    b[48..48 + version.len()].copy_from_slice(version.as_bytes());
+    if let Some(security) = security {
+        b[288..296].copy_from_slice(&[b'P', b'S', b'P', b'R', security, 0, 0, 0]);
+    }
     b[80..80 + project.len()].copy_from_slice(project.as_bytes());
     b[176..180].copy_from_slice(&[0x2c, 0x91, 0x5f, 0x7d]);
     b.resize((b.len() + 16) / 16 * 16, 0);
@@ -49,6 +57,7 @@ fn with_releases() -> Installer {
         let said = i.release(&image("bootloader"), &table(), &image(project));
         assert!(said.contains(&format!("name {name}\n")), "{said}");
         assert!(said.contains("build 2c915f7d\n"), "{said}");
+        assert!(said.ends_with("version 0.2.0\nsecurity 1\n"), "{said}");
     }
     i
 }
@@ -73,6 +82,15 @@ fn status(state: u8) -> Vec<u8> {
     let mut body = [0; 19];
     body[..2].copy_from_slice(&[b'S', state]);
     frame(&body)
+}
+
+#[test]
+fn the_services_are_those_of_sprout() {
+    assert_eq!(
+        Installer::default().services(),
+        "project portsprout_air\nname Tailscale\naccess login\n\
+         project portsprout_air_wireguard\nname WireGuard\naccess peer\n"
+    );
 }
 
 #[test]
@@ -133,7 +151,7 @@ fn an_unfinished_examination_allows_nothing() {
     let said = i.application(0x20000, start);
     assert_eq!(
         said,
-        "blank 0\nprogram portsprout\nservice Tailscale\nbuild 2c915f7d\n"
+        "blank 0\nprogram portsprout\nservice Tailscale\nbuild 2c915f7d\nversion 0.2.0\nsecurity 1\n"
     );
     assert!(i.plan(0, false).contains("slot B\n"));
     assert_eq!(
@@ -141,6 +159,30 @@ fn an_unfinished_examination_allows_nothing() {
         "error head\n"
     );
     assert_eq!(i.plan(0, false), "error board\n");
+}
+
+#[test]
+fn a_lower_security_version_is_refused() {
+    let mut i = Installer::default();
+    for security in [None, Some(1), Some(2), Some(3)] {
+        let old = versioned("portsprout_air", "0.1.0", security);
+        let said = i.release(&image("bootloader"), &table(), &old);
+        assert_eq!(said.contains("security"), security.is_some(), "{said}");
+    }
+    let mut head = blank();
+    head.bytes_mut()[0x8000..0x8c00].copy_from_slice(&table());
+    let _ = i.examine(4 << 20, head, vec![true; 64]);
+    let start = &versioned("portsprout_air", "0.2.0", Some(2))[..512];
+    assert!(i.application(0x20000, start).ends_with("security 2\n"));
+    for (release, allowed) in [(0, false), (1, false), (2, true), (3, true)] {
+        for erase in [false, true] {
+            let refused = i.plan(release, erase) == "error lower-security\n";
+            assert_eq!(refused, !allowed, "{release}");
+        }
+    }
+    // The next board has no program.
+    let _ = i.examine(4 << 20, blank(), vec![false; 64]);
+    assert!(i.plan(0, false).starts_with("steps "));
 }
 
 #[test]
@@ -226,6 +268,7 @@ fn a_network_that_no_board_accepts_is_not_sent() {
         (b"Example Home", &[b'x'; 64]),
         (&[b'x'; 33], b"not a secret"),
         (b"\xff", b"not a secret"),
+        (b"Example\tHome", b"not a secret"),
     ] {
         assert_eq!(i.talk(0, name, passphrase), "error network\n");
     }

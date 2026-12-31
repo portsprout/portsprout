@@ -172,6 +172,7 @@ fn the_page_needs_no_other_host_and_holds_no_key() {
         "/way.js",
         "/boards.js",
         "/setup.js",
+        "/advanced.js",
     ] {
         let (status, _, script) = get(name);
         let script = String::from_utf8(script).unwrap();
@@ -348,6 +349,73 @@ fn boards_are_named_added_and_forgotten() {
     for wrong in [r#"{"name":1}"#, "[]", "", r#"{"address":"x"}"#] {
         assert_eq!(web.post("rename", wrong).0, 400, "{wrong}");
     }
+}
+
+#[test]
+fn the_settings_of_a_board_change_over_the_network() {
+    let mine = Board {
+        next: [7; 4],
+        managers: vec![192, 0, 2, 1],
+        ..Board::new()
+    };
+    let (a, board) = mine.play();
+    let other = Board {
+        managed: false,
+        ..Board::new()
+    };
+    let (b, _) = other.play();
+    let web = Web::start(&[&a, &b], &[]);
+    let ask = |address: &str, action: &str, more: &str| {
+        web.post(action, &format!(r#"{{"address":"{address}"{more}}}"#))
+    };
+    let network = r#","name":"Example Home","passphrase":"not a secret""#;
+    assert_eq!(ask(&a, "add-wifi", network), (200, "{}".into()));
+    assert_eq!(
+        board.lock().unwrap().network,
+        b"\x0cExample Homenot a secret"
+    );
+    let state = web.state();
+    assert!(state.contains(r#""networks":["Example Home"]"#));
+    assert!(state.contains("A: Stored.") && !state.contains("not a secret"));
+    for wrong in [
+        "",
+        r#","name":"x""#,
+        r#","name":"x","passphrase":"1234567""#,
+    ] {
+        assert_eq!(ask(&a, "add-wifi", wrong).0, 400, "{wrong}");
+    }
+
+    let list = |text: &str| (200, format!(r#"{{"managers":["{text}"]}}"#));
+    assert_eq!(ask(&a, "managers", ""), list("192.0.2.1"));
+    let two = r#","list":"192.0.2.1 192.0.2.3""#;
+    assert_eq!(ask(&a, "managers", two), list(r#"192.0.2.1","192.0.2.3"#));
+    for wrong in ["", "x", "0.0.0.0"] {
+        let wrong = format!(r#","list":"{wrong}""#);
+        assert_eq!(ask(&a, "managers", &wrong).0, 400, "{wrong}");
+    }
+    let (status, why) = ask(&b, "managers", "");
+    assert!(status == 400 && why.contains("may not be one of its managers"));
+    // Only boards in the list are asked.
+    for action in ["managers", "add-wifi", "install"] {
+        assert_eq!(ask("192.0.2.1", action, network).0, 400, "{action}");
+    }
+
+    web.until("Update ready");
+    let install = |image: &[u8]| {
+        let file = sprout::wireguard::base64(image);
+        ask(&a, "install", &format!(r#","file":"{file}""#))
+    };
+    let other = board::image(board::WIREGUARD, [7; 4], 80_000);
+    let mut image = board::image("portsprout_air", [7; 4], 80_000);
+    assert!(install(&other).1.contains("WireGuard"));
+    image[70_000] ^= 1;
+    assert_eq!(install(&image).0, 400);
+    assert_eq!(ask(&a, "install", r#","file":"?""#).0, 400);
+    assert!(board.lock().unwrap().image.is_empty());
+    image[70_000] ^= 1;
+    assert_eq!(install(&image).0, 200);
+    web.until(r#""build":"07070707""#);
+    assert!(board.lock().unwrap().image == image);
 }
 
 #[test]

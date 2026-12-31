@@ -1,5 +1,5 @@
 //! The page in the browser. This computer serves it to itself: the list of boards,
-//! their updates and the guide through an installation.
+//! their updates and settings, and the guide through an installation.
 mod http;
 
 use std::fs::{self, File};
@@ -13,12 +13,17 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use http::{Guard, Request, Response, refusal};
-use sprout::app::{Sign, WEAK};
+use sprout::app::{Sign, WEAK, image_error};
 use sprout::files;
+use sprout::flash::Release;
 use sprout::fleet::{Card, Effect, Fleet, Mark, News, span};
 use sprout::json::{Fields, Json};
+use sprout::remote::{self, Remote, explain};
+use sprout::secret::Secret;
 use sprout::store::{self, Store};
+use sprout::wireguard::unbase64;
 
+use crate::command::{STORED, manage, store_network};
 use crate::guide::Guide;
 use crate::{Options, devices};
 
@@ -37,10 +42,11 @@ macro_rules! design {
         include_bytes!(concat!("../../../design/", $name))
     };
 }
-const FILES: [(&str, &str, &[u8]); 16] = [
+const FILES: [(&str, &str, &[u8]); 17] = [
     ("/", HTML, include_bytes!("../web/index.html")),
     ("/style.css", CSS, include_bytes!("../web/style.css")),
     ("/app.js", SCRIPT, include_bytes!("../web/app.js")),
+    ("/advanced.js", SCRIPT, include_bytes!("../web/advanced.js")),
     ("/api.js", SCRIPT, include_bytes!("../web/api.js")),
     ("/boards.js", SCRIPT, include_bytes!("../web/boards.js")),
     ("/setup.js", SCRIPT, include_bytes!("../web/setup.js")),
@@ -59,6 +65,8 @@ const FILES: [(&str, &str, &[u8]); 16] = [
     ),
     ("/OFL-DMMono.txt", TEXT, design!("OFL-DMMono.txt")),
 ];
+
+type Answer = Vec<(&'static str, Json)>;
 
 struct State {
     fleet: Fleet,
@@ -188,7 +196,7 @@ fn answer(state: &Mutex<State>, request: Request) -> Response {
                 return refusal(400);
             };
             match act(state, action, &fields) {
-                Ok(()) => json(200, Json::Object(Vec::new())),
+                Ok(answer) => json(200, Json::Object(answer)),
                 Err(why) => json(400, Json::Object(vec![("error", why.into())])),
             }
         }
@@ -205,13 +213,18 @@ fn answer(state: &Mutex<State>, request: Request) -> Response {
 }
 
 /// Does what the page asks for, or says why not.
-fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<(), String> {
+fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<Answer, String> {
     let field = |name| {
         let missing = || format!("The field {name} is missing.");
         fields.text(name).ok_or_else(missing)
     };
-    if action == "leave" {
-        return leave(state);
+    if !matches!(action, "setup" | "answer" | "leave") {
+        state.lock().unwrap().fleet.seen();
+    }
+    match action {
+        "leave" => return leave(state),
+        "add-wifi" | "managers" => return ask_board(state, action, field("address")?, fields),
+        _ => {}
     }
     let mut state = state.lock().unwrap();
     let state = &mut *state;
@@ -226,13 +239,13 @@ fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<(), String
                 let guide = Guide::start(port, state.options.no_reset, &state.starts);
                 state.guide = Some(guide);
             }
-            return Ok(());
+            return Ok(Vec::new());
         }
         "answer" => {
             let guide = state.guide.as_mut().ok_or("The setup has ended.")?;
             let effects = guide.app.answer(field("page")?, field("answer")?, fields);
             guide.carry_out(effects);
-            return Ok(());
+            return Ok(Vec::new());
         }
         "add" => match field("name")?.trim() {
             "" => return Err("Enter an address or a name.".into()),
@@ -242,6 +255,12 @@ fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<(), String
             }
         },
         "rename" => vec![fleet.rename(field("address")?, field("name")?)?],
+        "install" => {
+            let file = fields.secret("file").and_then(|f| unbase64(f.bytes()));
+            let file = file.ok_or("The file did not arrive.")?;
+            let image = Release::new(file.bytes(), None).map_err(image_error)?;
+            fleet.install(field("address")?, image)?
+        }
         "forget" => {
             let address = field("address")?;
             let updating = |c: Card| c.device.address == address && c.updating;
@@ -260,11 +279,58 @@ fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<(), String
         _ => return Err("The page and sprout do not fit together.".into()),
     };
     state.carry_out(effects);
-    Ok(())
+    Ok(Vec::new())
+}
+
+/// The requests that wait for the answer of a board. Meanwhile the page goes on.
+fn ask_board(
+    state: &Mutex<State>,
+    action: &str,
+    address: &str,
+    fields: &Fields,
+) -> Result<Answer, String> {
+    let known = |c: &Card| c.device.address == address;
+    let name = {
+        let state = state.lock().unwrap();
+        let card = state.fleet.cards().find(known);
+        card.ok_or("The board is not in the list.")?.line.name
+    };
+    let board = Remote::new(address).map_err(explain)?;
+    if action == "managers" {
+        let list = remote::addresses(fields.text("list").unwrap_or_default());
+        let list = list.ok_or("Enter up to four IPv4 addresses with commas between them.")?;
+        if list.is_empty() && fields.text("list").is_some() {
+            return Err("The list must contain this computer.".into());
+        }
+        let all = manage(&board, &list)?;
+        if !list.is_empty() {
+            let text = format!("{name}: The board has its new list of computers.");
+            state.lock().unwrap().fleet.say(text);
+        }
+        let all: Vec<_> = all.iter().map(ToString::to_string).collect();
+        return Ok(vec![("managers", all.into())]);
+    }
+    let network = fields.text("name").unwrap_or_default();
+    let none = Secret::with_capacity(0);
+    let passphrase = fields.secret("passphrase").unwrap_or(&none);
+    // The page and the box of the router call it a password.
+    let plain = |why: String| why.replace("passphrase", "password");
+    store_network(&board, network, passphrase).map_err(plain)?;
+    let mut state = state.lock().unwrap();
+    let change = state
+        .store
+        .change(|all| store::add_network(all, address, network));
+    match change.and_then(|()| state.store.list()) {
+        Ok(list) => state.fleet.stored(list),
+        // The board has it, and the list only helps to remember.
+        Err(e) => eprintln!("The list was not changed: {e}."),
+    }
+    state.fleet.say(format!("{name}: {STORED}"));
+    Ok(Vec::new())
 }
 
 /// Ends the guide. The answer comes when the port is free again.
-fn leave(state: &Mutex<State>) -> Result<(), String> {
+fn leave(state: &Mutex<State>) -> Result<Answer, String> {
     let mut locked = state.lock().unwrap();
     if locked.guide.as_ref().is_some_and(|g| g.app.is_busy()) {
         return Err("Wait until the board has everything, or stop first.".into());
@@ -275,7 +341,7 @@ fn leave(state: &Mutex<State>) -> Result<(), String> {
         guide.end();
         state.lock().unwrap().leaving = false;
     }
-    Ok(())
+    Ok(Vec::new())
 }
 
 impl State {

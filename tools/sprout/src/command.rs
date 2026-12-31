@@ -209,20 +209,24 @@ fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(
 /// Returns the name of the network.
 fn add_wifi(board: &Remote) -> Result<String, String> {
     let (name, passphrase) = network().map_err(|e| format!("No network was read: {e}."))?;
+    store_network(board, &name, &passphrase)?;
+    println!("{STORED}");
+    Ok(name)
+}
+
+pub const STORED: &str = "Stored. The board also looks for this network from its next start on.";
+
+pub fn store_network(board: &Remote, name: &str, passphrase: &Secret) -> Result<(), String> {
     if name.is_empty() || name.len() > 32 {
         return Err("The name of a network has 1 to 32 bytes.".into());
     }
-    if passphrase.len() < 8 {
+    if !(8..=LONGEST_PASSPHRASE).contains(&passphrase.len()) {
         return Err("The passphrase has 8 to 63 characters.".into());
     }
-    match board.add_network(&name, &passphrase) {
-        Err(Trouble::Refused) => {
-            Err("The board did not store the network. It keeps four at most.".into())
-        }
-        other => other.map_err(explain),
-    }?;
-    println!("Stored. The board also looks for this network from its next start on.");
-    Ok(name)
+    board.add_network(name, passphrase).map_err(|e| match e {
+        Trouble::Refused => "The board did not store the network. It keeps four at most.".into(),
+        e => explain(e),
+    })
 }
 
 /// Name and passphrase, from the user or from two lines of a file.
@@ -296,18 +300,20 @@ fn hidden() -> io::Result<Option<Secret>> {
 }
 
 fn managers(board: &Remote, list: &[Ipv4Addr]) -> Result<(), String> {
-    match board.managers(list) {
-        Ok(all) => {
-            for a in all {
-                println!("{a}");
-            }
-            Ok(())
-        }
-        Err(Trouble::Refused) => {
-            Err("The board kept its list. The new one must contain this computer.".into())
-        }
-        Err(e) => Err(explain(e)),
+    for a in manage(board, list)? {
+        println!("{a}");
     }
+    Ok(())
+}
+
+/// Replaces the list of managers unless `list` is empty, and returns it.
+pub fn manage(board: &Remote, list: &[Ipv4Addr]) -> Result<Vec<Ipv4Addr>, String> {
+    board.managers(list).map_err(|e| match e {
+        Trouble::Refused => {
+            "The board kept its list. The new one must contain this computer.".into()
+        }
+        e => explain(e),
+    })
 }
 
 #[cfg(test)]

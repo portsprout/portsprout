@@ -1,4 +1,5 @@
 // The boards that this computer knows. Every page is a description that view.js draws.
+import { advanced } from './advanced.js';
 import { INTRO, setupPage } from './setup.js';
 import { el, sign } from './view.js';
 
@@ -104,6 +105,7 @@ function one({ notice, busy }, board) {
     body,
     actions,
     way: wayOf(board),
+    corner: [{ label: 'Advanced', go: pathOf(board, '/advanced') }],
   };
 }
 
@@ -178,9 +180,12 @@ function add() {
   };
 }
 
-/** The page for a path such as `/board/192.0.2.17/rename`, or the list. */
-export function pageFor(path, state) {
-  const [, place, address, page] = path.split('/');
+/**
+ * The page for a path such as `/board/192.0.2.17/rename`, or the list. `extra`: the answer
+ * to the question of the page.
+ */
+export function pageFor(path, state, extra) {
+  const [, place, address, page, tab] = path.split('/');
   const ready = state.boards.filter((b) => b.ready).length;
   if (place === 'setup') return setupPage(state);
   if (place === 'add') return add();
@@ -191,5 +196,6 @@ export function pageFor(path, state) {
   if (page === 'update' && board.ready && !state.busy) return update(board);
   if (page === 'rename') return rename(board);
   if (page === 'forget' && !board.updating) return forget(board);
+  if (page === 'advanced') return { ...advanced(state, board, pathOf(board), tab, extra), way: wayOf(board) };
   return one(state, board);
 }

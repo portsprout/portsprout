@@ -83,10 +83,13 @@ shows the guide through an installation and the list as a page in the browser of
 computer. It runs until Control-C is pressed. `--no-browser` only prints the file that
 leads to the page, and `--port` and `--no-reset` work as in the terminal.
 
+"Advanced" on the page of a board shows its details, adds a Wi-Fi network, shows and
+replaces the list of computers that may manage it, and installs an image from a file.
+
 The page looks for a board on USB after "Connect device" is pressed, since the program on
 a board pauses while it is looked at. The installation goes on if the page is closed or
-loaded again. A WireGuard file is chosen in the browser. Firmware images and backups are
-paths on this computer.
+loaded again. A WireGuard file is chosen in the browser. For an installation over USB,
+images and backups are paths on this computer. The page has no private mode.
 
 The page can replace firmware, so it is closed to everyone else:
 
@@ -99,7 +102,8 @@ The page can replace firmware, so it is closed to everyone else:
   the arguments of a program are visible to other users. The file is deleted at the end.
   The page takes the secret out of the address bar and keeps it until the tab is closed.
   The browser can keep the first address in its history.
-- The page receives no passphrase and no preshared key, and does not store what is typed.
+- The server never returns a passphrase or a preshared key, and the page does not store
+  what is typed.
 - The page is part of the program. It loads nothing from another host, and its policy
   forbids inline scripts and styles.
 

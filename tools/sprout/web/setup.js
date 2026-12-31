@@ -15,7 +15,7 @@ function action({ label, kind, answer, file, link, copy }, page) {
   if (link) return { ...base, link };
   if (copy) return { ...base, copy };
   if (answer === 'leave') return { ...base, ...LEAVE };
-  return { ...base, file, call: 'answer', with: { page, answer } };
+  return { ...base, file: file && 'text', call: 'answer', with: { page, answer } };
 }
 
 /** The page of the guide, or the one that starts it. */

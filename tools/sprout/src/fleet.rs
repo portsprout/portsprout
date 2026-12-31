@@ -183,6 +183,11 @@ impl Fleet {
         self.notice = Some(text);
     }
 
+    /// The user has gone on, and the last notice with it.
+    pub fn seen(&mut self) {
+        self.notice = None;
+    }
+
     fn selected(&self) -> Option<&Row> {
         self.rows.get(self.at)
     }

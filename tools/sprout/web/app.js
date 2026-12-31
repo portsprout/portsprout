@@ -4,12 +4,16 @@ import { pageFor } from './boards.js';
 import { corner, morph, render } from './view.js';
 import { show } from './way.js';
 
-const LONGEST_TEXT = 64 * 1024;
+const LONGEST = { text: 64 * 1024, image: 4 * 1024 * 1024 };
 const main = document.querySelector('main');
 let state = null;
 let shown = null;
 let problem = '';
+/** The answer to the question of the page that is shown */
+let extra = null;
+/** An action goes on, and what the page says meanwhile */
 let pending = false;
+let waiting = '';
 let copied = false;
 let failures = 0;
 
@@ -37,19 +41,25 @@ const ENDED = {
 function page() {
   if (!hasKey()) return LOCKED;
   if (failures > 1) return ENDED;
-  return state && pageFor(location.hash.slice(1), state);
+  return state && pageFor(location.hash.slice(1), state, extra);
 }
 
 function draw() {
-  const now = page();
+  let now = page();
   if (!now) return;
   if (now.key !== shown) {
     problem = '';
     copied = false;
+    if (extra) {
+      extra = null;
+      now = page();
+    }
+    if (now.ask) ask(now);
   }
   const body = [...(now.body ?? [])];
   if (problem) body.push({ kind: 'problem', text: problem });
   if (copied) body.push({ kind: 'status', text: 'Copied.' });
+  if (waiting) body.push({ kind: 'status', text: waiting, waiting: true });
   const made = render({ ...now, body }, press, pending);
   if (now.key === shown) {
     morph(main.firstElementChild, made);
@@ -62,6 +72,29 @@ function draw() {
   morph(document.getElementById('corner'), corner(now, press, pending));
   document.title = `${now.title.replace(/\.$/, '')} – Portsprout`;
   show(now.way);
+}
+
+async function ask({ key, ask: { call: name, with: fields } }) {
+  let answer;
+  try {
+    answer = await call(name, fields);
+  } catch (e) {
+    answer = { error: e.message };
+  }
+  if (key === shown) {
+    extra = answer;
+    draw();
+  }
+}
+
+/** The bytes as Base64 */
+function encoded(file) {
+  const reader = new FileReader();
+  return new Promise((resolve, reject) => {
+    reader.onload = () => resolve(reader.result.split(',')[1] ?? '');
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }
 
 function chooseFile() {
@@ -103,12 +136,12 @@ async function press(action) {
   if (action.file) {
     const file = await chooseFile();
     if (!file) return;
-    if (file.size > LONGEST_TEXT) {
-      problem = 'This file is too long for a tunnel.';
+    if (file.size > LONGEST[action.file]) {
+      problem = 'This file is too long.';
       draw();
       return;
     }
-    fields.file = await file.text();
+    fields.file = action.file === 'image' ? await encoded(file) : await file.text();
   }
   if (action.unlock) {
     if (!takeKey(fields.key)) problem = 'This is not the address from the file.';
@@ -117,14 +150,17 @@ async function press(action) {
     return;
   }
   pending = true;
+  waiting = action.wait ?? '';
   draw();
   try {
     await call(action.call, fields);
+    if (action.clear) shown = null;
     if (action.then) location.hash = action.then;
   } catch (e) {
     fail(e);
   }
   pending = false;
+  waiting = '';
   await refresh();
 }
 

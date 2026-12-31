@@ -2007,7 +2007,7 @@ fn tunnel_error(e: TunnelError) -> String {
     }
 }
 
-fn image_error(e: ImageError) -> String {
+pub fn image_error(e: ImageError) -> String {
     match e {
         ImageError::NotAnImage => "This is not an application image for an ESP chip.".into(),
         ImageError::OtherChip => "This image is for another chip, not the ESP32-C3.".into(),

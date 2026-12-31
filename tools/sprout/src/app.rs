@@ -2,6 +2,8 @@
 //! neither the terminal nor the device.
 mod page;
 
+pub use page::Listed;
+
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;

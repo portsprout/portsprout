@@ -188,7 +188,8 @@ class Web(unittest.TestCase):
         page.wait("Not reachable yet.", 60)
         for text in ("Installed", "Signed in", "Not reached", "Open Tailscale on this computer"):
             self.assertIn(text, page.text)
-        self.assertNotIn("You’re connected", page.text)
+        for text in ("You’re connected", "Manage this board"):
+            self.assertNotIn(text, page.text)
         page.run("[...document.querySelectorAll('button')]"
                  ".find((b) => b.textContent === 'Finish').focus()")
         with socket.create_server(("127.0.0.1", 7777)) as listener:
@@ -197,6 +198,12 @@ class Web(unittest.TestCase):
         self.assertIn("Reached", page.text)
         self.assertNotIn("Open Tailscale", page.text)
         self.assertEqual(page.focus, "Finish")
+        # The name in the list, the address in the tunnel, and the page of the board
+        for text in ("Portsprout Air", "127.0.0.1", "does not set up access to other devices"):
+            self.assertIn(text, page.text)
+        page.press("Manage this board")
+        page.wait("Portsprout Air")
+        self.assertEqual(page.run("location.hash"), "#/board/127.0.0.1")
 
 
 if __name__ == "__main__":

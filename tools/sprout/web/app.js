@@ -14,7 +14,10 @@ let extra = null;
 /** An action goes on, and what the page says meanwhile */
 let pending = false;
 let waiting = '';
-let copied = false;
+/** The text that was copied, and whether a button next to it says so */
+let copied = '';
+let beside = false;
+let forget = 0;
 let failures = 0;
 
 const LOCKED = {
@@ -49,7 +52,7 @@ function draw() {
   if (!now) return;
   if (now.key !== shown) {
     problem = '';
-    copied = false;
+    copied = '';
     if (extra) {
       extra = null;
       now = page();
@@ -58,9 +61,9 @@ function draw() {
   }
   const body = [...(now.body ?? [])];
   if (problem) body.push({ kind: 'problem', text: problem });
-  if (copied) body.push({ kind: 'status', text: 'Copied.' });
+  if (copied && !beside) body.push({ kind: 'status', text: 'Copied.' });
   if (waiting) body.push({ kind: 'status', text: waiting, waiting: true });
-  const made = render({ ...now, body }, press, pending);
+  const made = render({ ...now, body, copied }, press, pending);
   if (now.key === shown) {
     morph(main.firstElementChild, made);
   } else {
@@ -107,12 +110,16 @@ function chooseFile() {
   });
 }
 
-async function copy(text) {
+async function copy(action) {
   problem = '';
+  clearTimeout(forget);
   try {
-    await navigator.clipboard.writeText(text);
-    copied = true;
+    await navigator.clipboard.writeText(action.copy);
+    copied = action.copy;
+    beside = Boolean(action.beside);
+    if (beside) forget = setTimeout(() => { copied = ''; draw(); }, 2000);
   } catch {
+    copied = '';
     problem = 'The browser did not copy it. Select the text instead.';
   }
   draw();
@@ -125,7 +132,7 @@ async function press(action) {
     return;
   }
   if (action.copy) {
-    await copy(action.copy);
+    await copy(action);
     return;
   }
   const fields = { ...action.with };

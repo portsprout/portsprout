@@ -10,6 +10,7 @@ use sprout::flash::Release;
 use sprout::fleet::{span, suits};
 use sprout::link::Report;
 use sprout::remote::{self, Info, Remote, Trouble, explain};
+use sprout::reset;
 use sprout::secret::Secret;
 use sprout::service;
 use sprout::store::{self, Store};
@@ -83,8 +84,8 @@ impl Command {
     /// `starts`: where to look for built images.
     pub fn run(self, starts: &[PathBuf]) -> Result<(), String> {
         let store = Store::of_user().map_err(unusable)?;
-        let known = store.list().map_err(unusable)?;
-        let known = store::find(&known, &self.board).map(|d| d.address.clone());
+        let list = store.list().map_err(unusable)?;
+        let known = store::find(&list, &self.board).map(|d| d.address.clone());
         let missing = || format!("No board in the list is called {}.", self.board);
         match self.action {
             Action::Rename(new) => {
@@ -94,8 +95,11 @@ impl Command {
             }
             Action::Forget => {
                 let address = known.ok_or_else(missing)?;
+                let service = store::find(&list, &address).map(|d| service::by_project(&d.project));
                 let change = store.change(|all| all.retain(|d| d.address != address));
-                return change.map_err(unusable);
+                change.map_err(unusable)?;
+                println!("{}", reset::forgotten(service.flatten()));
+                return Ok(());
             }
             _ => {}
         }

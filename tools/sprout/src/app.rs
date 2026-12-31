@@ -2,6 +2,8 @@
 //! neither the terminal nor the device.
 mod page;
 
+pub use page::Listed;
+
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -249,6 +251,8 @@ pub struct App {
     passphrase: Secret,
     /// Addresses as they were typed
     managers: String,
+    /// What the user calls the board on this computer
+    label: String,
     tunnel_path: String,
     tunnel: Option<Tunnel>,
     /// The tunnel as the board needs it, with the preshared key.
@@ -286,6 +290,7 @@ impl App {
             ssid: String::new(),
             passphrase: Secret::with_capacity(PASSPHRASE),
             managers: String::new(),
+            label: String::new(),
             tunnel_path: String::new(),
             tunnel: None,
             config: None,
@@ -326,6 +331,11 @@ impl App {
             &release.build,
             network,
         ))
+    }
+
+    /// The name that the user has given the board for the list of this computer
+    pub fn label(&self) -> Option<&str> {
+        Some(self.label.trim()).filter(|l| !l.is_empty())
     }
 
     /// Whether the cable was removed from a board that is set up.
@@ -594,6 +604,7 @@ impl App {
         self.ssid.clear();
         self.passphrase = Secret::with_capacity(PASSPHRASE);
         self.managers.clear();
+        self.label.clear();
         self.tunnel_path.clear();
         self.tunnel = None;
         self.config = None;

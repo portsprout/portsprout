@@ -639,6 +639,21 @@ index b7a825d..4bbaa38 100644
  }
  
  
+diff --git a/components/microlink/components/wireguard_lwip/src/crypto/refc/chacha20poly1305.c b/components/microlink/components/wireguard_lwip/src/crypto/refc/chacha20poly1305.c
+index 93d3b4d..d824619 100644
+--- a/components/microlink/components/wireguard_lwip/src/crypto/refc/chacha20poly1305.c
++++ b/components/microlink/components/wireguard_lwip/src/crypto/refc/chacha20poly1305.c
+@@ -157,6 +157,10 @@ bool chacha20poly1305_decrypt(uint8_t *dst, const uint8_t *src, size_t src_len,
+ 			chacha20(&chacha20_state, dst, src, dst_len);
+ 			result = true;
+ 		}
++
++		// Make sure we leave nothing sensitive on the stack
++		crypto_zero(&chacha20_state, sizeof(chacha20_state));
++		crypto_zero(mac, sizeof(mac));
+ 	}
+ 	return result;
+ }
 diff --git a/components/microlink/components/wireguard_lwip/src/wireguard-platform-esp32.c b/components/microlink/components/wireguard_lwip/src/wireguard-platform-esp32.c
 index 9cdccbb..c025e02 100644
 --- a/components/microlink/components/wireguard_lwip/src/wireguard-platform-esp32.c
@@ -717,7 +732,7 @@ index 50f13b5..db72592 100644
 -
  #endif /* _WIREGUARD_PLATFORM_H_ */
 diff --git a/components/microlink/components/wireguard_lwip/src/wireguard.c b/components/microlink/components/wireguard_lwip/src/wireguard.c
-index 5cbd2f7..44b7884 100644
+index 5cbd2f7..dc4d46d 100644
 --- a/components/microlink/components/wireguard_lwip/src/wireguard.c
 +++ b/components/microlink/components/wireguard_lwip/src/wireguard.c
 @@ -39,13 +39,8 @@
@@ -1511,8 +1526,17 @@ index 5cbd2f7..44b7884 100644
  }
  
  bool wireguard_base64_decode(const char *str, uint8_t *out, size_t *outlen) {
+@@ -994,7 +397,7 @@ bool wireguard_base64_decode(const char *str, uint8_t *out, size_t *outlen) {
+ 			// This is '=' padding at end of string - decrease the number of bytes to write
+ 			bits = 0;
+ 			byte_count--;
+-			if (byte_count < 0) {
++			if (byte_count < 1) {
+ 				// Too much padding!
+ 				result = false;
+ 				break;
 diff --git a/components/microlink/components/wireguard_lwip/src/wireguard.h b/components/microlink/components/wireguard_lwip/src/wireguard.h
-index cba90bf..a5f96eb 100644
+index cba90bf..6f80a06 100644
 --- a/components/microlink/components/wireguard_lwip/src/wireguard.h
 +++ b/components/microlink/components/wireguard_lwip/src/wireguard.h
 @@ -46,6 +46,9 @@
@@ -1525,7 +1549,7 @@ index cba90bf..a5f96eb 100644
  // tai64n contains 64-bit seconds and 32-bit nano offset (12 bytes)
  #define WIREGUARD_TAI64N_LEN		(12)
  // Auth algorithm is chacha20pol1305 which is 128bit (16 byte) authenticator
-@@ -128,15 +131,24 @@ struct wireguard_keypair {
+@@ -128,15 +131,25 @@ struct wireguard_keypair {
  	uint32_t remote_index; // This is the index on the other end
  };
  
@@ -1534,6 +1558,7 @@ index cba90bf..a5f96eb 100644
  	bool valid;
 -	bool initiator;
 +	uint8_t failures; // Responses to it that failed to authenticate
++	uint32_t started_millis;
  	uint32_t local_index;
 -	uint32_t remote_index;
 -	uint8_t ephemeral_private[WIREGUARD_PRIVATE_KEY_LEN];
@@ -1556,7 +1581,7 @@ index cba90bf..a5f96eb 100644
  };
  
  struct wireguard_allowed_ip {
-@@ -161,10 +173,13 @@ struct wireguard_peer {
+@@ -161,10 +174,13 @@ struct wireguard_peer {
  	struct wireguard_allowed_ip allowed_source_ips[WIREGUARD_MAX_SRC_IPS];
  
  	uint8_t public_key[WIREGUARD_PUBLIC_KEY_LEN];
@@ -1573,7 +1598,7 @@ index cba90bf..a5f96eb 100644
  
  	// Session keypairs
  	struct wireguard_keypair curr_keypair;
-@@ -174,21 +189,20 @@ struct wireguard_peer {
+@@ -174,21 +190,20 @@ struct wireguard_peer {
  	// 5.1 Silence is a Virtue: The responder keeps track of the greatest timestamp received per peer
  	uint8_t greatest_timestamp[WIREGUARD_TAI64N_LEN];
  
@@ -1600,7 +1625,7 @@ index cba90bf..a5f96eb 100644
  	// The last time we received a valid initiation message
  	uint32_t last_initiation_rx;
  	// The last time we sent an initiation message to this peer
-@@ -197,6 +211,9 @@ struct wireguard_peer {
+@@ -197,6 +212,9 @@ struct wireguard_peer {
  	// last_tx and last_rx of data packets
  	uint32_t last_tx;
  	uint32_t last_rx;
@@ -1610,7 +1635,7 @@ index cba90bf..a5f96eb 100644
  
  	// We set this flag on RX/TX of packets if we think that we should initiate a new handshake
  	bool send_handshake;
-@@ -212,13 +229,30 @@ typedef bool (*wireguard_ip_filter_fn)(void *ctx, const uint8_t *pkt, size_t len
+@@ -212,13 +230,30 @@ typedef bool (*wireguard_ip_filter_fn)(void *ctx, const uint8_t *pkt, size_t len
  /* Outbound packet observer (sees at most the first 28 bytes). */
  typedef void (*wireguard_ip_note_fn)(void *ctx, const uint8_t *pkt, size_t len);
  
@@ -1642,7 +1667,7 @@ index cba90bf..a5f96eb 100644
  
  	uint8_t cookie_secret[WIREGUARD_HASH_LEN];
  	uint32_t cookie_secret_millis;
-@@ -229,6 +263,21 @@ struct wireguard_device {
+@@ -229,6 +264,21 @@ struct wireguard_device {
  
  	// List of peers associated with this device
   	struct wireguard_peer peers[WIREGUARD_MAX_PEERS];
@@ -1664,7 +1689,7 @@ index cba90bf..a5f96eb 100644
  
  	// DERP relay output callback for peers without direct endpoints
  	wireguard_derp_output_fn derp_output_fn;
-@@ -240,6 +289,10 @@ struct wireguard_device {
+@@ -240,6 +290,10 @@ struct wireguard_device {
  	wireguard_udp_output_pbuf_fn udp_output_pbuf_fn;
  	void *udp_output_pbuf_ctx;
  
@@ -1675,7 +1700,7 @@ index cba90bf..a5f96eb 100644
  	// Force all peer output through DERP relay (cellular mode)
  	bool force_derp_output;
  
-@@ -258,32 +311,10 @@ struct wireguard_device {
+@@ -258,32 +312,10 @@ struct wireguard_device {
  #define MESSAGE_HANDSHAKE_RESPONSE		2
  #define MESSAGE_COOKIE_REPLY			3
  #define MESSAGE_TRANSPORT_DATA			4
@@ -1710,7 +1735,7 @@ index cba90bf..a5f96eb 100644
  // 5.4.7 Under Load: Cookie Reply Message
  struct message_cookie_reply {
  	uint8_t type;
-@@ -303,8 +334,6 @@ struct message_transport_data {
+@@ -303,8 +335,6 @@ struct message_transport_data {
  	uint8_t enc_packet[];
  } __attribute__ ((__packed__));
  
@@ -1719,7 +1744,7 @@ index cba90bf..a5f96eb 100644
  bool wireguard_device_init(struct wireguard_device *device, const uint8_t *private_key);
  bool wireguard_peer_init(struct wireguard_device *device, struct wireguard_peer *peer, const uint8_t *public_key, const uint8_t *preshared_key);
  
-@@ -315,7 +344,8 @@ struct wireguard_peer *peer_lookup_by_peer_index(struct wireguard_device *device
+@@ -315,7 +345,8 @@ struct wireguard_peer *peer_lookup_by_peer_index(struct wireguard_device *device
  struct wireguard_peer *peer_lookup_by_receiver(struct wireguard_device *device, uint32_t receiver);
  struct wireguard_peer *peer_lookup_by_handshake(struct wireguard_device *device, uint32_t receiver);
  
@@ -1729,7 +1754,7 @@ index cba90bf..a5f96eb 100644
  
  void keypair_update(struct wireguard_peer *peer, struct wireguard_keypair *received_keypair);
  void keypair_destroy(struct wireguard_keypair *keypair);
-@@ -325,12 +355,8 @@ bool wireguard_check_replay(struct wireguard_keypair *keypair, uint64_t seq);
+@@ -325,12 +356,8 @@ bool wireguard_check_replay(struct wireguard_keypair *keypair, uint64_t seq);
  
  uint8_t wireguard_get_message_type(const uint8_t *data, size_t len);
  
@@ -1744,7 +1769,7 @@ index cba90bf..a5f96eb 100644
  void wireguard_create_cookie_reply(struct wireguard_device *device, struct message_cookie_reply *dst, const uint8_t *mac1, uint32_t index, uint8_t *source_addr_port, size_t source_length);
  
  
-@@ -339,7 +365,7 @@ bool wireguard_check_mac2(struct wireguard_device *device, const uint8_t *data,
+@@ -339,7 +366,7 @@ bool wireguard_check_mac2(struct wireguard_device *device, const uint8_t *data,
  
  bool wireguard_expired(uint32_t created_millis, uint32_t valid_seconds);
  
@@ -1754,7 +1779,7 @@ index cba90bf..a5f96eb 100644
  bool wireguard_base64_decode(const char *str, uint8_t *out, size_t *outlen);
  
 diff --git a/components/microlink/components/wireguard_lwip/src/wireguardif.c b/components/microlink/components/wireguard_lwip/src/wireguardif.c
-index edd84a9..fab50d1 100644
+index edd84a9..5ef48b5 100644
 --- a/components/microlink/components/wireguard_lwip/src/wireguardif.c
 +++ b/components/microlink/components/wireguard_lwip/src/wireguardif.c
 @@ -34,6 +34,7 @@
@@ -2017,7 +2042,7 @@ index edd84a9..fab50d1 100644
  }
  
  static bool peer_add_ip(struct wireguard_peer *peer, ip_addr_t ip, ip_addr_t mask);
-@@ -604,8 +573,12 @@ static bool peer_add_ip(struct wireguard_peer *peer, ip_addr_t ip, ip_addr_t mas
+@@ -604,21 +573,45 @@ static bool peer_add_ip(struct wireguard_peer *peer, ip_addr_t ip, ip_addr_t mas
  	return result;
  }
  
@@ -2032,8 +2057,11 @@ index edd84a9..fab50d1 100644
  	uint64_t nonce;
  	uint8_t *src;
  	size_t src_len;
-@@ -615,10 +588,30 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
- 	uint16_t header_len = 0xFFFF;
+ 	struct pbuf *pbuf;
+ 	bool dest_ok = false;
+ 	uint32_t now;
+-	uint16_t header_len = 0xFFFF;
++	uint32_t header_len = UINT32_MAX;
  	uint32_t idx = data_hdr->receiver;
  
 -	keypair = get_peer_keypair_for_idx(peer, idx);
@@ -2086,7 +2114,15 @@ index edd84a9..fab50d1 100644
  				bool fresh = false;
  				u8_t ver = 0;
  				if (decrypt_ok) {
-@@ -676,7 +668,8 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
+@@ -669,14 +661,15 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
+ 						if (ver == 6 && pbuf->len >= IP6_HLEN) {
+ 							const struct ip6_hdr *ip6hdr = (const struct ip6_hdr *)pbuf->payload;
+ 							ip_addr_copy_from_ip6_packed(src_ip, ip6hdr->src);
+-							header_len = (uint16_t)(IP6_HLEN + IP6H_PLEN(ip6hdr));
++							header_len = (uint32_t)IP6_HLEN + IP6H_PLEN(ip6hdr);
+ 							have_src = true;
+ 						}
+ #endif /* LWIP_IPV6 */
  					}
  
  					wg_state_lock();
@@ -2154,7 +2190,7 @@ index edd84a9..fab50d1 100644
  static size_t get_source_addr_port(const ip_addr_t *addr, u16_t port, uint8_t *buf, size_t buflen) {
  	size_t result = 0;
  
-@@ -838,83 +802,598 @@ static void wireguardif_send_handshake_cookie(struct wireguard_device *device, c
+@@ -838,83 +802,599 @@ static void wireguardif_send_handshake_cookie(struct wireguard_device *device, c
  	}
  }
  
@@ -2285,6 +2321,7 @@ index edd84a9..fab50d1 100644
 +			peer->handshake.state = state;
 +			peer->handshake.local_index = index;
 +			peer->handshake.failures = 0;
++			peer->handshake.started_millis = wireguard_sys_now();
 +			peer->handshake.valid = true;
 +			wireguardif_note_mac1(peer, q->payload, PQH_INITIATION_LEN);
 +			peer->initiation_requested = false;
@@ -2426,7 +2463,7 @@ index edd84a9..fab50d1 100644
 +	if (reason) {
 +		goto rejected;
 +	}
- 
++
 +	q = pbuf_alloc(PBUF_TRANSPORT, PQH_RESPONSE_LEN, PBUF_RAM);
 +	if (!q) {
 +		reason = "no memory";
@@ -2441,7 +2478,7 @@ index edd84a9..fab50d1 100644
 +		reason = "response failed";
 +		goto rejected;
 +	}
-+
+ 
 +	wg_state_lock();
 +	if (wireguardif_same_peer(peer, id)) {
 +		update_peer_addr(peer, &rx->addr, rx->port);
@@ -2510,10 +2547,16 @@ index edd84a9..fab50d1 100644
 +	if (!peer) {
 +		return;
 +	}
-+
+ 
+-			result = wireguard_check_mac2(device, data, sizeof(struct message_handshake_response) - (WIREGUARD_COOKIE_LEN), source_buf, source_len, msg->mac2);
 +	int32_t err = pqh_initiator_finish(&state, &device->identity, msg, rx->p->len, &session);
 +	crypto_zero(&state, sizeof(state));
-+
+ 
+-			if (!result) {
+-				// mac2 is invalid (cookie may have expired) or not present
+-				// 5.3 Denial of Service Mitigation & Cookies
+-				// If the responder receives a message with a valid msg.mac1 yet with an invalid msg.mac2, and is under load, it may respond with a cookie reply message
+-				wireguardif_send_handshake_cookie(device, msg->mac1, msg->sender, addr, port);
 +	bool established = false;
 +	wg_state_lock();
 +	// Only this task replaces a handshake, so it is the same one unless the
@@ -2545,8 +2588,7 @@ index edd84a9..fab50d1 100644
 +	wireguardif_send_keepalive(device, peer, id);
 +	wireguardif_mark_link_up(device->netif);
 +}
- 
--			result = wireguard_check_mac2(device, data, sizeof(struct message_handshake_response) - (WIREGUARD_COOKIE_LEN), source_buf, source_len, msg->mac2);
++
 +// The handlers are not inlined, so that their stack frames do not add up.
 +static void __attribute__((noinline)) wireguardif_handle_rx(struct wireguard_device *device, const struct wireguard_handshake_rx *rx) {
 +	if (((const uint8_t *)rx->p->payload)[0] == MESSAGE_HANDSHAKE_INITIATION) {
@@ -2556,12 +2598,7 @@ index edd84a9..fab50d1 100644
 +	}
 +	pbuf_free(rx->p);
 +}
- 
--			if (!result) {
--				// mac2 is invalid (cookie may have expired) or not present
--				// 5.3 Denial of Service Mitigation & Cookies
--				// If the responder receives a message with a valid msg.mac1 yet with an invalid msg.mac2, and is under load, it may respond with a cookie reply message
--				wireguardif_send_handshake_cookie(device, msg->mac1, msg->sender, addr, port);
++
 +static void wireguardif_handshake_task(void *arg) {
 +	struct wireguard_device *device = (struct wireguard_device *)arg;
 +	for (;;) {
@@ -2578,12 +2615,12 @@ index edd84a9..fab50d1 100644
 +				if (device->peers[x].valid && device->peers[x].initiation_requested) {
 +					peer = &device->peers[x];
 +				}
-+			}
+ 			}
 +			if (!peer) {
 +				// From here on the device may be freed
 +				device->handshake_task_running = false;
- 			}
- 		}
++			}
++		}
 +		wg_state_unlock();
 +
 +		if (rx.p) {
@@ -2691,7 +2728,7 @@ index edd84a9..fab50d1 100644
 +		// 5.3 Denial of Service Mitigation & Cookies
 +		if (!relayed && !proven) {
 +			wireguardif_send_handshake_cookie(device, data + mac1_at, U8TO32_LITTLE(data + 4), addr, port);
-+		}
+ 		}
 +		return false;
 +	}
 +	return wireguardif_queue_handshake(device, p, addr, port);
@@ -2700,7 +2737,7 @@ index edd84a9..fab50d1 100644
 +static bool wireguardif_receive_response(struct wireguard_device *device, struct pbuf *p, const ip_addr_t *addr, u16_t port) {
 +	const uint8_t *data = p->payload;
 +	const size_t mac1_at = PQH_RESPONSE_LEN - 2 * WIREGUARD_COOKIE_LEN;
-+
+ 
 +	// No cookie is asked for: the receiver index limits this to answers to an
 +	// initiation, and MAX_HANDSHAKE_FAILURES limits the forged ones.
 +	wg_state_lock();
@@ -2719,7 +2756,7 @@ index edd84a9..fab50d1 100644
 +	uint8_t public_key[WIREGUARD_PUBLIC_KEY_LEN];
 +	struct wireguard_peer *peer;
 +	uint32_t id = 0;
- 
++
 +	wg_state_lock();
 +	// The index in our initiation, or in our response
 +	peer = peer_lookup_by_handshake(device, msg->receiver);
@@ -2801,7 +2838,7 @@ index edd84a9..fab50d1 100644
  	struct message_transport_data *msg_data;
  
  	uint8_t type = wireguard_get_message_type(data, len);
-@@ -923,98 +1402,40 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
+@@ -923,98 +1403,40 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
  	// default: printing here blocks the datapath on the UART for every packet.
  	WG_DEBUG("[WG_RX] type=%d (%s) len=%u from %s:%u",
  		type,
@@ -2916,7 +2953,7 @@ index edd84a9..fab50d1 100644
  			break;
  
  		default:
-@@ -1025,54 +1446,21 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
+@@ -1025,54 +1447,21 @@ void wireguardif_network_rx(void *arg, struct udp_pcb *pcb, struct pbuf *p, cons
  	pbuf_free(p);
  }
  
@@ -2984,7 +3021,7 @@ index edd84a9..fab50d1 100644
  }
  
  static err_t wireguardif_lookup_peer(struct netif *netif, u8_t peer_index, struct wireguard_peer **out) {
-@@ -1096,7 +1484,7 @@ static err_t wireguardif_lookup_peer(struct netif *netif, u8_t peer_index, struc
+@@ -1096,7 +1485,7 @@ static err_t wireguardif_lookup_peer(struct netif *netif, u8_t peer_index, struc
  	return result;
  }
  
@@ -2993,7 +3030,7 @@ index edd84a9..fab50d1 100644
  	struct wireguard_peer *peer;
  	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
  	if (result == ERR_OK) {
-@@ -1117,8 +1505,7 @@ err_t wireguardif_connect(struct netif *netif, u8_t peer_index) {
+@@ -1117,8 +1506,7 @@ err_t wireguardif_connect(struct netif *netif, u8_t peer_index) {
  		}
  		wg_state_unlock();
  		if (have_endpoint) {
@@ -3003,7 +3040,7 @@ index edd84a9..fab50d1 100644
  		} else {
  			result = ERR_ARG;
  		}
-@@ -1151,23 +1538,88 @@ err_t wireguardif_peer_is_up(struct netif *netif, u8_t peer_index, ip_addr_t *cu
+@@ -1151,23 +1539,88 @@ err_t wireguardif_peer_is_up(struct netif *netif, u8_t peer_index, ip_addr_t *cu
  	return result;
  }
  
@@ -3100,7 +3137,7 @@ index edd84a9..fab50d1 100644
  void wireguardif_shutdown(struct netif *netif) {
  	if (!netif || !netif->state) {
  		return;
-@@ -1198,6 +1650,41 @@ void wireguardif_free(struct netif *netif) {
+@@ -1198,6 +1651,41 @@ void wireguardif_free(struct netif *netif) {
  	mem_free(device);
  }
  
@@ -3142,7 +3179,7 @@ index edd84a9..fab50d1 100644
  err_t wireguardif_update_endpoint(struct netif *netif, u8_t peer_index, const ip_addr_t *ip, u16_t port) {
  	struct wireguard_peer *peer;
  	err_t result = wireguardif_lookup_peer(netif, peer_index, &peer);
-@@ -1256,12 +1743,10 @@ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t
+@@ -1256,12 +1744,10 @@ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t
  
  				// The slot is free (valid == false), so nothing else uses it; it is
  				// published below, under the state lock, once fully set up.
@@ -3155,7 +3192,7 @@ index edd84a9..fab50d1 100644
  				if (init_ok) {
  
  					peer->connect_ip = p->endpoint_ip;
-@@ -1305,7 +1790,7 @@ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t
+@@ -1305,7 +1791,7 @@ err_t wireguardif_add_peer(struct netif *netif, struct wireguardif_peer *p, u8_t
  
  static bool should_send_initiation(struct wireguard_peer *peer) {
  	bool result = false;
@@ -3164,8 +3201,67 @@ index edd84a9..fab50d1 100644
  		if (peer->send_handshake) {
  			result = true;
  		} else if (peer->curr_keypair.valid && !peer->curr_keypair.initiator && wireguard_expired(peer->curr_keypair.keypair_millis, REJECT_AFTER_TIME - peer->keepalive_interval)) {
-@@ -1384,10 +1869,11 @@ static bool wireguardif_service_peer(struct wireguard_device *device, struct wir
+@@ -1339,23 +1825,27 @@ static bool should_send_keepalive(struct wireguard_peer *peer) {
+ 	return result;
+ }
+ 
+-static bool should_destroy_current_keypair(struct wireguard_peer *peer) {
+-	bool result = false;
+-	if (peer->curr_keypair.valid &&
+-			(wireguard_expired(peer->curr_keypair.keypair_millis, REJECT_AFTER_TIME) ||
+-			(peer->curr_keypair.sending_counter >= REJECT_AFTER_MESSAGES))
++static void destroy_old_keypair(struct wireguard_keypair *keypair) {
++	if (keypair->valid &&
++			(wireguard_expired(keypair->keypair_millis, REJECT_AFTER_TIME) ||
++			(keypair->sending_counter >= REJECT_AFTER_MESSAGES))
+ 		) {
+-		result = true;
++		keypair_destroy(keypair);
  	}
+-	return result;
+ }
+ 
+-static bool should_reset_peer(struct wireguard_peer *peer) {
+-	bool result = false;
+-	if (peer->curr_keypair.valid && (wireguard_expired(peer->curr_keypair.keypair_millis, REJECT_AFTER_TIME * 3))) {
+-		result = true;
++// Erases what can no longer be used. WireGuard allows REJECT_AFTER_TIME * 3 for
++// this, but nothing here needs a key after it has expired. The endpoint stays:
++// ml_wg_mgr decides about it.
++// Caller holds the state lock.
++static void wireguardif_destroy_old_keys(struct wireguard_peer *peer) {
++	destroy_old_keypair(&peer->next_keypair);
++	destroy_old_keypair(&peer->curr_keypair);
++	destroy_old_keypair(&peer->prev_keypair);
++	// An initiation that nobody has answered for as long as we would repeat it
++	if (peer->handshake.valid && wireguard_expired(peer->handshake.started_millis, REKEY_ATTEMPT_TIME)) {
++		crypto_zero(&peer->handshake, sizeof(peer->handshake));
+ 	}
+-	return result;
+ }
+ 
+ // Keepalive / rekey / expiry work for one peer, shared by the tcpip_thread
+@@ -1366,28 +1856,15 @@ static bool wireguardif_service_peer(struct wireguard_device *device, struct wir
+ 	bool has_keys;
+ 
+ 	wg_state_lock();
++	wireguardif_destroy_old_keys(peer);
+ 	// Do we need to rekey / send a handshake?
+-	if (should_reset_peer(peer)) {
+-		// Nothing back for too long - we should wipe out all crypto state
+-		keypair_destroy(&peer->next_keypair);
+-		keypair_destroy(&peer->curr_keypair);
+-		keypair_destroy(&peer->prev_keypair);
+-		// TODO: Also destroy handshake?
+-
+-		// Revert back to default IP/port if these were altered
+-		peer->ip = peer->connect_ip;
+-		peer->port = peer->connect_port;
+-	}
+-	if (should_destroy_current_keypair(peer)) {
+-		// Destroy current keypair
+-		keypair_destroy(&peer->curr_keypair);
+-	}
  	keepalive = should_send_keepalive(peer);
  	initiate = should_send_initiation(peer);
 +	const uint32_t id = peer->id;
@@ -3177,7 +3273,7 @@ index edd84a9..fab50d1 100644
  	}
  	if (initiate) {
  		if (LOG_LOCAL_LEVEL >= ESP_LOG_DEBUG && esp_log_level_get(WG_TAG) >= ESP_LOG_DEBUG) {
-@@ -1403,7 +1889,7 @@ static bool wireguardif_service_peer(struct wireguard_device *device, struct wir
+@@ -1403,7 +1880,7 @@ static bool wireguardif_service_peer(struct wireguard_device *device, struct wir
  			       ip_str, peer->port, connect_str, peer->connect_port,
  			       peer->active, peer->send_handshake);
  		}
@@ -3186,7 +3282,7 @@ index edd84a9..fab50d1 100644
  	}
  
  	wg_state_lock();
-@@ -1422,6 +1908,8 @@ static void wireguardif_tmr(void *arg) {
+@@ -1422,6 +1899,8 @@ static void wireguardif_tmr(void *arg) {
  	// Reschedule this timer
  	sys_timeout(WIREGUARDIF_TIMER_MSECS, wireguardif_tmr, device);
  
@@ -3195,7 +3291,7 @@ index edd84a9..fab50d1 100644
  	// Check periodic things
  	bool link_up = false;
  	for (x=0; x < WIREGUARD_MAX_PEERS; x++) {
-@@ -1443,6 +1931,8 @@ void wireguardif_periodic(struct netif *netif) {
+@@ -1443,6 +1922,8 @@ void wireguardif_periodic(struct netif *netif) {
  	struct wireguard_device *device = (struct wireguard_device *)netif->state;
  	int x;
  
@@ -3204,7 +3300,7 @@ index edd84a9..fab50d1 100644
  	// Perform the same work as wireguardif_tmr but from the caller's task context,
  	// avoiding heavy crypto (X25519, ChaCha20-Poly1305) on the lwIP TCPIP thread.
  	bool link_up = false;
-@@ -1458,11 +1948,8 @@ void wireguardif_periodic(struct netif *netif) {
+@@ -1458,11 +1939,8 @@ void wireguardif_periodic(struct netif *netif) {
  
  err_t wireguardif_init(struct netif *netif) {
  	err_t result;
@@ -3218,7 +3314,7 @@ index edd84a9..fab50d1 100644
  	}
  	struct wireguardif_init_data *init_data;
  	struct wireguard_device *device;
-@@ -1473,9 +1960,6 @@ err_t wireguardif_init(struct netif *netif) {
+@@ -1473,9 +1951,6 @@ err_t wireguardif_init(struct netif *netif) {
  	LWIP_ASSERT("netif != NULL", (netif != NULL));
  	LWIP_ASSERT("state != NULL", (netif->state != NULL));
  
@@ -3228,7 +3324,7 @@ index edd84a9..fab50d1 100644
  	if (netif && netif->state) {
  
  		// The init data is passed into the netif_add call as the 'state' - we will replace this with our private state data
-@@ -1589,6 +2073,7 @@ err_t wireguardif_init(struct netif *netif) {
+@@ -1589,6 +2064,7 @@ err_t wireguardif_init(struct netif *netif) {
  	} else {
  		result = ERR_ARG;
  	}
@@ -3236,7 +3332,7 @@ index edd84a9..fab50d1 100644
  	return result;
  }
  
-@@ -1618,6 +2103,14 @@ void wireguardif_set_ip_filter(struct netif *netif, wireguard_ip_filter_fn rx_al
+@@ -1618,6 +2094,14 @@ void wireguardif_set_ip_filter(struct netif *netif, wireguard_ip_filter_fn rx_al
  	}
  }
  
@@ -3251,7 +3347,7 @@ index edd84a9..fab50d1 100644
  void wireguardif_set_derp_output(struct netif *netif, wireguard_derp_output_fn fn, void *ctx) {
  	LWIP_ASSERT("netif != NULL", (netif != NULL));
  	LWIP_ASSERT("state != NULL", (netif->state != NULL));
-@@ -1657,9 +2150,11 @@ void wireguardif_detach_outputs(struct netif *netif) {
+@@ -1657,9 +2141,11 @@ void wireguardif_detach_outputs(struct netif *netif) {
  	struct wireguard_device *device = (struct wireguard_device *)netif->state;
  	// Pointers first, then contexts: a sender that already loaded a pointer
  	// sees either the old context (still alive when this is called) or NULL.
@@ -3263,7 +3359,7 @@ index edd84a9..fab50d1 100644
  	__atomic_store_n(&device->derp_output_ctx, NULL, __ATOMIC_RELEASE);
  	__atomic_store_n(&device->udp_output_pbuf_ctx, NULL, __ATOMIC_RELEASE);
  	__atomic_store_n(&device->udp_output_ctx, NULL, __ATOMIC_RELEASE);
-@@ -1701,8 +2196,7 @@ err_t wireguardif_connect_derp(struct netif *netif, u8_t peer_index) {
+@@ -1701,8 +2187,7 @@ err_t wireguardif_connect_derp(struct netif *netif, u8_t peer_index) {
  		peer->handshake_attempts = 0;
  		wg_state_unlock();
  		// Now start handshake immediately
@@ -3774,10 +3870,10 @@ index 0000000..a642521
 +#define DNS_PORT_ALLOWED(port) ((port) >= 1024 && ((port) & 0xC000) != 0x8000)
 diff --git a/components/microlink/include/ml_map_rx.h b/components/microlink/include/ml_map_rx.h
 new file mode 100644
-index 0000000..252f2c9
+index 0000000..68b1139
 --- /dev/null
 +++ b/components/microlink/include/ml_map_rx.h
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,77 @@
 +/*
 + * ml_map_rx: receive side of the control connection's HTTP/2 stream.
 + *
@@ -3837,6 +3933,15 @@ index 0000000..252f2c9
 + * Returns the JSON offset (4 or 0) and sets *json_len (0 = unknown, use what
 + * is there), or -1 if it is neither (or longer than max). */
 +int ml_map_json_offset(const uint8_t *b, size_t have, size_t max, size_t *json_len);
++
++/* Reads up to len bytes like recv(): 0 = end of the stream, < 0 = error. */
++typedef int (*ml_http1_read_fn)(void *ctx, uint8_t *buf, size_t len);
++
++/* Reads the head of an HTTP/1.1 response, however it is divided. Returns the
++ * number of bytes in buf, which ends with a NUL after them. *head_len is the
++ * length of the head with its empty line; bytes of what follows may come after
++ * it. *head_len = 0: the stream ended, or the head is longer than buf. */
++int ml_http1_read_head(ml_http1_read_fn read, void *ctx, char *buf, size_t cap, size_t *head_len);
 +
 +/* Seconds to wait if an HTTP/1.1 response is 429 or 503, else 0. */
 +uint32_t ml_http1_retry_after(const char *resp);
@@ -4211,7 +4316,7 @@ index 3dce3a1..25b986c 100644
  }
  
 diff --git a/components/microlink/src/ml_coord.c b/components/microlink/src/ml_coord.c
-index 8ac0635..408d8a0 100644
+index 8ac0635..c912df0 100644
 --- a/components/microlink/src/ml_coord.c
 +++ b/components/microlink/src/ml_coord.c
 @@ -23,6 +23,8 @@
@@ -4284,7 +4389,46 @@ index 8ac0635..408d8a0 100644
  /* ============================================================================
   * State: DNS_RESOLVE + TCP_CONNECT
   * ========================================================================== */
-@@ -614,6 +626,8 @@ static int do_noise_handshake(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -531,6 +543,21 @@ static int complete_proactive_frames(microlink_t *ml, uint8_t **buf, int *len) {
+     }
+ }
+ 
++/* The receive timeout is for the whole head, not for each piece of it. */
++typedef struct {
++    microlink_t *ml;
++    uint64_t start_ms;
++} upgrade_read_t;
++
++static int upgrade_read(void *ctx, uint8_t *buf, size_t len) {
++    upgrade_read_t *u = ctx;
++    if (ml_get_time_ms() - u->start_ms >= u->ml->coord_st.rcv_timeout_ms) {
++        errno = ETIMEDOUT;
++        return -1;
++    }
++    return coord_raw_recv(u->ml, buf, len);
++}
++
+ static int do_noise_handshake(microlink_t *ml, ml_noise_state_t *noise) {
+     int64_t t_noise_start = esp_timer_get_time();
+     /* A challenge belongs to one connection: never answer a previous one. */
+@@ -601,34 +628,35 @@ static int do_noise_handshake(microlink_t *ml, ml_noise_state_t *noise) {
+     uint8_t *resp = ml_psram_malloc(2048);
+     if (!resp) return -1;
+ 
+-    int total = coord_raw_recv(ml, resp, 2047);
++    size_t head_len;
++    upgrade_read_t from = { .ml = ml, .start_ms = ml_get_time_ms() };
++    int total = ml_http1_read_head(upgrade_read, &from, (char *)resp, 2048, &head_len);
+     if (total <= 0) {
+-        ESP_LOGE(TAG, "Handshake recv failed: %d (errno=%d)", total, errno);
++        ESP_LOGE(TAG, "Handshake recv failed (errno=%d)", errno);
+         free(resp);
+         return -1;
+     }
+-    resp[total] = '\0';
+ 
+     ESP_LOGI(TAG, "HTTP response received: %d bytes", total);
+ 
      /* Verify 101 Switching Protocols (status line only, not anywhere in the body) */
      if (strncmp((char *)resp, "HTTP/1.1 101", 12) != 0) {
          ESP_LOGE(TAG, "Noise upgrade rejected: %.200s", resp);
@@ -4293,7 +4437,55 @@ index 8ac0635..408d8a0 100644
          free(resp);
          return -1;
      }
-@@ -911,6 +925,118 @@ static void process_proactive_frames(microlink_t *ml, ml_noise_state_t *noise) {
+     ESP_LOGI(TAG, "HTTP 101 received, looking for Noise msg2...");
+ 
+     /* Find end of HTTP headers */
+-    uint8_t *body_start = (uint8_t *)strstr((char *)resp, "\r\n\r\n");
+-    if (!body_start) {
++    if (head_len == 0) {
+         ESP_LOGE(TAG, "No header terminator found");
+         free(resp);
+         return -1;
+     }
+-    body_start += 4; /* Skip past \r\n\r\n */
+-
+-    int body_len = total - (body_start - resp);
++    uint8_t *body_start = resp + head_len;
++    int body_len = total - (int)head_len;
+     ESP_LOGI(TAG, "Body after HTTP headers: %d bytes", body_len);
+ 
+     /* Copy entire body to working buffer (may contain msg2 + extra frames) */
+@@ -639,10 +667,12 @@ static int do_noise_handshake(microlink_t *ml, ml_noise_state_t *noise) {
+         /* The 3-byte header read below may write into this buffer even when
+          * body_len is 1-2 bytes; never allocate less than it may receive. */
+         body_buf = ml_psram_malloc(body_len < 512 ? 512 : body_len);
+-        if (body_buf) {
+-            memcpy(body_buf, body_start, body_len);
+-            body_buf_len = body_len;
++        if (!body_buf) {
++            free(resp);
++            return -1;
+         }
++        memcpy(body_buf, body_start, body_len);
++        body_buf_len = body_len;
+     }
+     free(resp);
+ 
+@@ -732,9 +762,11 @@ static int do_noise_handshake(microlink_t *ml, ml_noise_state_t *noise) {
+         /* Fast path: proactive frames were in the initial recv buffer */
+         ESP_LOGI(TAG, "Found %d bytes of extra data after msg2 (proactive frames)", extra_len);
+         extra_data = ml_psram_malloc(extra_len);
+-        if (extra_data) {
+-            memcpy(extra_data, body_buf + msg2_total, extra_len);
++        if (!extra_data) {      /* without these frames the nonces are out of step */
++            free(body_buf);
++            return -1;
+         }
++        memcpy(extra_data, body_buf + msg2_total, extra_len);
+     } else {
+         /* Slow path: proactive frames arrive in subsequent TCP segments.
+          * Set a short recv timeout and read them from the socket.
+@@ -911,6 +943,118 @@ static void process_proactive_frames(microlink_t *ml, ml_noise_state_t *noise) {
      ml->coord_st.extra_data_len = 0;
  }
  
@@ -4412,7 +4604,7 @@ index 8ac0635..408d8a0 100644
  /* ============================================================================
   * State: H2_PREFACE - Send HTTP/2 connection preface (Noise-encrypted)
   * ========================================================================== */
-@@ -951,14 +1077,13 @@ static int do_h2_preface(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -951,14 +1095,13 @@ static int do_h2_preface(microlink_t *ml, ml_noise_state_t *noise) {
      ESP_LOGI(TAG, "H2 preface sent (%d bytes, conn window=%luKB)",
               pos, (unsigned long)(ML_H2_BUFFER_SIZE / 1024));
  
@@ -4432,7 +4624,7 @@ index 8ac0635..408d8a0 100644
      }
  
      int64_t t_h2_done = esp_timer_get_time();
-@@ -1187,105 +1312,24 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -1187,105 +1330,24 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
  
      if (followup) coord_set_rcv_timeout(ml, ML_LOGIN_FOLLOWUP_WAIT_MS);
  
@@ -4465,7 +4657,14 @@ index 8ac0635..408d8a0 100644
 -        if (h2_resp_len + frame_len < 16384) {
 -            memcpy(h2_resp + h2_resp_len, frame_buf, frame_len);
 -            h2_resp_len += frame_len;
--        }
++    /* Read the RegisterResponse until its stream ends */
++    ml_map_rx_result_t rx = {0};
++    for (int i = 0; i < 200 && !rx.closed; i++) {
++        int got = lp_read_frame(ml, noise);
++        if (got == 0) break;   /* timeout */
++        if (got < 0 || lp_consume_h2(ml, noise, 1, &rx) < 0) {
++            return followup && !ml->coord_st.map_failed ? ML_REG_PENDING : -1;
+         }
 -        free(frame_buf);
 -
 -        /* Scan accumulated buffer for H2 END_STREAM on stream 1 */
@@ -4483,17 +4682,9 @@ index 8ac0635..408d8a0 100644
 -                break;
 -            }
 -            scan += 9 + fl;
-+    /* Read the RegisterResponse until its stream ends */
-+    ml_map_rx_result_t rx = {0};
-+    for (int i = 0; i < 200 && !rx.closed; i++) {
-+        int got = lp_read_frame(ml, noise);
-+        if (got == 0) break;   /* timeout */
-+        if (got < 0 || lp_consume_h2(ml, noise, 1, &rx) < 0) {
-+            return followup && !ml->coord_st.map_failed ? ML_REG_PENDING : -1;
-         }
-     }
-+    lp_send_window_update(ml, noise, rx.data_bytes, 0);
- 
+-        }
+-    }
+-
 -    /* Parse H2 frames from accumulated buffer */
 -    bool got_end_stream = false;
 -    int fpos = 0;
@@ -4527,10 +4718,11 @@ index 8ac0635..408d8a0 100644
 -        }
 -
 -        fpos += f_len;
--    }
+     }
 -    (void)got_end_stream;  /* Currently unused for completion detection (suppress -Wunused-but-set-variable) */
 -    free(h2_resp);
--
++    lp_send_window_update(ml, noise, rx.data_bytes, 0);
+ 
 -    /* Send connection-level WINDOW_UPDATE for RegisterResponse.
 -     * Stream 1 is closed (END_STREAM received), only update connection level. */
 -    if (resp_total > 0) {
@@ -4552,7 +4744,7 @@ index 8ac0635..408d8a0 100644
          if (followup) {
              ESP_LOGI(TAG, "Still waiting for the login");
              return ML_REG_PENDING;
-@@ -1295,55 +1339,16 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -1295,55 +1357,16 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
          return 0;
      }
  
@@ -4615,7 +4807,7 @@ index 8ac0635..408d8a0 100644
  
      /* The control plane reports auth problems in-band: a non-empty Error or
       * MachineAuthorized=false means the auth key was rejected (expired,
-@@ -1457,9 +1462,63 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -1457,9 +1480,63 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
   * State: FETCH_PEERS - Send MapRequest, parse MapResponse
   * ========================================================================== */
  
@@ -4649,8 +4841,7 @@ index 8ac0635..408d8a0 100644
 +    free(update);
 +    return false;
 +}
- 
--static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
++
 +/* Cap and CapMap of a tailcfg.Node or PeerChange */
 +static void parse_peer_caps(const cJSON *peer, ml_peer_update_t *update) {
 +    const cJSON *cap = cJSON_GetObjectItemCaseSensitive(peer, "Cap");
@@ -4674,14 +4865,15 @@ index 8ac0635..408d8a0 100644
 +        update->key_expiry_valid = true;
 +    }
 +}
-+
+ 
+-static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
 +/* Returns false if a change was lost (no memory, or the queue stayed full):
 + * the peers no longer match the netmap then, and it must be fetched again. */
 +static bool parse_peers_from_map_response(microlink_t *ml, ml_json_slice map) {
      /* Try all field names used by Tailscale (copied from v1 lines 3176-3184):
       *   "Peers"        - Full peer list (initial Stream=false response)
       *   "PeersChanged" - Incremental updates (Stream=true long-poll)
-@@ -1467,38 +1526,26 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
+@@ -1467,38 +1544,26 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
      static uint32_t s_netmap_gen = 0;
      bool full_list = false;          /* "Peers" = complete set; "PeersChanged" = delta */
      bool dropped_any = false;
@@ -4728,7 +4920,7 @@ index 8ac0635..408d8a0 100644
              continue;
          }
  
-@@ -1547,6 +1594,11 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
+@@ -1547,6 +1612,11 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
              update->disco_valid = parse_key32(hex, update->disco_key);
          }
  
@@ -4740,7 +4932,7 @@ index 8ac0635..408d8a0 100644
          /* VPN IP from Addresses */
          cJSON *addresses = cJSON_GetObjectItem(peer, "Addresses");
          if (addresses) update->has_ip6 = addresses_ip6(addresses, update->vpn_ip6);
-@@ -1609,31 +1661,23 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
+@@ -1609,31 +1679,23 @@ static void parse_peers_from_map_response(microlink_t *ml, cJSON *root) {
          ESP_LOGI(TAG, "  Peer: %s (%s) derp=%d eps=%d",
                   update->hostname, ip_str, update->derp_region, update->endpoint_count);
  
@@ -4776,7 +4968,7 @@ index 8ac0635..408d8a0 100644
          }
      }
  
-@@ -1643,18 +1687,17 @@ check_removed:
+@@ -1643,18 +1705,17 @@ check_removed:
       * code only accepted nodekey strings, so every removal was ignored and a
       * deleted/revoked node kept WireGuard access until reboot. A nodekey string
       * is still accepted as a fallback. */
@@ -4801,7 +4993,7 @@ index 8ac0635..408d8a0 100644
  
              update->action = ML_PEER_REMOVE;
              if (is_id) {
-@@ -1675,10 +1718,7 @@ check_removed:
+@@ -1675,10 +1736,7 @@ check_removed:
                           update->public_key[2], update->public_key[3]);
              }
  
@@ -4813,7 +5005,7 @@ index 8ac0635..408d8a0 100644
          }
      }
  
-@@ -1686,11 +1726,9 @@ check_removed:
+@@ -1686,11 +1744,9 @@ check_removed:
       * by NodeID with optional DERPRegion / Endpoints / Online / Key / DiscoKey.
       * (The old code parsed it as an object keyed by nodekey, so every patch -
       * including online/offline transitions and key rotations - was ignored.) */
@@ -4827,7 +5019,7 @@ index 8ac0635..408d8a0 100644
              if (cJSON_IsObject(patch)) {
                  cJSON *pid = cJSON_GetObjectItem(patch, "NodeID");
                  if (!pid || !cJSON_IsNumber(pid)) continue;
-@@ -1715,6 +1753,9 @@ check_removed:
+@@ -1715,6 +1771,9 @@ check_removed:
                          update->disco_valid = parse_key32(hex, update->disco_key);
                      }
  
@@ -4837,7 +5029,7 @@ index 8ac0635..408d8a0 100644
                      /* Liveness transitions arrive here on the long-poll stream,
                       * so this is what keeps Online fresh between full peer
                       * lists. A patch is partial — an absent field means
-@@ -1767,14 +1808,14 @@ check_removed:
+@@ -1767,14 +1826,14 @@ check_removed:
                               i64_to_str(id_str, update->node_id), update->endpoint_count,
                               update->key_valid, update->disco_valid);
  
@@ -4856,7 +5048,7 @@ index 8ac0635..408d8a0 100644
  }
  
  /* Add Endpoints + EndpointTypes arrays to a MapRequest JSON object.
-@@ -1849,14 +1890,24 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
+@@ -1849,14 +1908,24 @@ static int add_endpoints_to_json(microlink_t *ml, cJSON *root) {
      return count;
  }
  
@@ -4888,7 +5080,7 @@ index 8ac0635..408d8a0 100644
      /* Extract VPN IP if not already set */
      if (ml->vpn_ip == 0) {
          cJSON *addresses = cJSON_GetObjectItem(node, "Addresses");
-@@ -1910,24 +1961,9 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
+@@ -1910,24 +1979,9 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
      /* Parse KeyExpiry (ISO 8601: "YYYY-MM-DDTHH:MM:SSZ") */
      cJSON *key_expiry = cJSON_GetObjectItem(node, "KeyExpiry");
      if (key_expiry && key_expiry->valuestring) {
@@ -4916,7 +5108,7 @@ index 8ac0635..408d8a0 100644
              char epoch_str[21];
              ESP_LOGI(TAG, "Key expiry: %s (epoch: %s)", key_expiry->valuestring,
                       i64_to_str(epoch_str, ml->key_expiry_epoch));
-@@ -1944,25 +1980,35 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
+@@ -1944,25 +1998,35 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
      }
  }
  
@@ -4968,7 +5160,7 @@ index 8ac0635..408d8a0 100644
  
          cJSON *rcode = cJSON_GetObjectItem(region_obj, "RegionCode");
          if (rcode && rcode->valuestring) {
-@@ -2023,31 +2069,18 @@ static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
+@@ -2023,31 +2087,18 @@ static void parse_derp_map_from_map(microlink_t *ml, cJSON *map_json) {
          }
  
          ml->derp_region_count++;
@@ -5007,7 +5199,7 @@ index 8ac0635..408d8a0 100644
  
      /* Build MapRequest JSON */
      cJSON *root = cJSON_CreateObject();
-@@ -2110,254 +2143,7 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2110,254 +2161,7 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
      }
      free(h2_buf);
  
@@ -5263,7 +5455,7 @@ index 8ac0635..408d8a0 100644
  }
  
  /* ============================================================================
-@@ -2368,9 +2154,8 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2368,9 +2172,8 @@ static int do_fetch_peers(microlink_t *ml, ml_noise_state_t *noise) {
   * omit_peers=false is for streaming_map_fetch: when the initial peer fetch
   * is not done via Stream=false, the first stream message must carry the
   * full netmap (Peers + DERPMap), so OmitPeers is dropped. */
@@ -5274,7 +5466,7 @@ index 8ac0635..408d8a0 100644
      cJSON *root = cJSON_CreateObject();
      if (!root) return -1;
  
-@@ -2440,423 +2225,209 @@ static int do_start_long_poll(microlink_t *ml, ml_noise_state_t *noise, bool omi
+@@ -2440,423 +2243,209 @@ static int do_start_long_poll(microlink_t *ml, ml_noise_state_t *noise, bool omi
      return 0;
  }
  
@@ -5425,10 +5617,7 @@ index 8ac0635..408d8a0 100644
 -    /* With streaming_map_fetch, DERPMap updates also arrive on this stream. */
 -    if (ml->config.streaming_map_fetch) {
 -        parse_derp_map_from_map(ml, update_json);
-+    /* With streaming_map_fetch, DERPMap updates also arrive on the long-poll. */
-+    if (initial || ml->config.streaming_map_fetch) {
-+        ok = parse_derp_map_from_map(ml, map) && ok;
-     }
+-    }
 -    cJSON_Delete(update_json);
 -}
 -
@@ -5553,7 +5742,10 @@ index 8ac0635..408d8a0 100644
 -    if (pos > 0) {
 -        memmove(ml->coord_st.lp.h2, ml->coord_st.lp.h2 + pos, ml->coord_st.lp.h2_len - pos);
 -        ml->coord_st.lp.h2_len -= pos;
--    }
++    /* With streaming_map_fetch, DERPMap updates also arrive on the long-poll. */
++    if (initial || ml->config.streaming_map_fetch) {
++        ok = parse_derp_map_from_map(ml, map) && ok;
+     }
 -    return 0;
 +    return ok ? 0 : map_fail(ml, "out of memory or a peer change was lost", len);
  }
@@ -5822,7 +6014,7 @@ index 8ac0635..408d8a0 100644
      return 0;
  }
  
-@@ -2873,6 +2444,7 @@ static int do_send_endpoint_update(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2873,6 +2462,7 @@ static int do_send_endpoint_update(microlink_t *ml, ml_noise_state_t *noise) {
          ESP_LOGD(TAG, "No STUN endpoints yet, skipping endpoint update");
          return 0;  /* Nothing to send */
      }
@@ -5830,7 +6022,7 @@ index 8ac0635..408d8a0 100644
  
      cJSON *root = cJSON_CreateObject();
      if (!root) return -1;
-@@ -2972,16 +2544,17 @@ static int poll_map_update(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2972,16 +2562,17 @@ static int poll_map_update(microlink_t *ml, ml_noise_state_t *noise) {
      int rf = lp_read_frame(ml, noise);
      if (rf <= 0) return rf;  /* 0 = no data yet, -1 = error / connection closed */
  
@@ -5852,7 +6044,7 @@ index 8ac0635..408d8a0 100644
          /* Reconnect now rather than waiting for the watchdog. */
          lp_reset(ml);
          return -1;
-@@ -2990,7 +2563,7 @@ static int poll_map_update(microlink_t *ml, ml_noise_state_t *noise) {
+@@ -2990,7 +2581,7 @@ static int poll_map_update(microlink_t *ml, ml_noise_state_t *noise) {
      /* Only traffic on stream 5 (what the server's Node.Online tracks) proves
       * the long-poll is alive; PING ACKs etc. on stream 0 don't reset the
       * caller's watchdog. */
@@ -5861,7 +6053,7 @@ index 8ac0635..408d8a0 100644
  }
  
  /* ============================================================================
-@@ -3005,6 +2578,8 @@ void ml_coord_task(void *arg) {
+@@ -3005,6 +2596,8 @@ void ml_coord_task(void *arg) {
      ml_coord_cmd_t cmd;
      uint64_t last_activity_ms = ml_get_time_ms();
      int reconnect_attempts = 0;
@@ -5870,7 +6062,7 @@ index 8ac0635..408d8a0 100644
  
      /* Noise protocol state - owned exclusively by this task */
      ml_noise_state_t noise = {0};
-@@ -3181,7 +2756,7 @@ void ml_coord_task(void *arg) {
+@@ -3181,7 +2774,7 @@ void ml_coord_task(void *arg) {
                   * (in the reverse order we would try to connect to DERP
                   * without a DERPMap and fail). */
                  if (do_start_long_poll(ml, &noise, false) < 0 ||
@@ -5879,7 +6071,7 @@ index 8ac0635..408d8a0 100644
                      ESP_LOGW(TAG, "Streaming MapRequest failed, will retry");
                      coord_close_conn(ml);
                      state = COORD_RECONNECTING;
-@@ -3256,6 +2831,8 @@ void ml_coord_task(void *arg) {
+@@ -3256,6 +2849,8 @@ void ml_coord_task(void *arg) {
              reconnect_attempts = 0;
              ml_ota_confirm();
              last_activity_ms = ml_get_time_ms();
@@ -5888,7 +6080,7 @@ index 8ac0635..408d8a0 100644
  
              /* Notify app */
              if (ml->state_cb) {
-@@ -3486,6 +3063,7 @@ void ml_coord_task(void *arg) {
+@@ -3486,6 +3081,7 @@ void ml_coord_task(void *arg) {
                  int poll_ret = poll_map_update(ml, &noise);
                  if (poll_ret > 0) {
                      last_activity_ms = now;  /* Reset watchdog */
@@ -5896,7 +6088,7 @@ index 8ac0635..408d8a0 100644
                  } else if (poll_ret < 0) {
                      ESP_LOGW(TAG, "Long-poll connection lost");
                      state = COORD_RECONNECTING;
-@@ -3498,9 +3076,26 @@ void ml_coord_task(void *arg) {
+@@ -3498,9 +3094,26 @@ void ml_coord_task(void *arg) {
  
          case COORD_RECONNECTING:
              {
@@ -5923,7 +6115,7 @@ index 8ac0635..408d8a0 100644
                  ESP_LOGI(TAG, "Reconnecting in %lu ms (attempt %d)",
                           (unsigned long)backoff_ms, reconnect_attempts + 1);
  
-@@ -3528,13 +3123,12 @@ void ml_coord_task(void *arg) {
+@@ -3528,13 +3141,12 @@ void ml_coord_task(void *arg) {
                          ml->state = ML_STATE_IDLE;
                          break;
                      }
@@ -5939,7 +6131,7 @@ index 8ac0635..408d8a0 100644
                  /* Reset Noise state for fresh handshake */
                  memset(&noise, 0, sizeof(noise));
  
-@@ -3547,9 +3141,8 @@ void ml_coord_task(void *arg) {
+@@ -3547,9 +3159,8 @@ void ml_coord_task(void *arg) {
      /* Cleanup */
      coord_close_conn(ml);
      memset(&noise, 0, sizeof(noise));
@@ -5952,7 +6144,7 @@ index 8ac0635..408d8a0 100644
      ml->coord_st.extra_data = NULL;
      ml->coord_st.extra_data_len = 0;
 diff --git a/components/microlink/src/ml_derp.c b/components/microlink/src/ml_derp.c
-index 1ae0cf0..51e85a8 100644
+index 1ae0cf0..1c9030b 100644
 --- a/components/microlink/src/ml_derp.c
 +++ b/components/microlink/src/ml_derp.c
 @@ -152,6 +152,14 @@ static void derp_tls_abort(microlink_t *ml, int sock) {
@@ -5988,7 +6180,18 @@ index 1ae0cf0..51e85a8 100644
  /**
   * Read a DERP frame header (5 bytes: type + 4-byte BE length) with timeout.
   */
-@@ -399,7 +418,7 @@ static int poll_derp_read(microlink_t *ml) {
+@@ -243,6 +262,10 @@ static int derp_tls_write_all(microlink_t *ml, const uint8_t *data, size_t len)
+             ESP_LOGE(TAG, "TLS write failed: -0x%04x", -ret);
+             return -1;
+         }
++        if (ret == 0) {
++            ESP_LOGE(TAG, "TLS write made no progress");
++            return -1;
++        }
+         written += ret;
+         retries = 0;
+     }
+@@ -399,7 +422,7 @@ static int poll_derp_read(microlink_t *ml) {
      }
      if (n <= 0) {
          ESP_LOGW(TAG, "DERP header read returned %d (0x%04x)", n, n < 0 ? -n : 0);
@@ -5997,7 +6200,7 @@ index 1ae0cf0..51e85a8 100644
      }
      if (n < 5) {
          /* ssl_read returns at most the rest of the current TLS record, and
-@@ -413,73 +432,43 @@ static int poll_derp_read(microlink_t *ml) {
+@@ -413,73 +436,43 @@ static int poll_derp_read(microlink_t *ml) {
      }
  
      uint8_t frame_type = header[0];
@@ -6091,7 +6294,7 @@ index 1ae0cf0..51e85a8 100644
      return 1;
  }
  
-@@ -595,6 +584,13 @@ esp_err_t ml_derp_queue_send(microlink_t *ml, const uint8_t *dest_key,
+@@ -595,6 +588,13 @@ esp_err_t ml_derp_queue_send(microlink_t *ml, const uint8_t *dest_key,
      return ESP_ERR_TIMEOUT;
  }
  
@@ -6105,7 +6308,7 @@ index 1ae0cf0..51e85a8 100644
  /* ============================================================================
   * Unified DERP I/O Task
   * ========================================================================== */
-@@ -610,7 +606,9 @@ void ml_derp_tx_task(void *arg) {
+@@ -610,7 +610,9 @@ void ml_derp_tx_task(void *arg) {
      uint32_t loop_count = 0;
      uint64_t last_heartbeat_ms = 0;
      uint64_t connected_since_ms = 0;
@@ -6116,7 +6319,7 @@ index 1ae0cf0..51e85a8 100644
  
      while (!(xEventGroupGetBits(ml->events) & ML_EVT_SHUTDOWN_REQUEST)) {
          loop_count++;
-@@ -640,33 +638,14 @@ void ml_derp_tx_task(void *arg) {
+@@ -640,33 +642,14 @@ void ml_derp_tx_task(void *arg) {
          /* ---- Handle DERP connect request from coord task ---- */
          {
              EventBits_t bits = xEventGroupGetBits(ml->events);
@@ -6156,7 +6359,7 @@ index 1ae0cf0..51e85a8 100644
                  }
              }
              if (bits & ML_EVT_DERP_RECONNECT) {
-@@ -674,31 +653,25 @@ void ml_derp_tx_task(void *arg) {
+@@ -674,31 +657,25 @@ void ml_derp_tx_task(void *arg) {
                  ESP_LOGW(TAG, "DERP reconnect requested (was %s)",
                           ml->derp.connected ? "connected" : "disconnected");
                  ml_derp_disconnect(ml);
@@ -6203,7 +6406,7 @@ index 1ae0cf0..51e85a8 100644
              /* Not connected - just wait and check again */
              vTaskDelay(pdMS_TO_TICKS(100));
              continue;
-@@ -738,6 +711,14 @@ void ml_derp_tx_task(void *arg) {
+@@ -738,6 +715,14 @@ void ml_derp_tx_task(void *arg) {
  
          if (!ml->derp.connected) continue;
  
@@ -6218,7 +6421,17 @@ index 1ae0cf0..51e85a8 100644
          /* ---- Phase 2: Poll for incoming DERP frames ---- */
          {
              int burst;
-@@ -1155,12 +1136,10 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
+@@ -1029,8 +1014,7 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
+              "\r\n",
+              derp_host);
+ 
+-    ret = mbedtls_ssl_write(&ml->derp.ssl, (const uint8_t *)upgrade_req, strlen(upgrade_req));
+-    if (ret < 0) {
++    if (derp_tls_write_all(ml, (const uint8_t *)upgrade_req, strlen(upgrade_req)) < 0) {
+         ESP_LOGE(TAG, "Failed to send HTTP upgrade");
+         derp_tls_abort(ml, sock);
+         return ESP_FAIL;
+@@ -1155,12 +1139,10 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
  
      /* Skip remaining bytes if frame_len > 40 */
      if (frame_len > 40) {
@@ -6235,7 +6448,7 @@ index 1ae0cf0..51e85a8 100644
          }
      }
  
-@@ -1231,16 +1210,19 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
+@@ -1231,16 +1213,19 @@ esp_err_t ml_derp_connect(microlink_t *ml) {
          uint8_t si_type;
          uint32_t si_len;
          err = derp_recv_frame_header(ml, &si_type, &si_len, DERP_CONNECT_TIMEOUT_MS);
@@ -6545,10 +6758,10 @@ index 7f93b71..3aee91a 100644
 +}
 diff --git a/components/microlink/src/ml_map_rx.c b/components/microlink/src/ml_map_rx.c
 new file mode 100644
-index 0000000..6f63c0b
+index 0000000..171d9b1
 --- /dev/null
 +++ b/components/microlink/src/ml_map_rx.c
-@@ -0,0 +1,310 @@
+@@ -0,0 +1,330 @@
 +/*
 + * ml_map_rx: receive side of the control connection's HTTP/2 stream.
 + * See ml_map_rx.h.
@@ -6740,6 +6953,26 @@ index 0000000..6f63c0b
 +    if (status != 429 && status != 503) return 0;
 +    if (s == 0) return ML_RETRY_AFTER_DEFAULT_S;
 +    return s < ML_RETRY_AFTER_MAX_S ? s : ML_RETRY_AFTER_MAX_S;
++}
++
++int ml_http1_read_head(ml_http1_read_fn read, void *ctx, char *buf, size_t cap, size_t *head_len) {
++    size_t have = 0;
++    buf[0] = '\0';
++    *head_len = 0;
++    while (have + 1 < cap) {
++        int n = read(ctx, (uint8_t *)buf + have, cap - 1 - have);
++        if (n <= 0) break;
++        size_t i = have > 3 ? have - 3 : 0;     /* the end may have begun earlier */
++        have += (size_t)n;
++        buf[have] = '\0';
++        for (; i + 4 <= have; i++) {
++            if (memcmp(buf + i, "\r\n\r\n", 4) == 0) {
++                *head_len = i + 4;
++                return (int)have;
++            }
++        }
++    }
++    return (int)have;
 +}
 +
 +uint32_t ml_http1_retry_after(const char *resp) {
@@ -7540,7 +7773,7 @@ index 0000000..6eb5a6e
 +             (unsigned long)d[ML_ROUTER_DROP_FULL], (unsigned long)d[ML_ROUTER_DROP_TOO_BIG]);
 +}
 diff --git a/components/microlink/src/ml_wg_mgr.c b/components/microlink/src/ml_wg_mgr.c
-index 1d7cea6..8844182 100644
+index 1d7cea6..b3815fc 100644
 --- a/components/microlink/src/ml_wg_mgr.c
 +++ b/components/microlink/src/ml_wg_mgr.c
 @@ -12,9 +12,11 @@
@@ -8390,7 +8623,20 @@ index 1d7cea6..8844182 100644
              wg_mgr_trigger_handshake(ml, update->vpn_ip);
              wg_mgr_send_cmm(ml, update->vpn_ip);
              break;
-@@ -1792,8 +2006,9 @@ static void disco_apply_direct_path(microlink_t *ml, ml_peer_t *p, bool switched
+@@ -1476,10 +1690,8 @@ static void disco_build_pong(microlink_t *ml, int peer_idx,
+  *
+  * SECURITY: every destination gets its own ping (own txid), like Tailscale.
+  * A PONG's outer UDP source is not authenticated, so process_disco_pong()
+- * only accepts a direct path if the PONG returns from the exact address that
+- * txid was sent to. Sharing one txid across destinations let an on-path
+- * attacker re-send a captured PONG from its own address and become the
+- * peer's "direct path". */
++ * ignores it and takes the address that txid was sent to. With one txid for
++ * several destinations it could not tell which of them works. */
+ static void disco_ping_round(microlink_t *ml, int peer_idx, bool force) {
+     ml_peer_t *p = &ml->peers[peer_idx];
+     uint64_t now = ml_get_time_ms();
+@@ -1792,12 +2004,13 @@ static void disco_apply_direct_path(microlink_t *ml, ml_peer_t *p, bool switched
      if (!retrying && (p->last_hs_kick_ms == 0 ||
                        now - p->last_hs_kick_ms >= (uint64_t)REKEY_ATTEMPT_TIME * 1000)) {
          p->last_hs_kick_ms = now;
@@ -8402,7 +8648,47 @@ index 1d7cea6..8844182 100644
      }
  }
  
-@@ -1924,12 +2139,18 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
+-/* A direct pong from exactly the address its probe was sent to. Each
++/* A direct pong, with the address its probe was sent to. Each
+  * destination has its own txid (see disco_ping_round), so a peer answering on
+  * two addresses produces two matching pongs per round; the old code let the
+  * last one win and flipped best_ip (and forced a handshake) every heartbeat.
+@@ -1876,14 +2089,15 @@ static void process_disco_pong(microlink_t *ml, const ml_rx_packet_t *pkt,
+             continue;
+         }
+ 
+-        /* The outer UDP source of a PONG is NOT authenticated: only treat it as
+-         * proof of a direct path if it came back from exactly the address this
+-         * txid was sent to. */
+-        bool path_ok = !pkt->via_derp && pending_probes[i].dest_ip != 0 &&
+-                       pkt->src_ip == pending_probes[i].dest_ip &&
+-                       pkt->src_port == pending_probes[i].dest_port;
++        /* The outer UDP source of a PONG is NOT authenticated, and a peer with
++         * several addresses may answer from another one. The txid proves that
++         * the peer got the ping we sent to dest_ip: that is the path, wherever
++         * the PONG seems to come from. Tailscale does the same. */
++        const uint32_t dest_ip = pending_probes[i].dest_ip;
++        const uint16_t dest_port = pending_probes[i].dest_port;
++        bool path_ok = !pkt->via_derp && dest_ip != 0;
+         if (!pkt->via_derp && !path_ok) {
+-            ESP_LOGW(TAG, "DISCO PONG for %s from an address we did not ping, ignoring", p->hostname);
++            ESP_LOGW(TAG, "Direct DISCO PONG for %s to a relayed ping, ignoring", p->hostname);
+             continue;
+         }
+ 
+@@ -1896,9 +2110,9 @@ static void process_disco_pong(microlink_t *ml, const ml_rx_packet_t *pkt,
+         pending_probes[i].active = false;
+         matched = true;
+ 
+-        /* Direct reply from the pinged address: candidate best path */
++        /* Direct reply: the pinged address is a candidate for the best path */
+         if (path_ok) {
+-            disco_handle_direct_pong(ml, peer_idx, round, pkt->src_ip, pkt->src_port,
++            disco_handle_direct_pong(ml, peer_idx, round, dest_ip, dest_port,
+                                      (uint32_t)rtt_ms, now);
+         }
+         break;
+@@ -1924,12 +2138,18 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
      /* Verify DISCO magic */
      if (memcmp(pkt->data, DISCO_MAGIC, 6) != 0) return;
  
@@ -8422,7 +8708,7 @@ index 1d7cea6..8844182 100644
  
      /* Extract nonce */
      const uint8_t *nonce = pkt->data + 38;
-@@ -1944,9 +2165,21 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
+@@ -1944,9 +2164,21 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
       * otherwise random sender keys force a full scalar multiplication per
       * packet (unauthenticated CPU DoS, reachable via DERP). Tailscale's
       * magicsock likewise ignores disco messages from unknown keys. */
@@ -8447,7 +8733,7 @@ index 1d7cea6..8844182 100644
      }
  
      size_t plaintext_len = ciphertext_len - NACL_BOX_MACBYTES;
-@@ -1971,6 +2204,13 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
+@@ -1971,6 +2203,13 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
      }
  
      uint8_t msg_type = plaintext[0];
@@ -8461,7 +8747,7 @@ index 1d7cea6..8844182 100644
      switch (msg_type) {
      case DISCO_MSG_PING:
          process_disco_ping(ml, pkt, sender_disco_key, plaintext, plaintext_len);
-@@ -2124,6 +2364,15 @@ static void process_wg_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
+@@ -2124,6 +2363,15 @@ static void process_wg_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
          return;
      }
  
@@ -8477,7 +8763,7 @@ index 1d7cea6..8844182 100644
      /* Allocate PBUF_RAM and copy data so the pbuf OWNS its data.
       * This is required because wireguardif decrypts in-place and then
       * calls ip_input → tcpip_input which posts to the TCPIP thread.
-@@ -2278,6 +2527,9 @@ static void wg_mgr_send_cmm(microlink_t *ml, uint32_t peer_vpn_ip) {
+@@ -2278,6 +2526,9 @@ static void wg_mgr_send_cmm(microlink_t *ml, uint32_t peer_vpn_ip) {
   *    this re-add for WG handshake packets, so idle peers silently drop
   *    DERP-only handshake inits.
   *
@@ -8487,7 +8773,7 @@ index 1d7cea6..8844182 100644
   * The direct handshake arrives at the peer's magicsock UDP socket, wakes
   * the lazy peer, and wireguard-go processes the init and responds. */
  static esp_err_t wg_mgr_trigger_handshake(microlink_t *ml, uint32_t dest_vpn_ip) {
-@@ -2295,46 +2547,48 @@ static esp_err_t wg_mgr_trigger_handshake(microlink_t *ml, uint32_t dest_vpn_ip)
+@@ -2295,46 +2546,48 @@ static esp_err_t wg_mgr_trigger_handshake(microlink_t *ml, uint32_t dest_vpn_ip)
      err_t is_up = wireguardif_peer_is_up(netif, (u8_t)p->wg_peer_index, NULL, NULL);
      if (is_up == ERR_OK) return ESP_OK;
  
@@ -8563,7 +8849,7 @@ index 1d7cea6..8844182 100644
          }
          if (__atomic_load_n(&ml->wg_session_up_ip[i], __ATOMIC_RELAXED) != up_ip) {
              __atomic_store_n(&ml->wg_session_up_ip[i], up_ip, __ATOMIC_RELEASE);
-@@ -2481,6 +2735,7 @@ void ml_wg_mgr_task(void *arg) {
+@@ -2481,6 +2734,7 @@ void ml_wg_mgr_task(void *arg) {
      memset(pending_probes, 0, sizeof(pending_probes));
      s_disco_round = 0;
      disco_probe_start_idx = 0;
@@ -8571,7 +8857,7 @@ index 1d7cea6..8844182 100644
  
      /* Load cached peers from NVS for fast boot */
      int cached = ml_peer_nvs_load_all(ml->peers, ML_MAX_PEERS);
-@@ -2521,6 +2776,7 @@ void ml_wg_mgr_task(void *arg) {
+@@ -2521,6 +2775,7 @@ void ml_wg_mgr_task(void *arg) {
      while (!(xEventGroupGetBits(ml->events) & ML_EVT_SHUTDOWN_REQUEST)) {
          /* Process peer updates from coord task (and app-side requests) */
          process_peer_updates(ml);
@@ -8579,7 +8865,7 @@ index 1d7cea6..8844182 100644
          cmm_sweep_step(ml);
  
          /* Track DERP connection state for DISCO.
-@@ -2611,10 +2867,8 @@ void ml_wg_mgr_task(void *arg) {
+@@ -2611,10 +2866,8 @@ void ml_wg_mgr_task(void *arg) {
              }
          }
  
@@ -8592,7 +8878,7 @@ index 1d7cea6..8844182 100644
          uint64_t now = ml_get_time_ms();
          if (wg_rx || now - last_session_publish_ms >= 100) {
              wg_publish_session_state(ml);
-@@ -2625,6 +2879,9 @@ void ml_wg_mgr_task(void *arg) {
+@@ -2625,6 +2878,9 @@ void ml_wg_mgr_task(void *arg) {
              wireguardif_periodic((struct netif *)ml->wg_netif);
              uint64_t dt = ml_get_time_ms() - t0;
              last_wg_periodic_ms = now;
@@ -8602,7 +8888,7 @@ index 1d7cea6..8844182 100644
              ESP_LOGD(TAG, "wireguardif_periodic: %lu ms", (unsigned long)dt);
          }
  
-@@ -2633,6 +2890,7 @@ void ml_wg_mgr_task(void *arg) {
+@@ -2633,6 +2889,7 @@ void ml_wg_mgr_task(void *arg) {
          if (now - last_disco_probe_ms > 1000) {
              uint64_t t0 = now;
              disco_periodic_probes(ml);
@@ -9707,10 +9993,10 @@ index 0000000..b840f8b
 +go test ./device -count=1 -v -run 'TestPQDevice'
 diff --git a/test/host/test_derp.c b/test/host/test_derp.c
 new file mode 100644
-index 0000000..06446db
+index 0000000..7f848a6
 --- /dev/null
 +++ b/test/host/test_derp.c
-@@ -0,0 +1,277 @@
+@@ -0,0 +1,321 @@
 +/*
 + * The DERP task against a scripted relay: malformed and hostile frames, and
 + * relays that disappear. The real ml_derp.c is included below. Time only passes
@@ -9750,6 +10036,9 @@ index 0000000..06446db
 +static unsigned connects, disconnects, pongs, sent_to_relay;
 +static int open_sessions;
 +static bool fail_big_malloc;
++static size_t write_limit;      /* most bytes per write */
++static size_t accepted, stuck_after;    /* bytes taken in this connection, and when that ends */
++static uint8_t taken[300];
 +
 +static void *test_malloc(size_t n) { return fail_big_malloc && n > 1000 && n < 3000 ? NULL : malloc(n); }
 +
@@ -9784,7 +10073,7 @@ index 0000000..06446db
 +	ssl->open = 1;
 +	open_sessions++;
 +	connects++;
-+	script_pos = 0;
++	script_pos = accepted = 0;
 +	next_keepalive = clock_ms + keepalive_ms;
 +	return 0;
 +}
@@ -9818,6 +10107,18 @@ index 0000000..06446db
 +	CHECK(ssl->open);
 +	if (len == 5 && buf[0] == 0x13) pongs++;
 +	sent_to_relay++;
++	if (len > write_limit) len = write_limit;
++	if (accepted >= stuck_after) {
++		pass(1);        /* so that a loop ends the test */
++		if (events & ML_EVT_SHUTDOWN_REQUEST) {
++			CHECK(!"the task waits for a write that never makes progress");
++			longjmp(task_ended, 1);
++		}
++		return 0;
++	}
++	if (len > stuck_after - accepted) len = stuck_after - accepted;
++	for (size_t i = 0; i < len && accepted + i < sizeof(taken); i++) taken[accepted + i] = buf[i];
++	accepted += len;
 +	return (int)len;
 +}
 +
@@ -9909,6 +10210,7 @@ index 0000000..06446db
 +	record = sizeof(script);
 +	closes = fail_big_malloc = false;
 +	keepalive_ms = 60000;
++	write_limit = stuck_after = SIZE_MAX;
 +	hello();
 +}
 +
@@ -9968,6 +10270,33 @@ index 0000000..06446db
 +	}
 +}
 +
++/* TLS may take a part of what is written */
++static void test_short_writes(void) {
++	static const size_t limits[] = { SIZE_MAX, 100, 7, 1 };
++	static uint8_t whole[sizeof(taken)];
++	size_t length = 0;
++	for (size_t i = 0; i < sizeof(limits) / sizeof(limits[0]); i++) {
++		begin();
++		write_limit = limits[i];
++		frame(5, 132, 132);
++		memset(taken, 0, sizeof(taken));
++		CHECK(run(30) == 1 && connects == 1);
++		if (i == 0) {
++			memcpy(whole, taken, sizeof(whole));
++			length = accepted;
++			CHECK(memcmp(taken, "GET /derp HTTP/1.1\r\n", 20) == 0);
++		}
++		CHECK(accepted == length && memcmp(whole, taken, sizeof(whole)) == 0);
++	}
++	/* ... or nothing at all: give up and connect again */
++	for (stuck_after = 0; stuck_after < length; stuck_after += 13) {
++		size_t keep = stuck_after;
++		begin();
++		stuck_after = keep;
++		CHECK(run(30) == 0 && connects > 1 && connects < 8);
++	}
++}
++
 +/* A relay sends a keepalive every minute. When it disappears without a word,
 + * TCP takes many minutes to notice, and only because we send something. */
 +static void test_silent_relay(void) {
@@ -9983,6 +10312,7 @@ index 0000000..06446db
 +int main(void) {
 +	test_frames();
 +	test_broken_relays();
++	test_short_writes();
 +	test_silent_relay();
 +	if (failures) fprintf(stderr, "%d failures\n", failures);
 +	else printf("derp: all tests passed\n");
@@ -10131,10 +10461,10 @@ index 2bbd7cb..1430061 100644
      return 0;
 diff --git a/test/host/test_map_rx.c b/test/host/test_map_rx.c
 new file mode 100644
-index 0000000..9df61f2
+index 0000000..4abb18e
 --- /dev/null
 +++ b/test/host/test_map_rx.c
-@@ -0,0 +1,320 @@
+@@ -0,0 +1,369 @@
 +/* Host tests for ml_map_rx (HTTP/2 receive side of the map stream) and
 + * ml_json_slices (walking a MapResponse as text). */
 +#include <stdio.h>
@@ -10420,6 +10750,54 @@ index 0000000..9df61f2
 +    CHECK(ml_http1_retry_after("") == 0);
 +}
 +
++/* ---- the head of an HTTP/1.1 response ---- */
++
++struct source { const char *text; size_t len, pos, step; int end; };
++static int read_source(void *ctx, uint8_t *buf, size_t len) {
++    struct source *s = ctx;
++    size_t n = s->len - s->pos;
++    if (n == 0) return s->end;
++    if (n > s->step) n = s->step;
++    if (n > len) n = len;
++    memcpy(buf, s->text + s->pos, n);
++    s->pos += n;
++    return (int)n;
++}
++
++static void test_http1_head(void) {
++    /* The first bytes of the next protocol follow, and may hold anything */
++    static const char answer[] = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\n\r\n\x02\0\x30\r\n\r\n\0";
++    const size_t all = sizeof(answer) - 1;
++    const size_t head = (size_t)(strstr(answer, "\r\n\r\n") - answer) + 4;
++    for (size_t step = 1; step <= all; step++) {
++        struct source s = { answer, all, 0, step, -1 };
++        char *buf = malloc(all + 1);
++        size_t head_len = 99;
++        int n = ml_http1_read_head(read_source, &s, buf, all + 1, &head_len);
++        CHECK(head_len == head && n >= (int)head && n == (int)s.pos);
++        CHECK(n < (int)(head + step) && memcmp(buf, answer, (size_t)n) == 0 && buf[n] == 0);
++        free(buf);
++    }
++    /* Cut anywhere, by the end of the stream or an error: what came is there */
++    for (size_t cut = 0; cut < head; cut++) {
++        for (int end = -1; end <= 0; end++) {
++            struct source s = { answer, cut, 0, 7, end };
++            char buf[100];
++            size_t head_len = 99;
++            CHECK(ml_http1_read_head(read_source, &s, buf, sizeof(buf), &head_len) == (int)cut);
++            CHECK(head_len == 0 && strlen(buf) == cut);
++        }
++    }
++    /* A head that does not fit */
++    for (size_t cap = 1; cap <= head; cap++) {
++        struct source s = { answer, all, 0, 5, -1 };
++        char *buf = malloc(cap);
++        size_t head_len = 99;
++        CHECK(ml_http1_read_head(read_source, &s, buf, cap, &head_len) == (int)cap - 1 && head_len == 0);
++        free(buf);
++    }
++}
++
 +static void test_offset(void) {
 +    size_t n;
 +    CHECK(ml_map_json_offset((const uint8_t *)"\x02\0\0\0{", 5, 100, &n) == 4 && n == 2);
@@ -10449,6 +10827,7 @@ index 0000000..9df61f2
 +    test_json();
 +    test_h2();
 +    test_status();
++    test_http1_head();
 +    test_offset();
 +    test_time();
 +    if (failures) { fprintf(stderr, "%d check(s) failed\n", failures); return 1; }
@@ -10457,10 +10836,10 @@ index 0000000..9df61f2
 +}
 diff --git a/test/host/test_peer_slots.c b/test/host/test_peer_slots.c
 new file mode 100644
-index 0000000..b61f814
+index 0000000..e99ba72
 --- /dev/null
 +++ b/test/host/test_peer_slots.c
-@@ -0,0 +1,1558 @@
+@@ -0,0 +1,1607 @@
 +/*
 + * More peers in the tailnet than WireGuard slots: which of them get a slot, and
 + * what is left behind when one loses it. The real peer manager (ml_wg_mgr.c is
@@ -10889,6 +11268,7 @@ index 0000000..b61f814
 +	settle();
 +	CHECK(remotes[i].received == there + 1);
 +}
++static uint8_t disco_txid[12];
 +static struct packet disco(int i, uint8_t type, bool relayed) {
 +	struct packet p = {.relayed = relayed, .len = 62 + NACL_BOX_MACBYTES};
 +	uint8_t text[2 + 12 + 32] = {type};
@@ -10899,6 +11279,7 @@ index 0000000..b61f814
 +		len += sizeof(endpoint);
 +	} else {
 +		wireguard_random_bytes(text + 2, 12);
++		memcpy(disco_txid, text + 2, 12);
 +		len = sizeof(text);
 +	}
 +	memcpy(p.data, DISCO_MAGIC, 6);
@@ -11029,6 +11410,52 @@ index 0000000..b61f814
 +	settle();
 +	CHECK(slot(5) >= 0);
 +	talk(5);
++	stop();
++}
++
++/* A peer with two addresses may answer from the other one. What is proven is
++ * that it hears us at the address we asked. */
++static void test_pong_from_another_address(void) {
++	const uint32_t asked = 0xCB007105;      /* 203.0.113.5 */
++	start_full();
++	ml_peer_t *p = &ml->peers[slot(1)];
++	REQUIRE(!p->has_direct_path);
++	struct packet pong = disco(1, DISCO_MSG_PONG, false);
++	disco_probe_t probe = {.dest_ip = asked, .dest_port = 4242, .sent_ms = clock_ms, .peer_index = slot(1), .round = 77, .active = true};
++	memcpy(probe.txid, disco_txid, sizeof(probe.txid));
++
++	/* Through the relay it says nothing about the address */
++	struct packet relayed = pong;
++	relayed.relayed = true;
++	pending_probes[0] = probe;
++	deliver(1, &relayed);
++	CHECK(!p->has_direct_path && p->best_ip == 0 && !pending_probes[0].active);
++	/* Nor does an answer to a ping that went through the relay */
++	pending_probes[0] = probe;
++	pending_probes[0].dest_ip = 0;
++	pending_probes[0].dest_port = 0;
++	deliver(1, &pong);
++	CHECK(!p->has_direct_path && p->best_ip == 0);
++	/* Another peer cannot answer for it, and an unknown number is no answer */
++	struct packet other = disco(2, DISCO_MSG_PONG, false);
++	pending_probes[0] = probe;
++	memcpy(pending_probes[0].txid, disco_txid, sizeof(probe.txid));
++	deliver(2, &other);
++	CHECK(!p->has_direct_path && !ml->peers[slot(2)].has_direct_path);
++	pending_probes[0] = probe;
++	deliver(2, &other);
++	CHECK(!p->has_direct_path && !ml->peers[slot(2)].has_direct_path);
++
++	/* The sender's address on the outside is not authenticated: never used */
++	pending_probes[0] = probe;
++	deliver(1, &pong);
++	CHECK(p->has_direct_path && p->best_ip == asked && p->best_port == 4242);
++	CHECK(!pending_probes[0].active);
++	/* One answer per ping */
++	p->has_direct_path = false;
++	p->best_ip = 0;
++	deliver(1, &pong);
++	CHECK(!p->has_direct_path && p->best_ip == 0);
 +	stop();
 +}
 +
@@ -12001,6 +12428,7 @@ index 0000000..b61f814
 +int main(void) {
 +	test_netmap_fills_free_slots();
 +	test_contact_gives_a_slot();
++	test_pong_from_another_address();
 +	test_not_for_everyone();
 +	test_who_loses_a_slot();
 +	test_handshakes_keep_a_slot();
@@ -12828,10 +13256,10 @@ index 0000000..c11aa8e
 +}
 diff --git a/test/host/test_wg_hybrid.c b/test/host/test_wg_hybrid.c
 new file mode 100644
-index 0000000..5a6ed32
+index 0000000..cd9be16
 --- /dev/null
 +++ b/test/host/test_wg_hybrid.c
-@@ -0,0 +1,412 @@
+@@ -0,0 +1,513 @@
 +/*
 + * The hybrid-only handshake around the Rust library: policy, retry bit, DERP
 + * paths, replay and rate limits, cookies, and running out of memory.
@@ -13227,6 +13655,105 @@ index 0000000..5a6ed32
 +	stop();
 +}
 +
++static bool erased(const void *p, size_t len) {
++	const uint8_t *b = p;
++	while (len--) if (*b++) return false;
++	return true;
++}
++#define ERASED(field) erased(&(field), sizeof(field))
++static void exchange(struct side *from, struct side *to) {
++	from->sent = to->sent = 0;
++	from->dev->peers[from->peer].last_initiation_tx = 0;
++	CHECK(wireguardif_connect(&from->netif, from->peer, false) == ERR_OK);
++	deliver(to, &from->out[0]);
++	deliver(from, &to->out[0]);
++	deliver(to, &from->out[1]);
++}
++
++/* Keys that are no longer accepted do not stay in memory */
++static void test_old_keys_are_erased(void) {
++	start();
++	allow(&a);
++	allow(&b);
++	struct wireguard_peer *pa = &a.dev->peers[a.peer], *pb = &b.dev->peers[b.peer];
++	exchange(&a, &b);
++	clock_ms += 60000;
++	exchange(&a, &b);
++	CHECK(pa->curr_keypair.valid && pa->prev_keypair.valid);
++	CHECK(pb->curr_keypair.valid && pb->prev_keypair.valid);
++	/* The older session ends first, although the peers are in contact */
++	clock_ms += 121000;
++	a.sent = b.sent = 0;
++	wireguardif_periodic(&a.netif);
++	wireguardif_periodic(&b.netif);
++	CHECK(pa->curr_keypair.valid && ERASED(pa->prev_keypair));
++	CHECK(pb->curr_keypair.valid && ERASED(pb->prev_keypair));
++	clock_ms += 60000;
++	a.sent = b.sent = 0;
++	wireguardif_periodic(&a.netif);
++	wireguardif_periodic(&b.netif);
++	CHECK(ERASED(pa->curr_keypair) && ERASED(pa->prev_keypair) && ERASED(pa->next_keypair));
++	CHECK(ERASED(pb->curr_keypair) && ERASED(pb->prev_keypair) && ERASED(pb->next_keypair));
++	/* The peers find each other again, where they were */
++	exchange(&a, &b);
++	CHECK(state(&a) == WIREGUARDIF_PEER_HYBRID_ESTABLISHED && state(&b) == WIREGUARDIF_PEER_HYBRID_ESTABLISHED);
++	stop();
++
++	/* A session that the initiator never confirms */
++	start();
++	allow(&a);
++	allow(&b);
++	pb = &b.dev->peers[b.peer];
++	CHECK(wireguardif_connect(&a.netif, a.peer, false) == ERR_OK);
++	deliver(&b, &a.out[0]);
++	CHECK(pb->next_keypair.valid);
++	clock_ms += 179000;
++	wireguardif_periodic(&b.netif);
++	CHECK(pb->next_keypair.valid);
++	clock_ms += 2000;
++	wireguardif_periodic(&b.netif);
++	CHECK(ERASED(pb->next_keypair));
++	stop();
++
++	/* An initiation without an answer: an answer still counts after a minute */
++	start();
++	allow(&a);
++	allow(&b);
++	pa = &a.dev->peers[a.peer];
++	CHECK(wireguardif_connect(&a.netif, a.peer, false) == ERR_OK);
++	deliver(&b, &a.out[0]);
++	pa->active = pa->send_handshake = false;
++	clock_ms += 60000;
++	wireguardif_periodic(&a.netif);
++	CHECK(pa->handshake.valid);
++	deliver(&a, &b.out[0]);
++	CHECK(state(&a) == WIREGUARDIF_PEER_HYBRID_ESTABLISHED);
++	stop();
++	start();
++	allow(&a);
++	pa = &a.dev->peers[a.peer];
++	CHECK(wireguardif_connect(&a.netif, a.peer, false) == ERR_OK);
++	pa->active = pa->send_handshake = false;
++	clock_ms += 91000;
++	wireguardif_periodic(&a.netif);
++	CHECK(a.sent == 1 && ERASED(pa->handshake));
++	stop();
++}
++
++static void test_base64_padding(void) {
++	uint8_t out[8];
++	size_t len = sizeof(out);
++	CHECK(wireguard_base64_decode("AAAA", out, &len) && len == 3);
++	len = sizeof(out);
++	CHECK(wireguard_base64_decode("AAA=", out, &len) && len == 2);
++	len = sizeof(out);
++	CHECK(wireguard_base64_decode("AA==", out, &len) && len == 1);
++	len = sizeof(out);
++	CHECK(!wireguard_base64_decode("A===", out, &len));
++	len = sizeof(out);
++	CHECK(!wireguard_base64_decode("====", out, &len));
++}
++
 +int main(void) {
 +	wireguardif_disable_socket_bind();
 +	test_sessions_both_ways();
@@ -13237,6 +13764,8 @@ index 0000000..5a6ed32
 +	test_previous_task_not_removed();
 +	test_flood_and_cookies();
 +	test_forged_responses();
++	test_old_keys_are_erased();
++	test_base64_padding();
 +	if (failures) {
 +		fprintf(stderr, "%d check(s) failed\n", failures);
 +		return 1;
@@ -13245,7 +13774,7 @@ index 0000000..5a6ed32
 +	return 0;
 +}
 diff --git a/test/host/test_wg_roaming.c b/test/host/test_wg_roaming.c
-index 979f61e..a3e64d0 100644
+index 979f61e..8fa68ed 100644
 --- a/test/host/test_wg_roaming.c
 +++ b/test/host/test_wg_roaming.c
 @@ -24,127 +24,7 @@
@@ -13463,6 +13992,47 @@ index 979f61e..a3e64d0 100644
 +	REQUIRE(wireguardif_connect(&device_side.netif, server_index_on_device, false) == ERR_OK);
  	REQUIRE(device_side.sent == 1 && device_side.wire[0] == MESSAGE_HANDSHAKE_INITIATION);
  	REQUIRE(ip_addr_cmp(&device_side.wire_ip, &SERVER_ADDR) && device_side.wire_port == SERVER_PORT);
+ 
+@@ -413,6 +276,32 @@ static void test_fresh_packet_still_roams(void) {
+ 	CHECK(device_endpoint_is(&SERVER_ADDR, SERVER_PORT));
+ }
+ 
++/* An IPv6 header that claims more than 64 KB with its own 40 bytes */
++static void test_ipv6_length_does_not_wrap(void) {
++	static const struct { uint16_t payload; bool ok; } cases[] = {
++		{0, true}, {8, true}, {9, false}, {65495, false}, {65496, false}, {65504, false}, {65535, false},
++	};
++	struct wireguard_allowed_ip *allowed = &server_on_device()->allowed_source_ips[1];
++	REQUIRE(!allowed->valid);
++	IP_ADDR6(&allowed->ip, PP_HTONL(0x20010db8), 0, 0, PP_HTONL(2));
++	IP_ADDR6(&allowed->mask, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff);
++	allowed->valid = true;
++	for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
++		uint8_t inner[48] = {0x60, 0, 0, 0, (uint8_t)(cases[i].payload >> 8), (uint8_t)cases[i].payload, 17, 64,
++		                     0x20, 0x01, 0x0d, 0xb8, [23] = 2, [24] = 0x20, 0x01, 0x0d, 0xb8, [39] = 1};
++		ip4_addr_t dst;
++		struct pbuf *q = pbuf_alloc(PBUF_RAW, sizeof(inner), PBUF_RAM);
++		memcpy(q->payload, inner, sizeof(inner));
++		IP4_ADDR(&dst, 100, 64, 0, 1);
++		REQUIRE(server_side.netif.output(&server_side.netif, q, &dst) == ERR_OK);
++		pbuf_free(q);
++		device_side.delivered = 0;
++		deliver(&device_side, server_side.wire, server_side.wire_len, &SERVER_ADDR, SERVER_PORT);
++		CHECK(device_side.delivered == cases[i].ok);
++	}
++	memset(allowed, 0, sizeof(*allowed));
++}
++
+ static void test_replayed_keepalive_changes_nothing(void) {
+ 	uint8_t packet[sizeof(server_side.wire)];
+ 	size_t len;
+@@ -479,6 +368,7 @@ int main(void) {
+ 	establish();
+ 	test_replayed_data_does_not_roam();
+ 	test_fresh_packet_still_roams();
++	test_ipv6_length_does_not_wrap();
+ 	test_replayed_keepalive_changes_nothing();
+ 	test_unauthenticated_packet_changes_nothing();
  
 diff --git a/test/host/wg_host.h b/test/host/wg_host.h
 new file mode 100644

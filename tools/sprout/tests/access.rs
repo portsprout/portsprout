@@ -233,8 +233,10 @@ fn states_say_what_is_known() {
     assert!(now.evidence().unwrap().contains("last answered 1 min ago"));
     let now = with(&|r| r.open = 9);
     assert!(now.summary().contains("admin console") && now.evidence().is_none());
-    let now = with(&|r| r.open = 8);
-    assert!(now.summary().contains("has not heard from the VPN"));
+    let now = with(&|r| (r.open, r.heard) = (8, 360));
+    assert!(now.summary().contains("not heard from the VPN for 6 min"));
+    let now = with(&|r| r.heard = u32::MAX);
+    assert!(now.summary().contains("after its start"));
     let now = with(&|r| r.open = 77);
     assert_eq!(now.state, State::Unknown);
     // A record of a later version is shown as it is: unknown. It can be replaced.

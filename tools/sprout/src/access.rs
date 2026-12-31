@@ -238,6 +238,8 @@ pub struct Access {
     rule: u8,
     /// The network that the board is on
     pub here: Option<Network>,
+    /// How long ago the board heard from the VPN
+    heard: Option<Duration>,
     /// How long ago the host answered through the board
     pub answered: Option<Duration>,
     pub connections: u16,
@@ -263,6 +265,7 @@ impl Access {
         let (len, rest) = rest.split_first_chunk::<2>()?;
         let record = rest.get(..u16::from_be_bytes(*len).into())?;
         let number = |b: &[u8]| Some(u32::from_be_bytes(*b.first_chunk()?));
+        let ago = |s: u32| (s != u32::MAX).then(|| Duration::from_secs(s.into()));
         let network = Network {
             name: head[5..37].get(..head[4].into())?.to_vec(),
             router: *head[37..].first_chunk()?,
@@ -273,9 +276,8 @@ impl Access {
             state: State::read(head[2]),
             rule: head[3],
             here: (!network.name.is_empty()).then_some(network),
-            answered: number(&head[47..])
-                .filter(|s| *s != u32::MAX)
-                .map(|s| Duration::from_secs(s.into())),
+            heard: number(&head[43..]).and_then(ago),
+            answered: number(&head[47..]).and_then(ago),
             connections: u16::from_be_bytes([head[51], head[52]]),
             counters: counters
                 .as_chunks()
@@ -320,9 +322,13 @@ impl Access {
             State::Unsuitable => format!("Closed. {}", rule(self.rule)),
             State::Unsupported => UNSUPPORTED.into(),
             State::NeedsRestart => "Closed until the board has restarted.".into(),
-            State::ControlSilent => {
-                "Closed. The board has not heard from the VPN for some minutes.".into()
-            }
+            State::ControlSilent => match self.heard {
+                Some(t) => format!(
+                    "Closed. The board has not heard from the VPN for {}.",
+                    crate::fleet::span(t)
+                ),
+                None => "Closed until the VPN has answered the board after its start.".into(),
+            },
             State::NeedsApproval => {
                 "Waiting for approval. Approve the route of the board in the admin console of the VPN."
                     .into()

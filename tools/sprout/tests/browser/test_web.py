@@ -136,9 +136,9 @@ class Web(unittest.TestCase):
         values = "[...document.querySelectorAll('.field input')].map((i) => i.value)"
         page.fill("name", "example-wifi")
         page.fill("passphrase", "not a secret")
-        page.press("Who may manage it without the cable")
+        page.press("Advanced")
         page.fill("managers", "x")
-        page.press("Who may manage it without the cable")
+        page.press("Advanced")
         self.assertFalse(page.run(section))
         page.press("Continue")
         self.refresh(page)
@@ -149,7 +149,7 @@ class Web(unittest.TestCase):
 
         # The person goes on, and closes the section again.
         page.run("document.querySelector('[name=passphrase]').focus()")
-        page.press("Who may manage it without the cable")
+        page.press("Advanced")
         page.run("document.querySelector('[name=passphrase]').focus()")
         self.refresh(page)
         self.assertEqual(page.focus, "passphrase")
@@ -161,6 +161,22 @@ class Web(unittest.TestCase):
         self.refresh(page)
         self.assertEqual(page.focus, "name")
         self.assertEqual(page.run(values), ["", "not a secret", "x"])
+
+    def test_a_program_is_replaced_only_with_the_button(self):
+        page = self.open_wifi("other")
+        page.fill("name", "example-wifi")
+        page.fill("passphrase", "not a secret")
+        page.press("Continue")
+        page.wait("Save a backup first?")
+        page.press("Continue without one")
+        page.wait("Replace what is on the board?")
+        self.assertIn("There is no backup, so you cannot undo it.", page.text)
+        page.fill("label", "Living room")
+        page.enter()
+        self.refresh(page)
+        page.wait("Replace what is on the board?", 0.5)
+        page.press("Replace and install")
+        page.wait("Installing Portsprout.")
 
     def test_only_an_answer_of_the_board_means_connected(self):
         page = self.open_wifi("blank", "silent")

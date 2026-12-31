@@ -8,17 +8,22 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPOSITORY = HERE.parent.parent
+TARGET = "wasm32-unknown-unknown"
+MARK = "    <!-- drawing -->\n"
 ESPTOOL_SHA256 = "c2e3f3797d9f4f7b070d089ed7f9b07fa0caf87ab50cf284ea9aeeac40efca3d"
 FONTS = {
     "SpaceGrotesk_400Regular.ttf": "sans.ttf",
     "SpaceGrotesk_700Bold.ttf": "sans-bold.ttf",
     "DMMono_400Regular.ttf": "mono.ttf",
 }
+# Layout, drawing and style are those of the page of sprout.
+SHARED = REPOSITORY / "tools" / "sprout" / "web"
 DESIGN = ["logo.svg", "logo-inverse.svg", "mark.svg", "OFL-SpaceGrotesk.txt", "OFL-DMMono.txt"]
 
 
@@ -48,9 +53,34 @@ def rules():
     flags = [f"--remap-path-prefix={old}={new}" for old, new in folders.items()]
     environment = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": "\x1f".join(flags)}
     environment.pop("RUSTFLAGS", None)
-    target = "wasm32-unknown-unknown"
-    cargo("build", "--locked", "--release", "--lib", "--target", target, env=environment)
-    return (target_folder() / target / "release" / "installer_rules.wasm").read_bytes()
+    cargo("build", "--locked", "--release", "--lib", "--target", TARGET, env=environment)
+    return (target_folder() / TARGET / "release" / "installer_rules.wasm").read_bytes()
+
+
+def packages():
+    """The licenses of the packages in the rules."""
+    answer = cargo("metadata", "--format-version=1", "--locked", "--filter-platform", TARGET,
+                   capture_output=True, text=True)
+    for package in json.loads(answer.stdout)["packages"]:
+        if package["source"]:
+            text = pathlib.Path(package["manifest_path"]).with_name("LICENSE-MIT")
+            yield f"licenses/rules/{package['name']}.txt", text.read_bytes()
+
+
+def shared():
+    """Files from the page of sprout, which stands at the root of its server. This one can
+    stand in a folder."""
+    page = (HERE / "page" / "index.html").read_text()
+    drawing = re.search(r' *<div id="scene".*(?=  </body>)', (SHARED / "index.html").read_text(),
+                        re.DOTALL)
+    if not drawing or page.count(MARK) != 1:
+        sys.exit("error: the drawing is not in the page of sprout, or has no place in this one")
+    return {
+        "index.html": page.replace(MARK, drawing[0]).encode(),
+        "style.css": (SHARED / "style.css").read_bytes().replace(b'url("/', b'url("'),
+        "view.js": (SHARED / "view.js").read_bytes(),
+        "way.js": (SHARED / "way.js").read_bytes(),
+    }
 
 
 def image(folder):
@@ -74,6 +104,7 @@ def main():
     if site.exists() and any(site.iterdir()):
         sys.exit(f"error: {site} is not empty")
     files = {p.name: p.read_bytes() for p in (HERE / "page").iterdir()}
+    files.update(shared())
 
     policy = next(line.split(": ", 1)[1] for line in files["_headers"].decode().splitlines()
                   if "Content-Security-Policy" in line)
@@ -92,6 +123,7 @@ def main():
         files[short] = (REPOSITORY / "design" / name).read_bytes()
     files["licenses/portsprout.txt"] = (REPOSITORY / "LICENSE").read_bytes()
     files["rules.wasm"] = rules()
+    files.update(packages())
 
     manifest = []
     for build in builds:

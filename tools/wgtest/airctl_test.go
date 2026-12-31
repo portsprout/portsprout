@@ -49,7 +49,7 @@ func base64Key(k key) string { return base64.StdEncoding.EncodeToString(k[:]) }
 func TestBoardAirctl(t *testing.T) {
 	airctl := environment(t, "WGTEST_AIRCTL")
 	b := newBoard(t)
-	emulator := qemu(b.flash, "pty")
+	emulator := qemu(b.flash, "pty", testLAN)
 	out, err := emulator.StdoutPipe()
 	check(t, err)
 	check(t, emulator.Start())
@@ -157,7 +157,7 @@ func TestBoardAirctl(t *testing.T) {
 	// The system timer of QEMU continues over a restart by software. airctl waits
 	// for a short uptime, so the board also loses its power.
 	stop()
-	emulator = qemu(b.flash, "null")
+	emulator = qemu(b.flash, "null", testLAN)
 	check(t, emulator.Start())
 	select {
 	case r := <-updated:

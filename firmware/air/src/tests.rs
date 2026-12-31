@@ -99,6 +99,7 @@ fn usb_buffers_hold_the_largest_frame() {
     let frame = |body: u32| 2 * body + 3;
     let (rx, tx) = usb_buffers(true);
     assert!(rx > frame(1 + 32 + 63) && tx > frame(256)); // credentials, login link
+    assert!(rx > frame(route::MAX_LEN as u32) && tx > frame(route::MAX_ANSWER as u32));
     let (rx, tx) = usb_buffers(false);
     assert!(rx > frame(1500) && tx > frame(1500));
 }

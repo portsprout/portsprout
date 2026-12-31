@@ -86,8 +86,13 @@ size_t air_ts_network(uint32_t address[3], uint8_t router[6], char name[32]) {
 }
 
 // The router, which exists once the service has started
-void air_ts_lock(void) { xSemaphoreTake(lock, portMAX_DELAY); }
-void air_ts_unlock(void) { xSemaphoreGive(lock); }
+// Before the start only the main task is here.
+void air_ts_lock(void) {
+    if (lock) xSemaphoreTake(lock, portMAX_DELAY);
+}
+void air_ts_unlock(void) {
+    if (lock) xSemaphoreGive(lock);
+}
 uint32_t air_ts_route_host(void) { return ml ? ml_router_target() : 0; }
 void air_ts_route_allow(const ml_router_port_t *ports, int n, const uint8_t gateway[6]) {
     if (ml) ml_router_allow(ports, n, gateway);

@@ -171,6 +171,9 @@ The answer, with big-endian numbers:
 | then | 2 | Length of the record |
 | then | 4 to 210 | The record, or only its generation if it is empty or unreadable |
 
+Over USB, frame `l` has the body of the request and frame `L` the answer. They work at any
+time, so that a route can also be turned off without a network.
+
 Later versions can have more counters, and more fields after the record. A client uses the
 three lengths and skips what it does not know.
 

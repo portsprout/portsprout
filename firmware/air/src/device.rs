@@ -1,7 +1,7 @@
 use super::managers::{self, Managers};
 use super::networks::{self, Networks};
 use super::serve::{Client, serve};
-use super::{change, kind, parse_wifi, service, slip, usb_buffers, wipe};
+use super::{change, kind, parse_wifi, route, service, slip, usb_buffers, wipe};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
 unsafe extern "C" {
@@ -50,10 +50,25 @@ const NEEDS_LOGIN: c_int = 8;
 const CONNECTED: c_int = 4;
 pub const PORT: u16 = 7777;
 
+// The main task has little stack. The buffer is only there while a frame is sent.
+#[inline(never)]
 fn frame(kind: u8, body: &[u8]) {
-    let mut out = [0; 560];
+    const { assert!(route::MAX_ANSWER > 256) }; // the longest login link
+    let mut out = [0; 2 * route::MAX_ANSWER + 3];
     if let Some(n) = slip::encode(kind, body, &mut out) {
         unsafe { air_usb_write(out.as_ptr(), n, 100) };
+    }
+}
+
+/// Whoever has the board in hand can also replace its program, so this is not restricted.
+#[inline(never)]
+fn route_over_usb(request: &[u8]) {
+    let mut out = [0; route::MAX_ANSWER];
+    let n = service::route(request, !unsafe { air_unconfirmed() }, &mut out);
+    frame(kind::ROUTE_ANSWER, &out[..n]);
+    if route::restarts(&out) {
+        unsafe { air_sleep(1000) }; // for the answer to leave
+        unsafe { air_restart() }
     }
 }
 
@@ -221,6 +236,7 @@ extern "C" fn air_main() -> ! {
                         join(body, save)
                     };
                 }
+                kind::ROUTE if body.len() <= route::MAX_LEN => route_over_usb(body),
                 kind::FORGET => {
                     service::forget();
                     unsafe { air_forget() }

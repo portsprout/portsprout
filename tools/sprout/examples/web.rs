@@ -13,6 +13,8 @@ mod network;
 
 use std::time::Duration;
 
+use sprout::flash::Program;
+use sprout::remote;
 use sprout::store::{self, Store};
 
 fn main() {
@@ -42,6 +44,13 @@ fn main() {
     note("Garage", -74, [0x01, 0x23, 0x45, 0x67]);
     note("Office", -61, [0x01, 0x23, 0x45, 0x67]);
     let usb = board::example(&args);
+    // The board on USB says that this is its address.
+    usb.behaviour.lock().unwrap().address = Some([127, 0, 0, 1]);
+    let air = network::Board {
+        build: new,
+        ..network::Board::new()
+    };
+    let air = air.play_at(remote::PORT);
     let program = std::env::current_exe().unwrap();
     println!(
         "cd {0} && XDG_CONFIG_HOME={0} {1}/sprout web --port {2} --no-reset",
@@ -50,6 +59,10 @@ fn main() {
         usb.path
     );
     loop {
-        std::thread::park();
+        std::thread::sleep(Duration::from_millis(500));
+        let program = board::examined(&usb.flash.lock().unwrap()).program;
+        if let (Program::Portsprout { service, .. }, Some((_, air))) = (program, &air) {
+            air.lock().unwrap().project = service.project;
+        }
     }
 }

@@ -6,6 +6,7 @@ pub mod flash;
 pub mod fleet;
 pub mod json;
 pub mod link;
+pub mod page;
 pub mod remote;
 pub mod secret;
 pub mod service;

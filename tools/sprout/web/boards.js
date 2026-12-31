@@ -1,4 +1,5 @@
 // The boards that this computer knows. Every page is a description that view.js draws.
+import { INTRO, setupPage } from './setup.js';
 import { el, sign } from './view.js';
 
 export const pathOf = (board, page = '') => `/board/${encodeURIComponent(board.address)}${page}`;
@@ -32,31 +33,22 @@ function row(board) {
     state, sign('next', '').firstChild));
 }
 
-function list({ boards, notice, busy }) {
+function list({ boards, notice, busy, setup }) {
   const ready = boards.filter((b) => b.ready).length;
-  const actions = [];
-  if (ready > 1 && !busy) {
-    actions.push({ label: `Update ${ready} boards`, kind: 'main', go: '/update' });
-  }
-  actions.push({ label: 'Add a board', go: '/add' });
-  const body = [{ kind: 'node', node: el('ul.boards', null, boards.map(row)) }];
-  if (notice) body.unshift({ kind: 'message', text: notice });
+  const start = { label: setup ? 'Continue the setup' : 'Set up a board', go: '/setup' };
+  const add = { label: 'Add a board that runs', go: '/add' };
+  const message = notice ? [{ kind: 'message', text: notice }] : [];
   if (!boards.length) {
-    return {
-      key: 'none',
-      title: 'No boards yet.',
-      text: 'A board that you set up over USB appears here by itself. You can also add one that already runs.',
-      body: body.slice(0, -1),
-      actions: [{ label: 'Add a board', kind: 'main', go: '/add' }],
-      way: 'plug tall|A USB-C plug next to an ESP32-C3 board',
-    };
+    const actions = setup ? [{ ...start, kind: 'main' }] : INTRO.actions;
+    return { ...INTRO, key: 'none', body: message, actions: [...actions, add] };
   }
+  const update = { label: `Update ${ready} boards`, kind: 'main', go: '/update' };
   return {
     key: 'list',
     title: 'Your boards.',
     text: ready ? `An update is ready for ${plural(ready, 'one board', 'boards')}.` : undefined,
-    body,
-    actions,
+    body: [...message, { kind: 'node', node: el('ul.boards', null, boards.map(row)) }],
+    actions: [...(ready > 1 && !busy ? [update] : []), start, add],
     way: '',
     wide: true,
   };
@@ -190,6 +182,7 @@ function add() {
 export function pageFor(path, state) {
   const [, place, address, page] = path.split('/');
   const ready = state.boards.filter((b) => b.ready).length;
+  if (place === 'setup') return setupPage(state);
   if (place === 'add') return add();
   if (place === 'update' && ready && !state.busy) return updateAll(ready);
   const board = place === 'board'

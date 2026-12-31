@@ -1,5 +1,5 @@
-//! The page in the browser. This computer serves it to itself: the list of boards and
-//! their updates.
+//! The page in the browser. This computer serves it to itself: the list of boards,
+//! their updates and the guide through an installation.
 mod http;
 
 use std::fs::{self, File};
@@ -8,7 +8,7 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,8 @@ use sprout::fleet::{Card, Effect, Fleet, Mark, News, span};
 use sprout::json::{Fields, Json};
 use sprout::store::{self, Store};
 
-use crate::devices;
+use crate::guide::Guide;
+use crate::{Options, devices};
 
 /// Without a page that asks, the boards are not asked either.
 const VISITED: Duration = Duration::from_secs(60);
@@ -36,12 +37,13 @@ macro_rules! design {
         include_bytes!(concat!("../../../design/", $name))
     };
 }
-const FILES: [(&str, &str, &[u8]); 15] = [
+const FILES: [(&str, &str, &[u8]); 16] = [
     ("/", HTML, include_bytes!("../web/index.html")),
     ("/style.css", CSS, include_bytes!("../web/style.css")),
     ("/app.js", SCRIPT, include_bytes!("../web/app.js")),
     ("/api.js", SCRIPT, include_bytes!("../web/api.js")),
     ("/boards.js", SCRIPT, include_bytes!("../web/boards.js")),
+    ("/setup.js", SCRIPT, include_bytes!("../web/setup.js")),
     ("/view.js", SCRIPT, include_bytes!("../web/view.js")),
     ("/way.js", SCRIPT, include_bytes!("../web/way.js")),
     ("/mark.svg", SVG, design!("mark.svg")),
@@ -65,10 +67,19 @@ struct State {
     news: Receiver<News>,
     clock: Instant,
     visited: Instant,
+    options: Options,
+    starts: Vec<PathBuf>,
+    guide: Option<Guide>,
+    /// The last guide still has the port open.
+    leaving: bool,
 }
 
-/// `browser`: whether to open the page.
-pub fn run(store: &Store, starts: &[PathBuf], browser: bool, ended: &AtomicBool) -> io::Result<()> {
+pub fn run(
+    options: Options,
+    store: &Store,
+    starts: &[PathBuf],
+    ended: &AtomicBool,
+) -> io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let guard = Guard {
         host: listener.local_addr()?.to_string(),
@@ -77,7 +88,7 @@ pub fn run(store: &Store, starts: &[PathBuf], browser: bool, ended: &AtomicBool)
     let entry = Entry::new(&format!("http://{}/#{}", guard.host, guard.key))?;
     let path = entry.0.display();
     println!("Portsprout runs until you press Control-C.");
-    if browser && crate::browse(&entry.0).is_ok() {
+    if !options.no_browser && crate::browse(&entry.0).is_ok() {
         println!("If no page appears, open this file in a browser:\n{path}");
     } else {
         println!("Open this file in a browser:\n{path}");
@@ -92,6 +103,10 @@ pub fn run(store: &Store, starts: &[PathBuf], browser: bool, ended: &AtomicBool)
         news,
         clock: Instant::now(),
         visited: Instant::now(),
+        options,
+        starts: starts.to_vec(),
+        guide: None,
+        leaving: false,
     };
     state.carry_out(effects);
     let state = Arc::new(Mutex::new(state));
@@ -99,15 +114,29 @@ pub fn run(store: &Store, starts: &[PathBuf], browser: bool, ended: &AtomicBool)
         let state = state.clone();
         move || http::serve(&listener, guard, move |r| answer(&state, r))
     });
-    while !ended.load(Ordering::Relaxed) {
-        let mut state = state
-            .lock()
-            .map_err(|_| io::Error::other("the part that answers the page failed"))?;
-        state.turn()?;
+    let result = loop {
+        let Ok(mut state) = state.lock() else {
+            break Err(io::Error::other("the part that answers the page failed"));
+        };
+        if ended.load(Ordering::Relaxed) {
+            break Ok(());
+        }
+        if let Err(e) = state.turn() {
+            break Err(e);
+        }
         drop(state);
         thread::sleep(Duration::from_millis(50));
+    };
+    // The board gets its program back, whatever has happened here.
+    let lock = || state.lock().unwrap_or_else(PoisonError::into_inner);
+    let guide = lock().guide.take();
+    if let Some(guide) = guide {
+        guide.end();
     }
-    Ok(())
+    while lock().leaving {
+        thread::sleep(Duration::from_millis(20));
+    }
+    result
 }
 
 /// Bytes from the system as hexadecimal digits
@@ -181,9 +210,30 @@ fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<(), String
         let missing = || format!("The field {name} is missing.");
         fields.text(name).ok_or_else(missing)
     };
+    if action == "leave" {
+        return leave(state);
+    }
     let mut state = state.lock().unwrap();
+    let state = &mut *state;
     let fleet = &mut state.fleet;
     let effects = match action {
+        "setup" => {
+            if state.leaving {
+                return Err("The last setup has not ended yet. Try again.".into());
+            }
+            if state.guide.is_none() {
+                let port = state.options.port.clone();
+                let guide = Guide::start(port, state.options.no_reset, &state.starts);
+                state.guide = Some(guide);
+            }
+            return Ok(());
+        }
+        "answer" => {
+            let guide = state.guide.as_mut().ok_or("The setup has ended.")?;
+            let effects = guide.app.answer(field("page")?, field("answer")?, fields);
+            guide.carry_out(effects);
+            return Ok(());
+        }
         "add" => match field("name")?.trim() {
             "" => return Err("Enter an address or a name.".into()),
             name => {
@@ -213,9 +263,32 @@ fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<(), String
     Ok(())
 }
 
+/// Ends the guide. The answer comes when the port is free again.
+fn leave(state: &Mutex<State>) -> Result<(), String> {
+    let mut locked = state.lock().unwrap();
+    if locked.guide.as_ref().is_some_and(|g| g.app.is_busy()) {
+        return Err("Wait until the board has everything, or stop first.".into());
+    }
+    if let Some(guide) = locked.guide.take() {
+        locked.leaving = true;
+        drop(locked);
+        guide.end();
+        state.lock().unwrap().leaving = false;
+    }
+    Ok(())
+}
+
 impl State {
     fn turn(&mut self) -> io::Result<()> {
         let mut effects = devices::receive(&self.news, &mut self.fleet, &self.store)?;
+        if let Some(guide) = &mut self.guide {
+            let before = guide.noted.clone();
+            guide.turn(&self.store)?;
+            if guide.noted != before {
+                self.fleet.stored(self.store.list()?);
+                effects.extend(guide.noted.clone().map(Effect::Ask));
+            }
+        }
         if self.visited.elapsed() < VISITED {
             effects.extend(self.fleet.tick(self.clock.elapsed()));
         }
@@ -227,7 +300,24 @@ impl State {
         devices::carry_out(effects, &mut self.fleet, &self.store, &self.sender);
     }
 
+    /// Whether this computer reaches the board that the guide has set up.
+    fn reached(&self) -> Option<bool> {
+        let address = self.guide.as_ref()?.noted.as_ref()?;
+        let card = self.fleet.cards().find(|c| c.device.address == *address)?;
+        match card.line.sign {
+            Mark::Quiet => None,
+            Mark::Of(Sign::Failed) => Some(false),
+            _ => Some(true),
+        }
+    }
+
     fn json(&self) -> Json {
+        let setup = self.guide.as_ref().map(|guide| {
+            Json::Object(vec![
+                ("page", guide.app.page(self.reached()).into()),
+                ("busy", guide.app.is_busy().into()),
+            ])
+        });
         Json::Object(vec![
             (
                 "boards",
@@ -235,6 +325,7 @@ impl State {
             ),
             ("notice", self.fleet.notice().into()),
             ("busy", self.fleet.busy().into()),
+            ("setup", setup.into()),
         ])
     }
 }

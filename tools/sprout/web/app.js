@@ -1,14 +1,16 @@
 // Asks sprout for the state, shows the page for it and sends what a person decides.
 import { call, forgetKey, hasKey, Locked, takeKey } from './api.js';
 import { pageFor } from './boards.js';
-import { morph, render } from './view.js';
+import { corner, morph, render } from './view.js';
 import { show } from './way.js';
 
+const LONGEST_TEXT = 64 * 1024;
 const main = document.querySelector('main');
 let state = null;
 let shown = null;
 let problem = '';
 let pending = false;
+let copied = false;
 let failures = 0;
 
 const LOCKED = {
@@ -41,9 +43,13 @@ function page() {
 function draw() {
   const now = page();
   if (!now) return;
-  if (now.key !== shown) problem = '';
+  if (now.key !== shown) {
+    problem = '';
+    copied = false;
+  }
   const body = [...(now.body ?? [])];
   if (problem) body.push({ kind: 'problem', text: problem });
+  if (copied) body.push({ kind: 'status', text: 'Copied.' });
   const made = render({ ...now, body }, press, pending);
   if (now.key === shown) {
     morph(main.firstElementChild, made);
@@ -53,8 +59,30 @@ function draw() {
     main.querySelector('h1').focus({ preventScroll: true });
     shown = now.key;
   }
+  morph(document.getElementById('corner'), corner(now, press, pending));
   document.title = `${now.title.replace(/\.$/, '')} – Portsprout`;
   show(now.way);
+}
+
+function chooseFile() {
+  const input = document.createElement('input');
+  input.type = 'file';
+  return new Promise((resolve) => {
+    input.onchange = () => resolve(input.files[0]);
+    input.oncancel = () => resolve();
+    input.click();
+  });
+}
+
+async function copy(text) {
+  problem = '';
+  try {
+    await navigator.clipboard.writeText(text);
+    copied = true;
+  } catch {
+    problem = 'The browser did not copy it. Select the text instead.';
+  }
+  draw();
 }
 
 async function press(action) {
@@ -63,11 +91,25 @@ async function press(action) {
     location.hash = action.go;
     return;
   }
+  if (action.copy) {
+    await copy(action.copy);
+    return;
+  }
   const fields = { ...action.with };
   for (const input of main.querySelectorAll('input')) {
     if (input.type !== 'radio' || input.checked) fields[input.name] = input.value;
   }
   problem = '';
+  if (action.file) {
+    const file = await chooseFile();
+    if (!file) return;
+    if (file.size > LONGEST_TEXT) {
+      problem = 'This file is too long for a tunnel.';
+      draw();
+      return;
+    }
+    fields.file = await file.text();
+  }
   if (action.unlock) {
     if (!takeKey(fields.key)) problem = 'This is not the address from the file.';
     draw();
@@ -111,7 +153,7 @@ async function refresh() {
 
 async function watch() {
   await refresh();
-  setTimeout(watch, state?.busy ? 300 : 1000);
+  setTimeout(watch, state?.busy || state?.setup ? 300 : 1000);
 }
 
 document.addEventListener('click', (e) => {

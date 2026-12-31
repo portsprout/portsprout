@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use board::{Behaviour, SimulatedBoard};
 use network::Board;
 use sprout::store::{self, Store};
 
@@ -41,6 +42,7 @@ impl Web {
             });
             change.unwrap();
         }
+        let alone = board::SPAWN.lock().unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_sprout"))
             .args(["web", "--no-browser"])
             .args(options)
@@ -49,6 +51,7 @@ impl Web {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
+        drop(alone);
         let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let entry = lines.nth(2).unwrap().unwrap();
         let text = fs::read_to_string(&entry).unwrap();
@@ -97,6 +100,12 @@ impl Web {
         let (status, _, body) = self.send(&self.head("GET /api/state", 0, ("", "")));
         assert_eq!(status, 200);
         String::from_utf8(body).unwrap()
+    }
+
+    /// Answers a page of the guide.
+    fn say(&self, page: &str, answer: &str, more: &str) -> u16 {
+        let body = format!(r#"{{"page":"{page}","answer":"{answer}"{more}}}"#);
+        self.post("answer", &body).0
     }
 
     fn until(&self, text: &str) -> String {
@@ -156,11 +165,22 @@ fn the_page_needs_no_other_host_and_holds_no_key() {
     let page = String::from_utf8(page).unwrap();
     assert!(!page.contains(" style=") && !page.contains("<style") && !page.contains(" on"));
     let mut found = 0;
-    for name in ["/app.js", "/api.js", "/view.js", "/way.js", "/boards.js"] {
+    for name in [
+        "/app.js",
+        "/api.js",
+        "/view.js",
+        "/way.js",
+        "/boards.js",
+        "/setup.js",
+    ] {
         let (status, _, script) = get(name);
         let script = String::from_utf8(script).unwrap();
         assert_eq!(status, 200, "{name}");
-        assert!(!script.contains("innerHTML") && !script.contains("https://"));
+        assert!(!script.contains("innerHTML"));
+        // The name of a format, and a check of links
+        let known = ["'http://www.w3.org/2000/svg'", "startsWith('https://')"];
+        let others = known.iter().fold(script.clone(), |s, k| s.replace(k, ""));
+        assert!(!others.contains("://"), "{name}");
         found += script.matches("fetch(").count();
     }
     // One module talks to the server.
@@ -350,9 +370,148 @@ fn a_failed_update_ends_the_series() {
     assert!(web.state().contains(r#""busy":true"#));
     let forget = format!(r#"{{"address":"{a}"}}"#);
     assert_eq!(web.post("forget", &forget).0, 400);
-    let state = web.until("Update failed");
-    assert!(state.contains("B: The transfer stopped after"));
+    let state = web.until("B: The transfer stopped after");
     assert!(state.contains("The other boards were not updated."));
     assert_eq!(first.lock().unwrap().image.len(), board::IMAGE);
     assert!(third.lock().unwrap().image.is_empty());
+}
+
+/// A board on USB, and a page that has started the guide with it.
+fn guide(flash: Vec<u8>, behaviour: Behaviour) -> (SimulatedBoard, Web) {
+    let address = Some([127, 0, 0, 1]);
+    let board = SimulatedBoard::start(
+        flash,
+        Behaviour {
+            address,
+            ..behaviour
+        },
+    );
+    let web = Web::start(&[], &["--port", &board.path, "--no-reset"]);
+    assert!(web.state().contains(r#""setup":null"#));
+    assert_eq!(web.say("search", "next", ""), 400);
+    assert_eq!(web.post("setup", "{}").0, 200);
+    web.until("How would you like to connect?");
+    (board, web)
+}
+
+const WIFI: &str = r#","name":"example-wifi","passphrase":"not a secret","managers":"""#;
+
+#[test]
+fn a_new_board_is_set_up() {
+    let behaviour = Behaviour {
+        login: Duration::from_secs(1),
+        ..Behaviour::default()
+    };
+    let (board, web) = guide(board::blank_flash(), behaviour);
+    // An answer to another page and a choice that does not exist change nothing.
+    web.say("review", "next", "");
+    web.say("firmware", "next", r#","at":"3""#);
+    web.say("firmware", "next", r#","at":"x""#);
+    assert!(web.state().contains(r#""id":"firmware""#));
+    web.say("firmware", "next", r#","at":"0""#);
+
+    let long = "x".repeat(64);
+    for (fields, error) in [
+        (r#","name":"","passphrase":"example-1""#, "Enter the name"),
+        (
+            r#","name":"example-wifi","passphrase":"short-1""#,
+            "at least 8",
+        ),
+        (r#","passphrase":"example-1","managers":"x""#, "up to four"),
+        (r#","managers":"198.51.100.1""#, "not a tailnet address"),
+        (&format!(r#","passphrase":"{long}""#), "too long"),
+    ] {
+        assert_eq!(web.say("wifi", "next", fields), 200);
+        let state = web.state();
+        assert!(state.contains(error), "{error}: {state}");
+        assert!(!state.contains("example-1") && !state.contains("short-1"));
+    }
+    // An empty password keeps the last one, which is a wrong one here.
+    let fields = r#","passphrase":"example-1","managers":"x""#;
+    web.say("wifi", "next", fields);
+    assert!(web.state().contains("Entered already"));
+    web.say("wifi", "next", r#","passphrase":"","managers":"""#);
+    assert!(web.state().contains("Ready to install."));
+    web.say("review", "next", "");
+    web.until("The board cannot join example-wifi.");
+    web.say("refused", "retry", r#","passphrase":"not a secret""#);
+    let state = web.until("Sign in to Tailscale.");
+    assert!(state.contains(r#""link":"https://login.example.com/a/1f2e3d4c5b6a""#));
+    let state = web.until("You’re connected.");
+    assert!(state.contains(r#""address":"127.0.0.1","name":"Portsprout Air""#));
+    assert!(!state.contains("example-1") && !state.contains("not a secret"));
+    let flash = board.flash.lock().unwrap();
+    assert!(
+        flash[board::NVS..]
+            .windows(12)
+            .any(|w| w == b"not a secret")
+    );
+    drop(flash);
+
+    // The port is free afterwards, and the board keeps its network.
+    assert_eq!(web.post("leave", "{}").0, 200);
+    assert!(web.state().contains(r#""setup":null"#));
+    web.post("setup", "{}");
+    web.until("How would you like to connect?");
+    web.say("firmware", "next", r#","at":"0""#);
+    assert!(web.state().contains("Stays on example-wifi."));
+}
+
+#[test]
+fn a_board_changes_to_wireguard_after_a_backup() {
+    let mut flash = board::installed_flash(0, [1; 4]);
+    board::put(&mut flash, board::NVS, &board::tailscale_settings());
+    let (_board, web) = guide(flash.clone(), Behaviour::default());
+    web.say("firmware", "next", r#","at":"1""#);
+    assert!(web.state().contains("Change to WireGuard?"));
+    web.say("other service", "back", "");
+    web.say("firmware", "next", r#","at":"1""#);
+    web.say("other service", "change", "");
+
+    let file = board::tunnel_file().replace('\n', "\\n");
+    let wrong = file.replace("[Peer]", "PrivateKey = example-1\\n[Peer]");
+    web.say("tunnel", "next", &format!(r#","file":"{wrong}""#));
+    let state = web.state();
+    assert!(state.contains("Remove PrivateKey") && !state.contains("example-1"));
+    web.say("tunnel", "next", &format!(r#","file":"{file}""#));
+    web.say("wifi", "next", WIFI);
+
+    web.say("backup", "save", "");
+    let copy = web.folder.join("backup.bin");
+    let path = format!(r#","path":"{}""#, copy.display());
+    web.say("backup file", "next", &path);
+    let state = web.until("Ready to install.");
+    assert!(state.contains("198.51.100.2 to vpn.example.com"));
+    assert!(fs::read(&copy).unwrap() == flash);
+    web.say("review", "next", "");
+    let state = web.until("Connect your WireGuard server.");
+    assert!(state.contains(r"[Peer]\u000aPublicKey = "));
+    assert!(state.contains(r"\u000aAllowedIPs = 198.51.100.2/32"));
+    let shared = sprout::wireguard::base64(&board::PRESHARED);
+    assert!(!web.until("You’re connected.").contains(&shared));
+}
+
+#[test]
+fn a_board_that_is_written_is_not_left_alone() {
+    let behaviour = Behaviour {
+        block: Duration::from_millis(100),
+        dies_after: Some(5),
+        ..Behaviour::default()
+    };
+    let (_board, web) = guide(board::blank_flash(), behaviour);
+    web.say("firmware", "next", r#","at":"0""#);
+    web.say("wifi", "next", WIFI);
+    web.say("review", "next", "");
+    web.until("Installing Portsprout.");
+    assert_eq!(web.post("leave", "{}").0, 400);
+    web.until("The board stopped answering");
+    web.say("trouble", "next", "");
+    web.until("Installing Portsprout.");
+    web.say("writing", "back", "");
+    assert!(web.state().contains("Stop the installation?"));
+    web.say("stop", "stop", "");
+    web.until("Writing stopped");
+    web.say("trouble", "next", "");
+    web.until("Installing Portsprout.");
+    // The program ends in the middle of this, see `Web::drop`.
 }

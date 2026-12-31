@@ -36,15 +36,18 @@ header {
   min-height: 72px; padding: 28px var(--pad) 0;
 }
 header img { display: block; height: 30px; width: auto }
-#corner { display: flex; gap: 20px; align-items: center; font-size: 16px; color: var(--muted) }
+#corner { display: flex; gap: 20px; align-items: center; font-size: 16px; color: var(--muted);
+  white-space: nowrap }
 main { flex: 1 0 auto; padding: clamp(28px, 6vh, 60px) var(--pad) 28px }
 main > div { max-width: 640px; animation: show .3s ease-out }
 main > div.wide { max-width: 860px }
 
 h1 {
   margin: 0; font-size: 48px; line-height: 52px; font-weight: 700; letter-spacing: -.035em;
-  text-wrap: balance; overflow-wrap: anywhere; outline: none;
+  text-wrap: balance; overflow-wrap: anywhere;
 }
+/* It has the focus after each step for those who listen to the page. */
+h1:focus-visible { outline: none }
 h2 { margin: 36px 0 8px; font-size: 22px; line-height: 30px }
 .lead { margin: 16px 0 0; font-size: 20px; line-height: 30px; text-wrap: pretty }
 p { margin: 0 }
@@ -89,7 +92,7 @@ dl > div {
   display: flex; flex-wrap: wrap; gap: 2px 20px; padding: 10px 0;
   border-bottom: 1px solid var(--line); line-height: 26px;
 }
-dt { flex: 0 0 152px; font-size: 17px; color: var(--muted) }
+dt { flex: 0 0 176px; font-size: 17px; color: var(--muted) }
 dd { margin: 0; flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere }
 code, pre { font-family: var(--mono); font-size: .9em }
 pre {
@@ -239,6 +242,10 @@ nav a[aria-current] { border-color: var(--signal); font-weight: 700 }
 @media (max-width: 640px) {
   #scene, #scene.tall { height: 180px } #scene.low { height: 120px }
   #scene.plug svg, #scene.cable svg { width: 230%; margin-left: -130% }
+  header { gap: 12px }
+  header img { height: 26px }
+  #corner { gap: 12px; font-size: 15px }
+  #corner .plain { font-size: 15px }
   h1 { font-size: 36px; line-height: 40px }
   .lead { font-size: 18px; line-height: 27px }
   .actions .button { width: 100% }

@@ -1,5 +1,7 @@
 //! The questions, what follows from the answers, and the sentences. It knows
 //! neither the terminal nor the device.
+mod page;
+
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -747,9 +749,10 @@ impl App {
         }
     }
 
-    fn step(&mut self, by: isize) -> Vec<Effect> {
+    /// The selected entry of a list or field, and how many there are
+    fn place(&mut self) -> Option<(&mut usize, usize)> {
         let networks = self.network_choices().len();
-        let (at, count) = match &mut self.screen {
+        Some(match &mut self.screen {
             Screen::Ports { list, at } => (at, list.len()),
             Screen::Firmware { at } => (at, SERVICES.len() + 1),
             Screen::Network { at } => (at, networks),
@@ -757,9 +760,14 @@ impl App {
             Screen::OtherService { at } | Screen::OldSettings { at } | Screen::Backup { at } => {
                 (at, 2)
             }
-            _ => return Vec::new(),
-        };
-        *at = at.saturating_add_signed(by).min(count - 1);
+            _ => return None,
+        })
+    }
+
+    fn step(&mut self, by: isize) -> Vec<Effect> {
+        if let Some((at, count)) = self.place() {
+            *at = at.saturating_add_signed(by).min(count - 1);
+        }
         Vec::new()
     }
 
@@ -858,7 +866,7 @@ impl App {
                 return self.open(port);
             }
             Screen::Firmware { at } => match self.built(*at).cloned() {
-                Some(release) => self.choose(release),
+                Some(release) => self.choose_image(release),
                 None => {
                     let service = SERVICES.get(*at);
                     self.path.clear();
@@ -871,7 +879,7 @@ impl App {
                         let (is, not) = (release.service.name, wanted.name);
                         self.notice = Some(format!("This image is for {is}, not for {not}."));
                     }
-                    _ => self.choose(release),
+                    _ => self.choose_image(release),
                 },
                 Err(e) => self.notice = Some(load_error(e)),
             },
@@ -882,18 +890,8 @@ impl App {
             }
             Screen::TunnelFile { installed } => {
                 let installed = *installed;
-                match files::load_tunnel(&files::expand(&self.tunnel_path)) {
-                    Ok((config, tunnel)) => {
-                        (self.config, self.tunnel) = (Some(config), Some(tunnel));
-                        if installed {
-                            let at = usize::from(!self.ssid.is_empty());
-                            self.show(Screen::WiFi { at, installed });
-                        } else {
-                            self.after(Question::Tunnel);
-                        }
-                    }
-                    Err(e) => self.notice = Some(tunnel_error(e)),
-                }
+                let read = files::load_tunnel(&files::expand(&self.tunnel_path));
+                self.tunnel_read(read, installed);
             }
             Screen::Network { at } => {
                 self.network = self.network_choices()[*at].0;
@@ -947,7 +945,22 @@ impl App {
         Vec::new()
     }
 
-    fn choose(&mut self, release: Release) {
+    fn tunnel_read(&mut self, read: Result<(Secret, Tunnel), TunnelError>, installed: bool) {
+        match read {
+            Ok((config, tunnel)) => {
+                (self.config, self.tunnel) = (Some(config), Some(tunnel));
+                if installed {
+                    let at = usize::from(!self.ssid.is_empty());
+                    self.show(Screen::WiFi { at, installed });
+                } else {
+                    self.after(Question::Tunnel);
+                }
+            }
+            Err(e) => self.notice = Some(tunnel_error(e)),
+        }
+    }
+
+    fn choose_image(&mut self, release: Release) {
         let Some(board) = &self.board else { return };
         let erase = self.other_service(&release).is_some();
         match Plan::new(board, &release, erase) {

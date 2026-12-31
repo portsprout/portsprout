@@ -1,6 +1,7 @@
 mod background;
 mod command;
 mod devices;
+mod guide;
 mod web;
 
 use std::ffi::OsStr;
@@ -9,33 +10,28 @@ use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, TryRecvError, channel};
-use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use command::Command as Remote;
+use guide::Guide;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
 };
 use ratatui::crossterm::execute;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-use sprout::app::{App, Effect, Key};
-use sprout::files;
-use sprout::remote;
+use sprout::app::Key;
 use sprout::secret::Secret;
-use sprout::store::{self, Store};
+use sprout::store::Store;
 use sprout::ui::{self, Palette, Theme};
-use sprout::usb::Usb;
 use sprout::wireguard::base64;
-use sprout::work::{self, Task};
 
 const HELP: &str = "\
 Sets up Portsprout boards over USB and manages them over the network.
 
 Usage: sprout [--port PATH [--no-reset]] [--private] [--light | --dark]
        sprout devices [--private] [--light | --dark]
-       sprout web [--no-browser]
+       sprout web [--port PATH [--no-reset]] [--no-browser]
        sprout COMMAND [BOARD] ...
 
 Without a command sprout guides through the installation over USB:
@@ -52,8 +48,8 @@ Without a command sprout guides through the installation over USB:
 sprout devices shows the boards that this computer knows, their state and whether an
 update is ready, and updates them. If the output is not a terminal it prints them.
 
-sprout web shows the same list as a page in the browser of this computer. No other
-computer can open the page. --no-browser only prints where it is.
+sprout web shows the guide and the list as a page in the browser of this computer. No
+other computer can open the page. --no-browser only prints where it is.
 
 Commands for a board that runs. BOARD is its name in this list, its tunnel address or
 its name in the tailnet, by default portsprout-air. update, add-wifi and managers need
@@ -102,14 +98,13 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)
         o.command = Some(command.map_err(|text| (text, true))?);
         return Ok(o);
     }
-    let guide = !o.devices && !o.web;
     while let Some(arg) = args.next() {
         match &arg[..] {
-            "--port" if guide => {
+            "--port" if !o.devices => {
                 let missing = || ("--port needs a path.".to_owned(), true);
                 o.port = Some(args.next().ok_or_else(missing)?);
             }
-            "--no-reset" if guide => o.no_reset = true,
+            "--no-reset" if !o.devices => o.no_reset = true,
             "--no-browser" if o.web => o.no_browser = true,
             "--private" if !o.web => o.private = true,
             "--light" if !o.web => o.light = Some(true),
@@ -179,7 +174,7 @@ fn main() -> ExitCode {
         }
     }
     if options.web {
-        return end(web::run(&store, &starts, !options.no_browser, &ended));
+        return end(web::run(options, &store, &starts, &ended));
     }
     let mut terminal = match ratatui::try_init() {
         Ok(t) => t,
@@ -239,77 +234,29 @@ fn run(
     starts: &[PathBuf],
     ended: &AtomicBool,
 ) -> io::Result<()> {
-    let (tasks, task_list) = channel();
-    let (news_sender, news) = channel();
-    let stop = Arc::new(AtomicBool::new(false));
-    let worker = thread::spawn({
-        let stop = stop.clone();
-        move || {
-            let mut device = Usb::new(options.port, options.no_reset);
-            work::run(&mut device, &task_list, &news_sender, &stop);
-        }
-    });
-
-    let clock = Instant::now();
-    let (mut app, effects) = App::new(files::built(starts), remote::own_tailnet_address());
+    let mut guide = Guide::start(options.port, options.no_reset, starts);
     if options.private {
-        app.hide();
+        guide.app.hide();
     }
-    let mut quit = carry_out(effects, &mut app, &tasks, &stop);
     let mut drawn = None;
-    let mut noted = None;
-    while !quit {
-        let now = clock.elapsed();
-        app.tick(now);
-        loop {
-            let effects = match news.try_recv() {
-                Ok(n) => app.news(n),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => {
-                    return Err(io::Error::other("the part that talks to the board failed"));
-                }
-            };
+    while !guide.quit && !ended.load(Ordering::Relaxed) {
+        if guide.turn(store)? {
             drawn = None;
-            quit |= carry_out(effects, &mut app, &tasks, &stop);
         }
-        let installed = app.installed();
-        if let Some((address, project, build, network)) = &installed
-            && noted.as_ref() != Some(address)
-        {
-            noted = Some(*address);
-            let address = address.to_string();
-            let change = store.change(|all| {
-                store::remember(all, &address, project, build);
-                store::add_network(all, &address, network);
-            });
-            if change.is_err() {
-                app.outcome("The list of boards on this computer was not changed.");
-            }
-        }
-        if ended.load(Ordering::Relaxed) {
-            stop.store(true, Ordering::Relaxed);
-            break;
-        }
-        let view = app.view();
-        let state = (view, now.as_secs());
+        let state = (guide.app.view(), guide.seconds());
         if drawn.as_ref() != Some(&state) {
             terminal.draw(|f| ui::draw(f, &state.0, theme))?;
             drawn = Some(state);
         }
         if event::poll(Duration::from_millis(50))? {
             if let Some(key) = key(event::read()?) {
-                let effects = app.key(key);
-                quit |= carry_out(effects, &mut app, &tasks, &stop);
+                let effects = guide.app.key(key);
+                guide.carry_out(effects);
             }
             drawn = None;
         }
     }
-    // The worker ends its step and starts the program on the board.
-    let _ = tasks.send(Task::Leave);
-    let patience = Instant::now();
-    while !worker.is_finished() && patience.elapsed() < Duration::from_secs(5) {
-        thread::sleep(Duration::from_millis(20));
-    }
+    guide.end();
     Ok(())
 }
 
@@ -332,35 +279,6 @@ fn key(event: Event) -> Option<Key> {
         KeyCode::Backspace => Key::Backspace,
         _ => return None,
     })
-}
-
-/// Returns whether the program ends.
-fn carry_out(effects: Vec<Effect>, app: &mut App, tasks: &Sender<Task>, stop: &AtomicBool) -> bool {
-    let mut quit = false;
-    for effect in effects {
-        match effect {
-            Effect::Do(task) => {
-                stop.store(false, Ordering::Relaxed);
-                // Without a worker the news channel reports it.
-                let _ = tasks.send(task);
-            }
-            Effect::Stop => stop.store(true, Ordering::Relaxed),
-            Effect::Quit => quit = true,
-            Effect::Browse(url) => app.outcome(match browse(&url.0) {
-                Ok(_) => "The link opens in your browser.",
-                Err(_) => "No browser was found. Copy the link instead.",
-            }),
-            Effect::Copy(url) => app.outcome(match copy(&url.0) {
-                Ok(text) => text,
-                Err(_) => "Copying failed. Select the link instead.",
-            }),
-            Effect::CopyKey(key) => app.outcome(match copy(&key) {
-                Ok(text) => text,
-                Err(_) => "Copying failed. Select the key instead.",
-            }),
-        }
-    }
-    quit
 }
 
 /// `target`: a link or a file

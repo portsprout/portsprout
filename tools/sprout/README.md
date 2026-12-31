@@ -79,9 +79,14 @@ passphrase and no key. Every computer has its own list.
 sprout web
 ```
 
-shows the same list as a page in the browser of this computer, and updates the boards.
-It runs until Control-C is pressed. `--no-browser` only prints the file that leads to
-the page.
+shows the guide through an installation and the list as a page in the browser of this
+computer. It runs until Control-C is pressed. `--no-browser` only prints the file that
+leads to the page, and `--port` and `--no-reset` work as in the terminal.
+
+The page looks for a board on USB after "Connect device" is pressed, since the program on
+a board pauses while it is looked at. The installation goes on if the page is closed or
+loaded again. A WireGuard file is chosen in the browser. Firmware images and backups are
+paths on this computer.
 
 The page can replace firmware, so it is closed to everyone else:
 
@@ -94,6 +99,7 @@ The page can replace firmware, so it is closed to everyone else:
   the arguments of a program are visible to other users. The file is deleted at the end.
   The page takes the secret out of the address bar and keeps it until the tab is closed.
   The browser can keep the first address in its history.
+- The page receives no passphrase and no preshared key, and does not store what is typed.
 - The page is part of the program. It loads nothing from another host, and its policy
   forbids inline scripts and styles.
 
@@ -205,8 +211,10 @@ cargo run -- --port "$SIMULATED_PORT" --no-reset
 
 The example prints the port of a simulated board: `blank`, `tailscale`, `wireguard` or
 `other`. `cargo run --example web` prints a command that starts `sprout web` with
-simulated boards and a list of its own. `tests/qemu.rs` describes the tests with QEMU. `BLESS=1` rewrites the expected
-screens in `tests/screens.txt`.
+simulated boards and a list of its own. `tests/qemu.rs` describes the tests with QEMU.
+`BLESS=1` rewrites the expected screens in `tests/screens.txt`.
+
+The page was tried with simulated boards in Chrome on macOS only.
 
 `sprout devices` updated a series of one real and one simulated board, with a third one
 that did not answer.

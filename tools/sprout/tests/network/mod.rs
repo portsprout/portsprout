@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 
 /// Answers one request per connection, in the format of `firmware/air/src/serve.rs`.
 pub struct Board {
+    pub project: &'static str,
     pub build: [u8; 4],
     /// The build after a restart, and how long the restart takes
     pub next: [u8; 4],
@@ -28,6 +29,7 @@ pub struct Board {
 impl Board {
     pub fn new() -> Self {
         Self {
+            project: "portsprout_air",
             build: [1; 4],
             next: [2; 4],
             restart: Duration::ZERO,
@@ -64,7 +66,7 @@ impl Board {
             }
             b'N' => {
                 let mut b = [0; 32];
-                b[..14].copy_from_slice(b"portsprout_air");
+                b[..self.project.len()].copy_from_slice(self.project.as_bytes());
                 c.write_all(&b)
             }
             _ if !self.managed => Ok(()),
@@ -101,9 +103,15 @@ impl Board {
             _ => Ok(()),
         }
     }
+
     /// Answers at the returned address until the program ends.
     pub fn play(self) -> (String, Arc<Mutex<Self>>) {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        self.play_at(0).unwrap()
+    }
+
+    /// `None` if another program uses the port.
+    pub fn play_at(self, port: u16) -> Option<(String, Arc<Mutex<Self>>)> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()?;
         let address = listener.local_addr().unwrap().to_string();
         let board = Arc::new(Mutex::new(self));
         thread::spawn({
@@ -114,6 +122,6 @@ impl Board {
                 }
             }
         });
-        (address, board)
+        Some((address, board))
     }
 }

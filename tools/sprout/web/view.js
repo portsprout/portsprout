@@ -128,23 +128,34 @@ function items(list) {
   return out;
 }
 
+function button(action, press, busy) {
+  const { label, kind, link } = action;
+  const name = kind === 'plain' ? 'plain' : `button${kind ? `.${kind}` : ''}`;
+  if (link) {
+    // Only sprout's own guide gives links, and only to the login of the service.
+    const safe = link.startsWith('https://') ? link : undefined;
+    return el(`a.${name}`, { href: safe, target: '_blank', rel: 'noopener noreferrer' }, label);
+  }
+  return el(`button.${name}`, { type: 'button', disabled: busy, press: () => press(action) }, label);
+}
+
 /** `press`: what an action does. `busy`: an action goes on. */
 export function render(page, press, busy) {
   const actions = page.actions ?? [];
   const body = items(page.body ?? []);
   return el(`div${page.wide ? '.wide' : ''}`, null,
     el('h1', { tabindex: -1 }, page.title),
-    page.text && el('p.lead', null, page.text),
+    // A word joiner keeps the two parts on one line.
+    page.text && el('p.lead', null, page.text.replaceAll('Wi-Fi', 'Wi-\u2060Fi')),
     body.length > 0 && el('div.body', null, body),
-    actions.length > 0 && el('div.actions', null, actions.map((a) => {
-      const kind = a.kind === 'plain' ? 'button.plain' : `button.button${a.kind ? `.${a.kind}` : ''}`;
-      if (a.link) {
-        const out = { href: a.link, target: '_blank', rel: 'noopener noreferrer' };
-        return el(kind.replace('button', 'a'), out, a.label);
-      }
-      return el(kind, { type: 'button', disabled: busy, press: () => press(a) }, a.label);
-    })),
+    actions.length > 0 && el('div.actions', null, actions.map((a) => button(a, press, busy))),
     (page.more ?? []).map(more));
+}
+
+/** The place in the guide and the way out, at the top of the page. */
+export function corner({ step, corner: actions = [] }, press, busy) {
+  return el('div', { id: 'corner' }, step && el('span', null, `Step ${step} of 5`),
+    actions.map((a) => button({ ...a, kind: 'plain' }, press, busy)));
 }
 
 /** Makes `old` equal to `now` and keeps what a person has typed, opened or focused. */

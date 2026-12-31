@@ -4,6 +4,7 @@
 mod board;
 
 use std::fmt::Write;
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use board::*;
@@ -29,10 +30,13 @@ struct Session {
 
 impl Session {
     fn new() -> Self {
-        let (app, effects) = App::new(vec![
-            release([0x2c, 0x91, 0x5f, 0x7d]),
-            wireguard_release([0x8e, 0x40, 0xb3, 0x16]),
-        ]);
+        let (app, effects) = App::new(
+            vec![
+                release([0x2c, 0x91, 0x5f, 0x7d]),
+                wireguard_release([0x8e, 0x40, 0xb3, 0x16]),
+            ],
+            Some([100, 64, 0, 15].into()),
+        );
         assert!(matches!(
             effects[..],
             [Effect::Do(Task::Wait { finished: None })]
@@ -254,7 +258,7 @@ fn screens() -> Vec<(&'static str, View)> {
     all.push(("log", s.view()));
 
     let mut s = Session {
-        app: App::new(Vec::new()).0,
+        app: App::new(Vec::new(), None).0,
         clock: Duration::ZERO,
         effects: Vec::new(),
     };
@@ -494,7 +498,9 @@ fn privacy_hides_what_identifies_the_user() {
     let mut s = Session::with(blank_flash());
     s.key(Key::Char('p')).enter().text(name).enter();
     // In a field the same key is a letter.
-    s.text("password1").enter().text("100.64.0.15").enter();
+    s.text("password1").enter();
+    assert!(!s.body().contains("100.64."));
+    s.enter();
     let hidden = |s: &Session| {
         let all = render(&s.view(), (100, 30), Palette::None);
         let all = lines(&all).join("\n");
@@ -562,8 +568,8 @@ fn a_new_board_is_written_and_gets_its_network() {
         ("portsprout-air 1", "example-wifi")
     );
     assert_eq!(
-        (n.passphrase.bytes(), n.manager),
-        (&b"not a secret"[..], None)
+        (n.passphrase.bytes(), &n.managers[..]),
+        (&b"not a secret"[..], &[Ipv4Addr::new(100, 64, 0, 15)][..])
     );
     assert_eq!(s.words(), ["done", "empty", "done", "empty"]);
     s.news(News::Heard(Report::Waiting));
@@ -834,9 +840,13 @@ fn long_input_fits_and_is_bounded() {
     assert!(s.body().contains("The pasted text does not fit."));
     s.key(Key::Paste(Secret::new(b"not a secret\n".to_vec())))
         .enter();
-    s.text("192.0.2.1").enter();
+    // This computer is proposed. Another one can follow.
+    s.text(", 192.0.2.1").enter();
     assert!(s.body().contains("This is not a tailnet address."));
-    s.key(Key::Clear).text("100.64.0.15").enter();
+    s.key(Key::Clear).text("100.64.0").enter();
+    assert!(s.body().contains("Enter up to four IPv4 addresses"));
+    s.key(Key::Clear).text("100.64.0.15 100.64.0.0").enter();
+    assert!(s.body().contains("From 2 computers and over USB"));
     let b = render(&s.view(), (80, 24), Palette::None);
     assert!(
         lines(&b)
@@ -916,7 +926,7 @@ fn a_wireguard_board_gets_its_tunnel_and_shows_its_key() {
     assert_eq!(*greeting, "portsprout-air wireguard 1");
     let n = network_of(&s);
     assert_eq!(n.config.as_ref().unwrap().bytes(), tunnel_config());
-    assert_eq!(n.manager, Some([198, 51, 100, 1]));
+    assert_eq!(n.managers, [Ipv4Addr::new(198, 51, 100, 1)]);
 
     // The key counts once the board has joined the network. Until then a new
     // passphrase makes the board start over with another key.
@@ -988,7 +998,7 @@ fn an_image_has_to_be_of_the_chosen_service() {
         file
     };
     let mut s = Session::with(installed_flash(0, [1; 4]));
-    let (app, _) = App::new(Vec::new());
+    let (app, _) = App::new(Vec::new(), None);
     s.app = app;
     s.news(News::Ports(vec![port("/dev/example")]));
     s.news(News::Opened(Ok(examined(&installed_flash(0, [1; 4])))));

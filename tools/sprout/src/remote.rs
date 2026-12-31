@@ -1,0 +1,219 @@
+//! A board that is reached through its tunnel. The other side is
+//! `firmware/air/src/serve.rs`.
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::thread::sleep;
+use std::time::{Duration, Instant};
+
+use crate::flash::printable;
+use crate::link::{Report, network_body};
+use crate::secret::Secret;
+
+pub const PORT: u16 = 7777;
+/// How many computers can manage a board.
+pub const MANAGERS: usize = 4;
+const PIECE: usize = 4096;
+/// The board returns to its previous version after ten minutes.
+const PATIENCE: Duration = Duration::from_secs(11 * 60);
+
+#[derive(Debug, PartialEq)]
+pub enum Trouble {
+    /// No board of this name.
+    UnknownName,
+    NoAnswer(ErrorKind),
+    /// The board closed the connection instead of an answer.
+    NotAllowed,
+    /// The answer is not one of a Portsprout board.
+    Strange,
+    /// The board stopped after this many bytes of the image.
+    Stopped(usize),
+    Refused,
+    /// The board restarted with its previous version.
+    Returned,
+    /// The new version did not answer in time.
+    Silent,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Info {
+    pub report: Report,
+    pub free: u32,
+    pub lowest: u32,
+    pub signal: i8,
+    pub uptime: Duration,
+    pub build: String,
+}
+
+/// The tailnet address of this computer. No packet is sent: the system only looks up
+/// which address it would use towards a service address of Tailscale.
+pub fn own_tailnet_address() -> Option<Ipv4Addr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket
+        .connect((Ipv4Addr::new(100, 100, 100, 100), 53))
+        .ok()?;
+    match socket.local_addr().ok()? {
+        SocketAddr::V4(a) => Some(*a.ip()).filter(|a| in_tailnet(*a)),
+        SocketAddr::V6(_) => None,
+    }
+}
+
+/// 100.64.0.0/10
+pub fn in_tailnet(a: Ipv4Addr) -> bool {
+    a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64
+}
+
+/// Addresses that commas or spaces separate.
+pub fn addresses(text: &str) -> Option<Vec<Ipv4Addr>> {
+    let mut list = Vec::new();
+    for part in text.split([',', ' ']).filter(|p| !p.is_empty()) {
+        let a: Ipv4Addr = part.parse().ok()?;
+        if a.is_unspecified() {
+            return None;
+        }
+        if !list.contains(&a) {
+            list.push(a);
+        }
+    }
+    (list.len() <= MANAGERS).then_some(list)
+}
+
+pub struct Remote {
+    address: SocketAddr,
+    /// Between two questions whether the new version runs.
+    pub pause: Duration,
+}
+
+impl Remote {
+    /// `name`: an address or a host name, with another port if one follows.
+    pub fn new(name: &str) -> Result<Self, Trouble> {
+        let found = if name.contains(':') {
+            name.to_socket_addrs()
+        } else {
+            (name, PORT).to_socket_addrs()
+        };
+        found
+            .ok()
+            .and_then(|mut list| list.find(SocketAddr::is_ipv4))
+            .map(|address| Self {
+                address,
+                pause: Duration::from_secs(2),
+            })
+            .ok_or(Trouble::UnknownName)
+    }
+
+    fn connect(&self) -> Result<TcpStream, Trouble> {
+        let failed = |e: io::Error| Trouble::NoAnswer(e.kind());
+        let c =
+            TcpStream::connect_timeout(&self.address, Duration::from_secs(8)).map_err(failed)?;
+        for set in [TcpStream::set_read_timeout, TcpStream::set_write_timeout] {
+            set(&c, Some(Duration::from_secs(60))).map_err(failed)?;
+        }
+        Ok(c)
+    }
+
+    fn request<const N: usize>(&self, operation: u8, body: &[u8]) -> Result<[u8; N], Trouble> {
+        let mut c = self.connect()?;
+        c.set_read_timeout(Some(Duration::from_secs(15)))
+            .map_err(|e| Trouble::NoAnswer(e.kind()))?;
+        let mut message = Secret::with_capacity(5 + body.len());
+        message.extend(&head(operation, body.len()));
+        message.extend(body);
+        let mut answer = [0; N];
+        c.write_all(message.bytes())
+            .and_then(|()| c.read_exact(&mut answer))
+            .map_err(unanswered)?;
+        Ok(answer)
+    }
+
+    /// If this computer manages the board, this also keeps a new version.
+    pub fn info(&self) -> Result<Info, Trouble> {
+        let b: [u8; 26] = self.request(b'I', &[])?;
+        let number = |at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
+        let report = [&b"S"[..], &b[..18]].concat();
+        Ok(Info {
+            report: Report::parse(&report).ok_or(Trouble::Strange)?,
+            free: number(5),
+            lowest: number(9),
+            signal: b[17] as i8,
+            uptime: Duration::from_secs(number(18).into()),
+            build: b[22..].iter().map(|b| format!("{b:02x}")).collect(),
+        })
+    }
+
+    /// The project name of the image, which identifies its service.
+    pub fn project(&self) -> Result<String, Trouble> {
+        let b: [u8; 32] = self.request(b'N', &[])?;
+        Ok(printable(b.split(|&b| b == 0).next().unwrap_or_default()))
+    }
+
+    /// Stores one more Wi-Fi network. The board uses it from its next start on.
+    pub fn add_network(&self, name: &str, passphrase: &Secret) -> Result<(), Trouble> {
+        match self.request(b'W', network_body(name, passphrase).bytes())? {
+            [1] => Ok(()),
+            _ => Err(Trouble::Refused),
+        }
+    }
+
+    /// Replaces the list of managers unless `list` is empty, and returns it.
+    pub fn managers(&self, list: &[Ipv4Addr]) -> Result<Vec<Ipv4Addr>, Trouble> {
+        let body: Vec<u8> = list.iter().flat_map(Ipv4Addr::octets).collect();
+        let answer: [u8; 1 + 4 * MANAGERS] = self.request(b'P', &body)?;
+        if answer[0] != 1 {
+            return Err(Trouble::Refused);
+        }
+        let (all, _) = answer[1..].as_chunks::<4>();
+        let all = all.iter().map(|a| Ipv4Addr::from(*a));
+        Ok(all.filter(|a| !a.is_unspecified()).collect())
+    }
+
+    /// Sends an image and waits until the board has started it and keeps it.
+    /// `build`: what the board reports for the image.
+    pub fn update(
+        &self,
+        image: &[u8],
+        build: &str,
+        mut progress: impl FnMut(usize),
+    ) -> Result<(), Trouble> {
+        let mut c = self.connect()?;
+        c.write_all(&head(b'U', image.len())).map_err(unanswered)?;
+        let mut sent = 0;
+        while sent < image.len() {
+            let piece = &image[sent..image.len().min(sent + PIECE)];
+            c.write_all(piece).map_err(|_| Trouble::Stopped(sent))?;
+            sent += piece.len();
+            progress(sent);
+        }
+        let mut ok = [0];
+        c.read_exact(&mut ok).map_err(|_| Trouble::Stopped(sent))?;
+        if ok != [1] {
+            return Err(Trouble::Refused);
+        }
+        drop(c);
+        let accepted = Instant::now();
+        while accepted.elapsed() < PATIENCE {
+            sleep(self.pause);
+            match self.info() {
+                Ok(i) if i.build == build => return Ok(()),
+                // Otherwise it has not restarted yet.
+                Ok(i) if i.uptime < accepted.elapsed() => return Err(Trouble::Returned),
+                _ => {}
+            }
+        }
+        Err(Trouble::Silent)
+    }
+}
+
+fn head(operation: u8, len: usize) -> [u8; 5] {
+    let mut out = [operation; 5];
+    out[1..].copy_from_slice(&(len as u32).to_be_bytes());
+    out
+}
+
+fn unanswered(e: io::Error) -> Trouble {
+    match e.kind() {
+        ErrorKind::UnexpectedEof | ErrorKind::ConnectionReset | ErrorKind::BrokenPipe => {
+            Trouble::NotAllowed
+        }
+        kind => Trouble::NoAnswer(kind),
+    }
+}

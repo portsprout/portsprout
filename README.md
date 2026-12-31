@@ -16,7 +16,7 @@ gives access to listed ports of one LAN host. It has had one short test on hardw
 | [Portsprout Air](firmware/air/README.md) | ESP32-C3 firmware that joins a VPN over Wi-Fi. One image per service: Tailscale, WireGuard | Tailscale: runs on hardware as an end node. WireGuard: tested in an emulator only |
 | [pq-handshake](crates/pq-handshake) | The hybrid X25519 and ML-KEM-768 WireGuard handshake used by Tailscale, in `no_std` Rust | Interoperates with Tailscale's wireguard-go |
 | [wg-node](crates/wg-node) | A WireGuard end node for microcontrollers, in `no_std` Rust | Interoperates with wireguard-go |
-| [sprout](tools/sprout) | Terminal program that installs and sets up a board over USB | Tested on one board from macOS |
+| [sprout](tools/sprout) | Terminal program that installs a board over USB and manages it through the tunnel | Tested on one board from macOS |
 | [airctl](tools/airctl) | Provisions, inspects and updates an Air board | In use for development |
 | [Linux gateway guides](docs/guides/README.md) | Upstream WireGuard, Tailscale or NetBird on a dedicated Linux machine | Not validated on hardware |
 | [Design kit](design/README.md) | Brand assets and product concepts | Air, Jack and Volt are concept renders |

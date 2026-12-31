@@ -2,6 +2,7 @@
 //! (SLIP) with a type byte first, and share the port with plain log text. The
 //! other side is `firmware/air/src/slip.rs` and `device.rs`.
 use std::fmt;
+use std::net::Ipv4Addr;
 
 use crate::flash::printable;
 use crate::secret::Secret;
@@ -161,14 +162,23 @@ impl Report {
     }
 }
 
-/// The network, the peer that may manage the board and the configuration of the
+/// The network, the peers that may manage the board and the configuration of the
 /// service, if it has one.
 #[derive(Debug)]
 pub struct Network {
     pub ssid: String,
     pub passphrase: Secret,
-    pub manager: Option<[u8; 4]>,
+    pub managers: Vec<Ipv4Addr>,
     pub config: Option<Secret>,
+}
+
+/// A network as the board stores it.
+pub fn network_body(name: &str, passphrase: &Secret) -> Secret {
+    let mut body = Secret::with_capacity(1 + 32 + 63);
+    body.extend(&[name.len() as u8]);
+    body.extend(name.as_bytes());
+    body.extend(passphrase.bytes());
+    body
 }
 
 /// Gives a board its network. The secrets are wiped once the board uses them.
@@ -205,12 +215,9 @@ impl Provisioning {
             Report::Ready { greeting } if greeting != self.greeting => Vec::new(),
             Report::Ready { .. } => {
                 self.sent = true;
-                let mut body = Secret::with_capacity(1 + 32 + 63);
-                body.extend(&[network.ssid.len() as u8]);
-                body.extend(network.ssid.as_bytes());
-                body.extend(network.passphrase.bytes());
-                let manager = network.manager.as_ref().map_or(&[][..], |m| m);
-                let mut frames = vec![encode(PEER, manager)];
+                let body = network_body(&network.ssid, &network.passphrase);
+                let managers: Vec<u8> = network.managers.iter().flat_map(|a| a.octets()).collect();
+                let mut frames = vec![encode(PEER, &managers)];
                 // Before the network, with which the board starts.
                 frames.extend(network.config.iter().map(|c| encode(CONFIG, c.bytes())));
                 frames.push(encode(WIFI_SAVE, body.bytes()));

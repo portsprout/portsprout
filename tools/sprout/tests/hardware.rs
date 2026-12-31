@@ -99,7 +99,7 @@ impl Tool {
                 work::run(&mut Cut { usb, left }, &list, &sender, &stop);
             }
         });
-        let (app, effects) = App::new(built.to_vec());
+        let (app, effects) = App::new(built.to_vec(), None);
         let mut tool = Self {
             app,
             tasks,

@@ -9,8 +9,9 @@ It has been tried on one ESP32-C3 SuperMini from one macOS computer, see
 [Test](#test). Otherwise it is tested against a simulated board and, in Espressif's
 QEMU, against the ROM code of the ESP32-C3 and against both firmware images.
 
-`sprout` replaces neither the network update nor the diagnostics of
-[airctl](../airctl).
+It also manages a board that runs, through its tunnel: state, updates, Wi-Fi networks
+and the computers that may do this. The memory report and the USB uplink for development
+are in [airctl](../airctl) only.
 
 ## Use
 
@@ -43,8 +44,34 @@ The bottom line lists the keys that work at the moment. The background stays tha
 the terminal, and every state has a sign or a word besides its colour. `NO_COLOR`
 removes all colours.
 
+For Tailscale, `sprout` proposes the tailnet address of this computer as the one that may
+manage the board. Up to four can be given. Without any, the board is updated over USB only.
+
 `p` hides the names of networks, addresses, serial numbers, public keys and login links
 on the screen. It does not hide the paths of files. In a field it is a letter.
+
+## Manage a board over the network
+
+```sh
+sprout status
+sprout update
+sprout add-wifi
+sprout managers portsprout-air "$THIS_COMPUTER" "$OTHER_COMPUTER"
+```
+
+The first argument is the name of the board in the tailnet or its tunnel address, by
+default `portsprout-air`. A second board of a tailnet has another name, which the admin
+console of the tailnet shows.
+
+| Command | Effect |
+| --- | --- |
+| `status` | Shows state, signal, version and free memory. Any peer that reaches the board can ask |
+| `update` | Installs the newest image that was built for the service on the board, or the file after the name. It waits until the board has restarted. If the new version cannot be reached, the board returns to the previous one after ten minutes |
+| `add-wifi` | Adds a network, or changes the passphrase of a known one. The board uses it from its next start on. `sprout add-wifi < file` reads the name and the passphrase from two lines |
+| `managers` | Shows the list of managers, or replaces it. The new list has to contain this computer |
+
+`add-wifi` and `managers` need firmware that knows them. An older version closes the
+connection, and takes a list of several managers over USB for none.
 
 ## WireGuard
 
@@ -87,7 +114,7 @@ The stored network and the node identity stay unless the settings are erased. Th
 other slot is overwritten by the next installation.
 
 An installation over USB is not reverted automatically if the new version does not
-connect, unlike an update with `airctl`.
+connect, unlike an update over the network.
 
 ## Backup
 

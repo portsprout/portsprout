@@ -1,4 +1,5 @@
 mod background;
+mod command;
 
 use std::io::{self, IsTerminal, Write, stdout};
 use std::path::PathBuf;
@@ -9,6 +10,7 @@ use std::sync::mpsc::{Sender, TryRecvError, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use command::Command as Remote;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
     self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
@@ -17,6 +19,7 @@ use ratatui::crossterm::execute;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use sprout::app::{App, Effect, Key};
 use sprout::files;
+use sprout::remote;
 use sprout::secret::Secret;
 use sprout::ui::{self, Palette, Theme};
 use sprout::usb::Usb;
@@ -24,9 +27,12 @@ use sprout::wireguard::base64;
 use sprout::work::{self, Task};
 
 const HELP: &str = "\
-Flashes and sets up Portsprout boards over USB.
+Sets up Portsprout boards over USB and manages them over the network.
 
 Usage: sprout [--port PATH [--no-reset]] [--private] [--light | --dark]
+       sprout COMMAND [BOARD] ...
+
+Without a command sprout guides through the installation over USB:
 
   --port PATH  Use this serial port and look for no other
   --no-reset   The port has no reset lines, as with an emulator. The board is in
@@ -35,23 +41,43 @@ Usage: sprout [--port PATH [--no-reset]] [--private] [--light | --dark]
   --light      The terminal has a light background. By default sprout asks it
   --dark       The terminal has a dark background
   --help       Show this text
-  --version    Show the version";
+  --version    Show the version
+
+Commands for a board that runs. BOARD is its tunnel address or its name in the
+tailnet, by default portsprout-air. All but status need a computer that may
+manage the board:
+
+  status [BOARD]                   Show state, signal, version and memory
+  update [BOARD [IMAGE]]           Install the newest image that was built, or IMAGE
+  add-wifi [BOARD]                 Store one more Wi-Fi network. Asks for its name and
+                                   passphrase, or reads them as two lines from a file
+  managers [BOARD [ADDRESS...]]    Show or replace the list of computers that may
+                                   manage the board";
 
 struct Options {
     port: Option<String>,
     no_reset: bool,
     private: bool,
     light: Option<bool>,
+    command: Option<Remote>,
 }
 
 /// `Err` holds the text to print and whether it is an error.
-fn options(mut args: impl Iterator<Item = String>) -> Result<Options, (String, bool)> {
+fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)> {
+    let mut args = args.peekable();
     let mut o = Options {
         port: None,
         no_reset: false,
         private: false,
         light: None,
+        command: None,
     };
+    if let Some(name) = args.next_if(|a| !a.starts_with('-')) {
+        let unknown = || (format!("Unknown command {name}. See sprout --help."), true);
+        let command = Remote::parse(&name, args).ok_or_else(unknown)?;
+        o.command = Some(command.map_err(|text| (text, true))?);
+        return Ok(o);
+    }
     while let Some(arg) = args.next() {
         match &arg[..] {
             "--port" => {
@@ -85,6 +111,19 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let starts: Vec<PathBuf> = [std::env::current_dir(), std::env::current_exe()]
+        .into_iter()
+        .flatten()
+        .collect();
+    if let Some(command) = options.command {
+        return match command.run(&starts) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(text) => {
+                eprintln!("{text}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if !stdout().is_terminal() {
         eprintln!("sprout needs a terminal.");
         return ExitCode::FAILURE;
@@ -110,7 +149,7 @@ fn main() -> ExitCode {
         hook(info);
     }));
     let _ = execute!(stdout(), EnableBracketedPaste);
-    let result = run(&mut terminal, options, &ended);
+    let result = run(&mut terminal, options, &starts, &ended);
     let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
     match result {
@@ -122,11 +161,12 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(terminal: &mut DefaultTerminal, options: Options, ended: &AtomicBool) -> io::Result<()> {
-    let starts: Vec<PathBuf> = [std::env::current_dir(), std::env::current_exe()]
-        .into_iter()
-        .flatten()
-        .collect();
+fn run(
+    terminal: &mut DefaultTerminal,
+    options: Options,
+    starts: &[PathBuf],
+    ended: &AtomicBool,
+) -> io::Result<()> {
     let palette = Palette::detect(|name| std::env::var(name).ok());
     let light = match options.light {
         Some(light) => light,
@@ -145,7 +185,7 @@ fn run(terminal: &mut DefaultTerminal, options: Options, ended: &AtomicBool) -> 
     });
 
     let clock = Instant::now();
-    let (mut app, effects) = App::new(files::built(&starts));
+    let (mut app, effects) = App::new(files::built(starts), remote::own_tailnet_address());
     if options.private {
         app.hide();
     }

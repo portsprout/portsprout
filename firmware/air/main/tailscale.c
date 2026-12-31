@@ -6,7 +6,7 @@
 
 // A build directory keeps its old configuration when the defaults change.
 #ifdef CONFIG_ML_OTA_ROLLBACK
-#error "MicroLink would keep an update that the reserved peer cannot reach: turn off ML_OTA_ROLLBACK"
+#error "MicroLink would keep an update that no manager can reach: turn off ML_OTA_ROLLBACK"
 #endif
 #ifndef CONFIG_ML_PACKET_FILTER_ENFORCE
 #error "The access rules of the tailnet would not apply: choose ML_PACKET_FILTER_ENFORCE"

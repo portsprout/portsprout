@@ -15,6 +15,8 @@ mod service;
 compile_error!("an image contains one service");
 
 mod change;
+mod managers;
+mod networks;
 mod serve;
 mod slip;
 #[cfg(test)]
@@ -62,11 +64,6 @@ fn parse_wifi(body: &[u8]) -> Option<(&[u8], &[u8])> {
     ((1..=32).contains(&ssid.len()) && (8..=63).contains(&pass.len())).then_some((ssid, pass))
 }
 
-/// The tunnel address that may update the board. 0 for none.
-fn priority_peer(body: &[u8]) -> u32 {
-    body.try_into().map_or(0, u32::from_be_bytes)
-}
-
 /// One request on the test service: an operation and a byte count.
 #[derive(Debug, PartialEq)]
 enum Request {
@@ -76,15 +73,20 @@ enum Request {
     Sink(u32),
     /// Report the state of the board.
     Info,
-    /// Report heap and stack margins, reserved peer only.
+    /// Report heap and stack margins, managers only.
     Memory,
     /// Report the name of the image, which identifies its service.
     Name,
-    /// Receive a new application of this many bytes, reserved peer only.
+    /// Receive a new application of this many bytes, managers only.
     Update(u32),
-    /// Receive the settings of another service, reserved peer only. The board
+    /// Receive the settings of another service, managers only. The board
     /// then accepts an image of that service. See `change`.
     Change(u32),
+    /// Receive a Wi-Fi network to use from the next start on, managers only.
+    Network(u32),
+    /// Receive a new list of managers, or nothing, and report the list. For
+    /// managers only.
+    Managers(u32),
 }
 
 impl Request {
@@ -104,6 +106,8 @@ impl Request {
             b'N' => Some(Self::Name),
             b'U' => Some(Self::Update(n)),
             b'C' => Some(Self::Change(n)),
+            b'W' => Some(Self::Network(n)),
+            b'P' => Some(Self::Managers(n)),
             _ => None,
         }
     }

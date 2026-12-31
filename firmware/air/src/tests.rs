@@ -1,6 +1,8 @@
 use super::change::{self, Name, Store};
+use super::managers::{self, Managers};
+use super::networks::{self, Networks};
 use super::serve::{Client, serve};
-use super::{Request, parse_wifi, priority_peer, slip, usb_buffers};
+use super::{Request, parse_wifi, slip, usb_buffers};
 use core::ffi::CStr;
 use std::collections::BTreeMap;
 
@@ -111,21 +113,16 @@ fn requests_are_checked() {
         Some(Request::Update(1 << 20))
     );
     assert_eq!(Request::parse(b"C\0\0\x01\0"), Some(Request::Change(256)));
+    assert_eq!(Request::parse(b"W\0\0\0\x20"), Some(Request::Network(32)));
     assert_eq!(Request::parse(b"X\0\0\0\0"), None);
-}
-
-#[test]
-fn priority_peer_is_optional() {
-    assert_eq!(priority_peer(&[]), 0);
-    assert_eq!(priority_peer(&[100, 64, 0, 1]), 0x6440_0001);
-    assert_eq!(priority_peer(&[100, 64, 0]), 0);
 }
 
 /// A scripted client. `input` holds what it sends before it disconnects.
 #[derive(Default)]
 struct Script {
     input: std::collections::VecDeque<u8>,
-    reserved: bool,
+    address: u32,
+    managers: Managers,
     slot: usize,
     write_fails: bool,
     bad_image: bool,
@@ -148,8 +145,16 @@ impl Client for Script {
         self.output.extend(buf);
         buf.len() as isize
     }
-    fn reserved(&self) -> bool {
-        self.reserved
+    fn address(&self) -> u32 {
+        self.address
+    }
+    fn managers(&self) -> Managers {
+        self.managers
+    }
+    fn set_managers(&mut self, list: &Managers) -> bool {
+        self.log.push("managers");
+        self.managers = *list;
+        true
     }
     fn info(&self) -> [u8; 26] {
         [7; 26]
@@ -168,6 +173,11 @@ impl Client for Script {
         self.log.push("change");
         self.settings = settings.to_vec();
         (settings[0] != b'!').then_some([6; 32])
+    }
+    fn network(&mut self, credentials: &[u8]) -> bool {
+        self.log.push("network");
+        self.settings = credentials.to_vec();
+        true
     }
     fn ota_begin(&mut self, size: u32) -> bool {
         self.log.push("begin");
@@ -194,7 +204,8 @@ fn run(mut client: Script, input: &[u8]) -> Script {
 }
 fn reserved() -> Script {
     Script {
-        reserved: true,
+        address: 2,
+        managers: [1, 2, 0, 0],
         ..Default::default()
     }
 }
@@ -213,7 +224,7 @@ fn everyone_can_ask_for_the_name() {
 }
 
 #[test]
-fn only_the_reserved_peer_can_update() {
+fn only_managers_can_update() {
     let c = run(Script::default(), &upload(40, 40));
     assert_eq!(c.output, [0]);
     assert!(c.log.is_empty() && c.image.is_empty());
@@ -267,7 +278,7 @@ fn bytes_after_an_image_are_not_written_or_executed() {
 }
 
 #[test]
-fn only_the_reserved_peer_confirms_a_new_application() {
+fn only_managers_confirm_a_new_application() {
     let c = run(Script::default(), b"I\0\0\0\0");
     assert_eq!(c.output, [7; 26]);
     assert!(c.log.is_empty());
@@ -281,7 +292,7 @@ fn only_the_reserved_peer_confirms_a_new_application() {
 }
 
 #[test]
-fn only_the_reserved_peer_reads_the_memory_report() {
+fn only_managers_read_the_memory_report() {
     assert!(run(Script::default(), b"M\0\0\0\0").output.is_empty());
     assert_eq!(run(reserved(), b"M\0\0\0\0").output, [9; 3]);
 }
@@ -300,7 +311,7 @@ fn unknown_and_unfinished_requests_end_the_connection() {
 }
 
 #[test]
-fn only_the_reserved_peer_sends_settings() {
+fn only_managers_send_settings() {
     let request = |body: &[u8]| {
         let mut out = vec![b'C'];
         out.extend((body.len() as u32).to_be_bytes());
@@ -394,6 +405,7 @@ impl Store for Memory {
     fn reserve(&mut self, peer: u32) -> bool {
         self.on() && {
             self.peer = peer;
+            self.values.remove(&("air".into(), "managers".into()));
             true
         }
     }
@@ -654,4 +666,157 @@ fn a_start_without_a_change_touches_nothing() {
         assert!(change::settle(&name(own), &mut m));
         assert_eq!(m.values, before.values);
     }
+}
+
+#[test]
+fn only_managers_add_a_network() {
+    let request = b"W\0\0\0\x0c\x03abcpassword";
+    let c = run(Script::default(), request);
+    assert!(c.output.is_empty() && c.log.is_empty());
+    let c = run(reserved(), request);
+    assert_eq!((c.output, c.log), (vec![1], vec!["network"]));
+    assert_eq!(c.settings, b"\x03abcpassword");
+    // Unfinished, and longer than any network
+    let c = run(reserved(), &request[..9]);
+    assert_eq!((c.output, c.log.len()), (vec![0], 0));
+    let c = run(reserved(), b"W\0\0\0\x61");
+    assert!(c.output.is_empty() && c.log.is_empty());
+}
+
+fn network(ssid: &str, pass: &str) -> Vec<u8> {
+    [&[ssid.len() as u8], ssid.as_bytes(), pass.as_bytes()].concat()
+}
+
+#[test]
+fn the_networks_take_turns() {
+    let mut n = Networks::new();
+    assert!(n.current().is_none());
+    assert!(!n.add(b""));
+    assert!(n.add(&network("home", "password1")));
+    let ssid = |n: &Networks| String::from_utf8(n.current().unwrap().0.into()).unwrap();
+    // One network is tried for ever.
+    for _ in 0..600 {
+        assert!(!n.failed(false));
+        assert_eq!(ssid(&n), "home");
+    }
+    assert!(n.add(&network("cabin", "password2")));
+    assert!(n.add(&network("phone", "password3")));
+    let mut seen = Vec::new();
+    for _ in 0..8 {
+        seen.push(ssid(&n));
+        n.failed(false);
+    }
+    let twice = ["home", "home", "cabin", "cabin", "phone", "phone"];
+    assert_eq!(seen, [&twice[..], &twice[..2]].concat());
+
+    // A network that worked gets two more attempts after a loss.
+    assert_eq!(ssid(&n), "cabin");
+    n.failed(false);
+    assert!(!n.failed(true) && !n.failed(false));
+    assert_eq!(ssid(&n), "cabin");
+    assert!(n.failed(false));
+    assert_eq!(ssid(&n), "phone");
+    assert_eq!(n.current().unwrap().1, b"password3");
+}
+
+#[test]
+fn networks_are_stored_beside_the_first_one() {
+    let mut m = Memory::default().powered();
+    let long = network(&"s".repeat(32), &"p".repeat(63));
+    assert_eq!(long.len(), networks::MAX_LEN);
+    for (i, n) in [
+        network("home", "password1"),
+        network("cabin", "password2"),
+        long,
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert!(networks::store(n, &mut m));
+        assert_eq!(m.values.len(), i + 1);
+    }
+    assert_eq!(m.value("air", "wifi"), network("home", "password1"));
+    assert_eq!(m.value("air", "wifi1"), network("cabin", "password2"));
+
+    // A new passphrase replaces the entry.
+    assert!(networks::store(&network("cabin", "password4"), &mut m));
+    assert!(networks::store(&network("home", "password5"), &mut m));
+    assert_eq!(m.values.len(), 3);
+    assert_eq!(m.value("air", "wifi1"), network("cabin", "password4"));
+    assert_eq!(m.value("air", "wifi"), network("home", "password5"));
+
+    assert!(networks::store(&network("phone", "password3"), &mut m));
+    let full = m.clone();
+    assert!(!networks::store(&network("fifth", "password6"), &mut m));
+    assert!(!networks::store(b"\x05short", &mut m));
+    assert_eq!(m.contents(), full.contents());
+
+    let mut n = Networks::new();
+    assert!(n.add(m.value("air", "wifi")));
+    n.add_stored(&m);
+    assert!(!n.add(&network("fifth", "password6")), "all four are there");
+}
+
+#[test]
+fn managers_are_parsed() {
+    assert_eq!(managers::parse(b""), Some([0; 4]));
+    assert_eq!(
+        managers::parse(&[100, 64, 0, 1]),
+        Some([0x64400001, 0, 0, 0])
+    );
+    let four: Vec<u8> = (1..=16).collect();
+    let list = managers::parse(&four).unwrap();
+    assert_eq!(managers::to_bytes(&list)[..], four);
+    for bad in [&[1, 2, 3][..], &[1; 20], &[0; 4], &[1, 2, 3, 4, 0, 0, 0, 0]] {
+        assert_eq!(managers::parse(bad), None);
+    }
+}
+
+#[test]
+fn managers_are_stored_beside_the_first_one() {
+    let mut m = Memory::default().powered();
+    assert_eq!(managers::stored(5, &m), [5, 0, 0, 0]);
+    for list in [[5, 6, 7, 8], [9, 5, 0, 0], [6, 0, 0, 0], [0; 4]] {
+        assert!(managers::store(&list, &mut m));
+        assert_eq!(m.peer, list[0]);
+        assert_eq!(managers::stored(m.peer, &m), list);
+    }
+    assert!(m.values.is_empty());
+    // Damaged or unreadable: only the first one
+    assert!(m.put(c"air", c"managers", &[1; 5]));
+    assert_eq!(managers::stored(5, &m), [5, 0, 0, 0]);
+    m.unreadable = true;
+    assert_eq!(managers::stored(5, &m), [5, 0, 0, 0]);
+}
+
+#[test]
+fn managers_change_their_list_and_stay_on_it() {
+    let list = |c: &Script| managers::to_bytes(&c.managers).to_vec();
+    let c = run(Script::default(), b"P\0\0\0\0");
+    assert!(c.output.is_empty());
+    // An empty list matches no address, not even an unknown one.
+    let c = run(
+        Script {
+            address: 9,
+            ..reserved()
+        },
+        b"P\0\0\0\0",
+    );
+    assert!(c.output.is_empty());
+
+    let c = run(reserved(), b"P\0\0\0\0");
+    assert_eq!((c.output[0], &c.output[1..]), (1, &list(&c)[..]));
+    assert!(c.log.is_empty());
+
+    let c = run(reserved(), b"P\0\0\0\x08\0\0\0\x02\0\0\0\x03");
+    assert_eq!((c.managers, &c.log[..]), ([2, 3, 0, 0], &["managers"][..]));
+    assert_eq!((c.output[0], &c.output[1..]), (1, &list(&c)[..]));
+
+    // Without the client, unfinished, and too long
+    let c = run(reserved(), b"P\0\0\0\x04\0\0\0\x01");
+    assert_eq!((c.output[0], c.managers, c.log.len()), (0, [1, 2, 0, 0], 0));
+    let c = run(reserved(), b"P\0\0\0\x08\0\0\0\x02\0\0");
+    assert_eq!((c.output[0], c.log.len()), (0, 0));
+    let c = run(reserved(), b"P\0\0\0\x14");
+    assert!(c.output.is_empty());
 }

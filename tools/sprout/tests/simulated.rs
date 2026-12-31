@@ -38,10 +38,13 @@ impl Tool {
                 work::run(&mut usb, &list, &sender, &stop);
             }
         });
-        let (app, effects) = App::new(vec![
-            release([0x2c, 0x91, 0x5f, 0x7d]),
-            wireguard_release([0x8e, 0x40, 0xb3, 0x16]),
-        ]);
+        let (app, effects) = App::new(
+            vec![
+                release([0x2c, 0x91, 0x5f, 0x7d]),
+                wireguard_release([0x8e, 0x40, 0xb3, 0x16]),
+            ],
+            None,
+        );
         let mut tool = Self {
             app,
             tasks,

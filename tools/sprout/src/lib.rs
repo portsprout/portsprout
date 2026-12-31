@@ -1,9 +1,10 @@
-//! Flashes and sets up Portsprout boards over USB.
+//! Sets up Portsprout boards over USB and manages them over the network.
 pub mod app;
 pub mod device;
 pub mod files;
 pub mod flash;
 pub mod link;
+pub mod remote;
 pub mod secret;
 pub mod service;
 pub mod ui;

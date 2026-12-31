@@ -236,7 +236,7 @@ fn gets_its_settings_in_the_emulator() {
     let network = || Network {
         ssid: "example-wifi".into(),
         passphrase: Secret::new(b"not a secret".to_vec()),
-        manager: Some([198, 51, 100, 1]),
+        managers: vec![[198, 51, 100, 1].into()],
         config: peer.then(|| Secret::new(tunnel_config())),
     };
     let read = |p: &str| std::fs::read(build.join(p)).unwrap();

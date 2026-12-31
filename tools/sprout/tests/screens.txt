@@ -208,10 +208,10 @@
 
     Name          example-wifi
     Passphrase    ••••••••••••••••
-  › Managed by
+  › Managed by    100.64.0.15
 
-    Optional. The tailnet address of the computer that may update the board
-    later.
+    Optional. Tailnet addresses of up to four computers that may manage the
+    board over the network. Put commas between them.
 
 
 
@@ -233,7 +233,7 @@
 
     Firmware     Tailscale, build 2c915f7d
     Wi-Fi        example-wifi, new
-    Updates      Only over USB
+    Updates      From 100.64.0.15 and over USB
 
     The board holds no program.
     The board stores its network when it starts.
@@ -514,7 +514,7 @@
 
     Firmware     Tailscale, build 2c915f7d
     Wi-Fi        example-wifi, new
-    Updates      Only over USB
+    Updates      From 100.64.0.15 and over USB
     Backup       board.bin
 
     This replaces the program on the board.
@@ -1184,7 +1184,7 @@
     Passphrase    ••••••••••••
   › Managed by    192.0.2.1
 
-    This address is not in AllowedIPs of the file.
+    An address is not in AllowedIPs of the file.
 
 
 

@@ -15,7 +15,7 @@ fn network() -> Network {
     Network {
         ssid: "example-wifi".into(),
         passphrase: Secret::new(b"not a secret".to_vec()),
-        manager: Some([100, 64, 0, 15]),
+        managers: vec![[100, 64, 0, 15].into(), [100, 64, 0, 16].into()],
         config: None,
     }
 }
@@ -140,14 +140,14 @@ fn the_reason_of_a_failed_connection_is_found_in_the_log() {
 }
 
 #[test]
-fn a_new_board_gets_manager_and_network() {
+fn a_new_board_gets_managers_and_network() {
     let mut p = Provisioning::new("portsprout-air 1", Some(network()));
     let frames = p.answer(&ready("portsprout-air 1"));
     let sent: Vec<_> = frames.iter().flat_map(|f| chunks(f.bytes())).collect();
     assert_eq!(
         sent,
         [
-            &[b'n', 100, 64, 0, 15][..],
+            &[b'n', 100, 64, 0, 15, 100, 64, 0, 16][..],
             b"s\x0cexample-wifinot a secret"
         ]
     );
@@ -166,6 +166,7 @@ fn a_wireguard_board_gets_its_configuration_before_the_network() {
     long.ssid = "\u{fb}".repeat(16);
     long.passphrase = Secret::new(vec![0xc0; 63]);
     long.config = Some(Secret::new(vec![0xdb; 367]));
+    long.managers = vec![[0xc0; 4].into(); 4];
     let mut p = Provisioning::new(WIREGUARD, Some(long));
     let frames = p.answer(&ready(WIREGUARD));
     // The decoder and the receive buffer of a board without credentials
@@ -176,7 +177,7 @@ fn a_wireguard_board_gets_its_configuration_before_the_network() {
     for b in bytes {
         got.extend(d.push(b).map(|f| (f[0], f.len())));
     }
-    assert_eq!(got, [(b'n', 5), (b'c', 368), (b's', 1 + 1 + 32 + 63)]);
+    assert_eq!(got, [(b'n', 17), (b'c', 368), (b's', 1 + 1 + 32 + 63)]);
 }
 
 #[test]

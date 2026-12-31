@@ -8,6 +8,7 @@ use crate::device::{Fault, Port};
 use crate::files::{self, LoadError, TunnelError};
 use crate::flash::{self, Board, ImageError, Plan, Program, Progress, Release, Row, Settings};
 use crate::link::{Link, Network, Report};
+use crate::remote;
 use crate::secret::Secret;
 use crate::service::{Access, SERVICES, Service};
 use crate::wireguard::{Tunnel, base64};
@@ -229,6 +230,7 @@ pub struct View {
 pub struct App {
     /// Images from the build folders.
     built: Vec<Release>,
+    own: Option<Ipv4Addr>,
     screen: Screen,
     now: Duration,
     /// When the screen appeared.
@@ -243,7 +245,8 @@ pub struct App {
     network: NetworkChoice,
     ssid: String,
     passphrase: Secret,
-    manager: String,
+    /// Addresses as they were typed
+    managers: String,
     tunnel_path: String,
     tunnel: Option<Tunnel>,
     /// The tunnel as the board needs it, with the preshared key.
@@ -262,9 +265,12 @@ const PASSPHRASE: usize = 63;
 
 impl App {
     /// The state after the start, and what to do first.
-    pub fn new(built: Vec<Release>) -> (Self, Vec<Effect>) {
+    ///
+    /// `own`: the tailnet address of this computer, which is proposed as a manager.
+    pub fn new(built: Vec<Release>, own: Option<Ipv4Addr>) -> (Self, Vec<Effect>) {
         let app = Self {
             built,
+            own,
             screen: Screen::Search { finished: false },
             now: Duration::ZERO,
             since: Duration::ZERO,
@@ -277,7 +283,7 @@ impl App {
             network: NetworkChoice::Keep,
             ssid: String::new(),
             passphrase: Secret::with_capacity(PASSPHRASE),
-            manager: String::new(),
+            managers: String::new(),
             tunnel_path: String::new(),
             tunnel: None,
             config: None,
@@ -562,7 +568,7 @@ impl App {
         self.network = NetworkChoice::Keep;
         self.ssid.clear();
         self.passphrase = Secret::with_capacity(PASSPHRASE);
-        self.manager.clear();
+        self.managers.clear();
         self.tunnel_path.clear();
         self.tunnel = None;
         self.config = None;
@@ -607,7 +613,7 @@ impl App {
         let network = new.then(|| Network {
             ssid: self.ssid.clone(),
             passphrase: std::mem::replace(&mut self.passphrase, Secret::with_capacity(PASSPHRASE)),
-            manager: self.manager().ok().flatten(),
+            managers: self.managers().unwrap_or_default(),
             config: self.config.take(),
         });
         let greeting = self.plan.as_ref().map_or("", |p| p.service.greeting);
@@ -681,7 +687,7 @@ impl App {
             Screen::TunnelFile { .. } => Some(Field::Tunnel),
             Screen::WiFi { at: 0, .. } => Some(Field::Name),
             Screen::WiFi { at: 1, .. } => Some(Field::Passphrase),
-            Screen::WiFi { .. } => Some(Field::Manager),
+            Screen::WiFi { .. } => Some(Field::Managers),
             _ => None,
         }
     }
@@ -693,7 +699,7 @@ impl App {
         let (value, room) = match field {
             Field::Passphrase => return self.passphrase.extend(bytes),
             Field::Name => (&mut self.ssid, 32),
-            Field::Manager => (&mut self.manager, 15),
+            Field::Managers => (&mut self.managers, 80),
             Field::Path => (&mut self.path, 1024),
             Field::Tunnel => (&mut self.tunnel_path, 1024),
         };
@@ -715,7 +721,7 @@ impl App {
         }
         let value = match field {
             Field::Name => &mut self.ssid,
-            Field::Manager => &mut self.manager,
+            Field::Managers => &mut self.managers,
             Field::Tunnel => &mut self.tunnel_path,
             _ => &mut self.path,
         };
@@ -934,6 +940,8 @@ impl App {
                 if self.release.as_ref().map(|r| r.service) != Some(release.service) {
                     self.erase_other = false;
                     (self.config, self.tunnel) = (None, None);
+                    // Its addresses belong to the network of one service.
+                    self.managers.clear();
                 }
                 self.release = Some(release);
                 self.after(Question::Firmware);
@@ -946,7 +954,7 @@ impl App {
         let problem = |at| match at {
             0 if self.ssid.is_empty() => Some("Enter the name of the network."),
             1 if self.passphrase.len() < 8 => Some("The passphrase has at least 8 characters."),
-            2 => self.manager().err(),
+            2 => self.managers().err(),
             _ => None,
         };
         // Report the first problem up to this field, wherever it is.
@@ -955,6 +963,9 @@ impl App {
             self.show(Screen::WiFi { at: i, installed });
             self.notice = Some(problem.into());
         } else if at < 2 {
+            if at == 1 && self.managers.is_empty() && !self.has_peer() {
+                self.managers = self.own.map_or_else(String::new, |a| a.to_string());
+            }
             self.show(Screen::WiFi {
                 at: at + 1,
                 installed,
@@ -967,24 +978,21 @@ impl App {
         Vec::new()
     }
 
-    /// Who may manage the board, or none.
-    fn manager(&self) -> Result<Option<[u8; 4]>, &'static str> {
-        if self.manager.is_empty() {
-            return Ok(None);
-        }
-        let address = self.manager.parse::<Ipv4Addr>().ok();
+    /// Who may manage the board, or nobody.
+    fn managers(&self) -> Result<Vec<Ipv4Addr>, &'static str> {
+        let list = remote::addresses(&self.managers)
+            .ok_or("Enter up to four IPv4 addresses with commas between them.")?;
         let (valid, problem) = match &self.tunnel {
             Some(t) => (
-                address.filter(|a| t.allows(*a)),
-                "This address is not in AllowedIPs of the file.",
+                list.iter().all(|a| t.allows(*a)),
+                "An address is not in AllowedIPs of the file.",
             ),
-            // 100.64.0.0/10
             None => (
-                address.filter(|a| a.octets()[0] == 100 && a.octets()[1] & 0xc0 == 64),
+                list.iter().all(|a| remote::in_tailnet(*a)),
                 "This is not a tailnet address. `tailscale ip -4` prints it.",
             ),
         };
-        valid.map(|a| Some(a.octets())).ok_or(problem)
+        valid.then_some(list).ok_or(problem)
     }
 
     /// What came of [`Effect::Browse`], [`Effect::Copy`] or [`Effect::CopyKey`].
@@ -1440,9 +1448,9 @@ impl App {
                     "2.4 GHz with WPA2. Capital letters matter.",
                     "The board stores it unencrypted in its flash.",
                     if self.has_peer() {
-                        "Optional. The tunnel address of the computer that may update the board later."
+                        "Optional. Tunnel addresses of up to four computers that may manage the board over the network. Put commas between them."
                     } else {
-                        "Optional. The tailnet address of the computer that may update the board later."
+                        "Optional. Tailnet addresses of up to four computers that may manage the board over the network. Put commas between them."
                     },
                 ];
                 v.body = vec![
@@ -1450,7 +1458,7 @@ impl App {
                         list: vec![
                             ("Name", self.shown(&self.ssid)),
                             ("Passphrase", "•".repeat(self.passphrase_length())),
-                            ("Managed by", self.shown(&self.manager)),
+                            ("Managed by", self.shown(&self.managers)),
                         ],
                         at: *at,
                     },
@@ -1880,9 +1888,10 @@ impl App {
             list.push(Block::Fact("Wi-Fi", format!("{name}, {how}")));
         }
         if !self.keeps_network() {
-            let who = match &self.manager[..] {
-                "" => "Only over USB".into(),
-                address => format!("From {} and over USB", self.shown(address)),
+            let who = match &self.managers().unwrap_or_default()[..] {
+                [] => "Only over USB".into(),
+                [a] => format!("From {} and over USB", self.shown(&a.to_string())),
+                list => format!("From {} computers and over USB", list.len()),
             };
             list.push(Block::Fact("Updates", who));
         }
@@ -1935,7 +1944,7 @@ impl App {
 enum Field {
     Name,
     Passphrase,
-    Manager,
+    Managers,
     Path,
     Tunnel,
 }
@@ -1954,7 +1963,7 @@ fn describe(board: &Board) -> String {
     format!("ESP32-C3 revision {major}.{minor} with {mb} MB of flash. {program}")
 }
 
-fn load_error(e: LoadError) -> String {
+pub fn load_error(e: LoadError) -> String {
     match e {
         LoadError::Io(std::io::ErrorKind::NotFound) => "There is no such file.".into(),
         LoadError::Io(kind) => sentence(&kind.to_string()),

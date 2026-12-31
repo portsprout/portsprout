@@ -43,6 +43,7 @@
 
 extern void air_main(void) __attribute__((noreturn));
 extern void air_server(void) __attribute__((noreturn));
+extern void air_wifi_failed(bool worked);
 extern void air_packet_out(const uint8_t *packet, size_t len, uint8_t *frame, size_t frame_len);
 
 static volatile bool got_ip;
@@ -121,16 +122,29 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
         if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
             ESP_LOGW("air", "Wi-Fi up: %d dBm, channel %u, 11n %u", ap.rssi, ap.primary, ap.phy_11n);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED && have_network) {
+        bool worked = got_ip;
         got_ip = false;
         const wifi_event_sta_disconnected_t *e = data;
         ESP_LOGW("air", "Wi-Fi down: reason %u, %d dBm", e->reason, e->rssi);
+        air_wifi_failed(worked); // may choose another network
         esp_wifi_connect();
     }
 }
-// Without an SSID the radio only runs, and joins nothing.
-bool air_wifi_start(const uint8_t *ssid, size_t ssid_len, const uint8_t *pass, size_t pass_len) {
+bool air_wifi_use(const uint8_t *ssid, size_t ssid_len, const uint8_t *pass, size_t pass_len) {
     wifi_config_t sta = {0};
     CHECK(ssid_len <= sizeof sta.sta.ssid && pass_len < sizeof sta.sta.password);
+    memcpy(sta.sta.ssid, ssid, ssid_len);
+    memcpy(sta.sta.password, pass, pass_len);
+    sta.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
+    // The default takes the first access point that answers, not the strongest.
+    sta.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+    sta.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &sta);
+    explicit_bzero(&sta, sizeof sta);
+    return err == ESP_OK;
+}
+// Without an SSID the radio only runs, and joins nothing.
+bool air_wifi_start(const uint8_t *ssid, size_t ssid_len, const uint8_t *pass, size_t pass_len) {
     have_network = ssid_len > 0;
     esp_log_level_set("wifi", ESP_LOG_WARN); // INFO prints the SSID and addresses
     esp_log_level_set("esp_netif_handlers", ESP_LOG_WARN);
@@ -144,17 +158,7 @@ bool air_wifi_start(const uint8_t *ssid, size_t ssid_len, const uint8_t *pass, s
     // With 802.11n, but without aggregated reception (sdkconfig.defaults).
     // Limited to 802.11b/g, the access point fell back to 1 Mbit/s.
     OK(esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N));
-    if (have_network) {
-        memcpy(sta.sta.ssid, ssid, ssid_len);
-        memcpy(sta.sta.password, pass, pass_len);
-        sta.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-        // The default takes the first access point that answers, not the strongest.
-        sta.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
-        sta.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-        esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &sta);
-        explicit_bzero(&sta, sizeof sta);
-        OK(err);
-    }
+    CHECK(!have_network || air_wifi_use(ssid, ssid_len, pass, pass_len));
     OK(esp_wifi_start());
     OK(esp_wifi_set_max_tx_power(TX_POWER_QUARTER_DBM));
     OK(esp_wifi_set_ps(WIFI_PS_NONE));

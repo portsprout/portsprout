@@ -162,7 +162,7 @@ static void test_the_tunnel_reaches_the_service(int listener) {
     EXPECT(out == &tunnel);
     if (!out) return;
     int fd = air_accept(listener);
-    EXPECT(fd >= 0 && air_from_reserved_peer(fd));
+    EXPECT(fd >= 0 && air_peer_address(fd) == RESERVED);
     segment(&tunnel, RESERVED, client, 1001, ntohl(out->tcp.seqno) + 1, TCP_ACK | TCP_PSH, "I\0\0\0", 5);
     char head[5];
     EXPECT(recv(fd, head, sizeof head, 0) == 5 && head[0] == 'I');
@@ -170,14 +170,9 @@ static void test_the_tunnel_reaches_the_service(int listener) {
 
     EXPECT(connect_from(&tunnel, OTHER) == &tunnel);
     fd = air_accept(listener);
-    EXPECT(fd >= 0 && !air_from_reserved_peer(fd));
+    EXPECT(fd >= 0 && air_peer_address(fd) == OTHER);
     close(fd);
-    air_reserve(0);
-    EXPECT(connect_from(&tunnel, RESERVED) == &tunnel);
-    fd = air_accept(listener);
-    EXPECT(fd >= 0 && !air_from_reserved_peer(fd));
-    close(fd);
-    air_reserve(RESERVED);
+    EXPECT(air_peer_address(fd) == 0);
 }
 
 // Wi-Fi delivers packets for any address of the board. The packet filter only
@@ -229,7 +224,6 @@ int main(int argc, char **argv) {
     start(argc > 1 && !strcmp(argv[1], "wireguard"));
     printf("tunnel %s\n", tunnel_name);
     test_without_a_tunnel_there_is_no_service();
-    air_reserve(RESERVED);
     int listener = air_listen(BOARD, PORT);
     if (listener < 0) {
         printf("cannot listen\n");

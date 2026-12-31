@@ -292,7 +292,9 @@ impl Boot {
 pub struct Release {
     pub service: &'static Service,
     pub build: String,
-    image: Arc<[u8]>,
+    file: Arc<[u8]>,
+    /// Without a signature that may follow
+    len: usize,
     boot: Option<Boot>,
 }
 
@@ -303,13 +305,19 @@ impl Release {
         Ok(Self {
             service: service::by_project(&name).ok_or(ImageError::UnknownProgram)?,
             build,
-            image: image[..end].into(),
+            file: image.into(),
+            len: end,
             boot,
         })
     }
 
+    /// The whole file, as a board gets it over the network.
+    pub fn file(&self) -> &[u8] {
+        &self.file
+    }
+
     pub fn size(&self) -> u32 {
-        self.image.len() as u32
+        self.len as u32
     }
 
     /// The layout that `board` has after the installation.
@@ -644,7 +652,12 @@ impl Plan {
                 });
             }
         };
-        write(Area::Slot(target), slot.start, &release.image, BLOCK);
+        write(
+            Area::Slot(target),
+            slot.start,
+            &release.file[..release.len],
+            BLOCK,
+        );
         if let Some(boot) = boot {
             if !board.holds(0, &boot.bootloader) {
                 write(Area::Startup, 0, &boot.bootloader, SECTOR);

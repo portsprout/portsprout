@@ -3,7 +3,7 @@ mod board;
 mod github;
 mod network;
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::net::{Ipv4Addr, TcpListener};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -375,4 +375,21 @@ fn a_build_without_network_access_asks_nobody() {
     assert!(run("--version").contains("without access to GitHub"));
     assert_eq!(run("versions"), "No version is known.\n");
     assert_eq!(github.count(), 0);
+}
+
+/// A board that sends one byte at a time does not hold a request open.
+#[test]
+fn a_slow_answer_ends() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    std::thread::spawn(move || {
+        let mut c = listener.accept().unwrap().0;
+        while c.write_all(&[1]).is_ok() {
+            std::thread::sleep(Duration::from_millis(500));
+        }
+    });
+    let start = std::time::Instant::now();
+    let answer = Remote::new(&address).unwrap().route(&[]);
+    assert!(matches!(answer, Err(Trouble::NoAnswer(_))), "{answer:?}");
+    assert!(start.elapsed() < Duration::from_secs(20));
 }

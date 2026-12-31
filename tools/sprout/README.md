@@ -250,7 +250,8 @@ sprout access cabin verify
 ```
 
 Before anything is opened, `sprout` shows the device, the ports and the network, and asks.
-`--yes` answers for scripts. Closing needs no answer and holds at once. The board restarts
+`--yes` answers for scripts. Closing needs no answer and holds at once. Only `clear` asks,
+because it deletes the settings. The board restarts
 for another device, and when the first service is turned on. Another device takes the place
 of the one before. `remove` deletes services, and `clear` everything. The router of the
 network is refused as a device unless `--router` is given.

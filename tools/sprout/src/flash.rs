@@ -235,11 +235,17 @@ fn release_data(image: &[u8]) -> (String, Option<u32>, Option<u32>) {
     (printable(version), security, options)
 }
 
-/// Text from a board or a file, without characters that control a terminal.
+/// Text from a board or a file, without characters that control a terminal or change the
+/// direction of the text around them.
 pub fn printable(b: &[u8]) -> String {
     String::from_utf8_lossy(b)
         .chars()
-        .map(|c| if c.is_control() { '?' } else { c })
+        .map(|c| match c {
+            '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' => '?',
+            '\u{2066}'..='\u{2069}' => '?',
+            c if c.is_control() => '?',
+            c => c,
+        })
         .collect()
 }
 

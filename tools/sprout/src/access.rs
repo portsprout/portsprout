@@ -406,8 +406,10 @@ pub struct Plan {
     generation: u32,
     /// `None`: nothing is left.
     pub route: Option<Route>,
-    /// More can be reached than before. A person has to agree.
+    /// More can be reached than before.
     pub opens: bool,
+    /// A person has to agree, because the plan opens something or forgets everything.
+    pub asks: bool,
     /// The network that the services belonged to, if the board is on another one now
     pub moved: Option<Network>,
     /// The device whose services this removes, because a board shares one device only
@@ -421,6 +423,7 @@ impl Plan {
         }
         let opens = matches!(edit, Edit::Allow { .. } | Edit::Enable(_) | Edit::On);
         let clears = edit == Edit::Clear;
+        let router = matches!(edit, Edit::Allow { router: true, .. });
         let mut route = Self::edited(edit, now)?.filter(|r| !r.services.is_empty());
         let mut moved = None;
         if let Some(r) = &mut route {
@@ -431,6 +434,8 @@ impl Plan {
                 )?;
                 if !now.at_home() {
                     moved = now.route.as_ref().map(|r| r.network.clone());
+                    // The permission was for the router of the other network.
+                    r.router = router;
                 }
                 r.network = here.clone();
             } else if r.is_on() && !now.at_home() {
@@ -452,6 +457,7 @@ impl Plan {
             generation: now.generation,
             route,
             opens,
+            asks: opens || clears,
             moved,
             replaced,
         })
@@ -465,13 +471,22 @@ impl Plan {
                 _ => now.summary(),
             })
         };
+        // What is off stays off, except the services that are named now.
+        let wake = |route: &mut Route| {
+            if !route.on {
+                route.services.iter_mut().for_each(|s| s.on = false);
+                route.on = true;
+            }
+        };
         let switch = |names: &[String], on| {
             let mut route = old()?;
+            if on {
+                wake(&mut route);
+            }
             for name in names {
                 let i = route.find(name)?;
                 route.services[i].on = on;
             }
-            route.on |= on;
             Ok(Some(route))
         };
         match edit {
@@ -495,11 +510,7 @@ impl Plan {
                     services: Vec::new(),
                 });
                 route.router |= router;
-                // One that was turned off stays off, except the services that are named now.
-                if !route.on {
-                    route.services.iter_mut().for_each(|s| s.on = false);
-                    route.on = true;
-                }
+                wake(route);
                 for new in services {
                     match route.services.iter_mut().find(|s| s.same(&new)) {
                         Some(s) if new.name.is_empty() => s.on = true,
@@ -575,6 +586,13 @@ impl Plan {
         let Some(route) = &self.route else {
             return out;
         };
+        if route.router {
+            out.push(format!(
+                "The router of the network may be shared. If {} is the router, others reach its \
+                 settings.",
+                route.host
+            ));
+        }
         if let Some(old) = self.replaced {
             out.push(format!(
                 "A board shares one device. {} takes the place of {old}, whose services are removed.",
@@ -605,11 +623,11 @@ impl Plan {
     }
 }
 
-/// A line for each service, and whether it is on
+/// A line for each service, and whether it is on. None is while the route is off.
 pub fn services(route: &Route) -> Vec<(String, bool)> {
     let line = |s: &Service| {
         let text = format!("  {:<10} {}", s.place(), s.name);
-        (text.trim_end().to_owned(), s.on)
+        (text.trim_end().to_owned(), route.on && s.on)
     };
     route.services.iter().map(line).collect()
 }
@@ -689,10 +707,11 @@ pub struct Finding {
 }
 
 /// Tries every shared TCP port from this computer and one that is not shared. The counters of
-/// the board tell what it did with the attempt. `reach`: whether a connection was made
+/// the board tell what it did with the attempt. `reach`: whether a connection was made, and
+/// whether it took the same way as one to the board. See `Remote::reach`.
 pub fn verify(
     board: &Remote,
-    reach: impl Fn(SocketAddrV4) -> io::Result<()>,
+    reach: impl Fn(SocketAddrV4) -> io::Result<bool>,
 ) -> Result<Vec<Finding>, String> {
     let mut before = look(board)?;
     let route = match &before.route {
@@ -700,15 +719,16 @@ pub fn verify(
         _ => return Err(before.summary()),
     };
     let mut attempt = |port| -> Result<_, String> {
-        let connected = reach(SocketAddrV4::new(route.host, port)).is_ok();
+        let way = reach(SocketAddrV4::new(route.host, port));
         let after = look(board)?;
         let rose = |at: usize| after.count(at) > before.count(at);
         let passed = rose(counter::TO_HOST);
-        let answered = rose(counter::FROM_HOST);
+        // Somebody else can use the service at the same time.
+        let answered = rose(counter::FROM_HOST) && matches!(way, Ok(true));
         let policy = counter::POLICY.iter().any(|&at| rose(at));
         let unlisted = rose(counter::NOT_LISTED);
         before = after;
-        Ok((connected, passed, answered, policy, unlisted))
+        Ok((way.is_ok(), passed, answered, policy, unlisted))
     };
     let finding = |good, text: String| Finding { good, text };
     const BESIDE: &str =

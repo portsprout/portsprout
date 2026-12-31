@@ -89,12 +89,17 @@ A build identifier tells two images apart, but not which one is newer. `sprout` 
 Everything but the last two can be installed deliberately: on the page of versions, with
 `v`, or with `sprout update BOARD local`.
 
-An image can lack an option that was built into the version on the board, such as the
-[route to a LAN host](../../docs/guides/air-lan-host.md). `sprout` then says what the board
-loses, leaves it out when all boards are updated, and installs the image only if this is
-confirmed. A board from before version 0.1.0 does not report its options, and `sprout` can
-only point that out. It compares the options, not their content: a route to another host
-looks the same.
+A board can also lose or gain an option that was built into an image, such as the
+[route to a LAN host](../../docs/guides/air-lan-host.md). `sprout` installs the image only
+after a confirmation, and leaves the board out when all are updated, if
+
+- the image lacks an option of the board,
+- the board does not report its options, as before version 0.1.0,
+- one of the two has an option that this `sprout` does not know, or
+- the image has a route built in. The option does not say to which host, so two images with
+  the same option can open different ones.
+
+The question before an update of all boards names those that are left out, with the reason.
 
 An update keeps the Wi-Fi networks, the managers and the identity of the board, which are
 stored apart from the program.
@@ -163,7 +168,7 @@ name, which the admin console of the tailnet shows.
 | Command | Effect |
 | --- | --- |
 | `status` | Shows state, signal, version and free memory. Any peer that reaches the board can ask |
-| `update` | Installs [an update](#what-counts-as-an-update) if there is one. `local` after the board stands for the image that was built last on this computer, whatever its version, and a path for that file. An older version needs `--downgrade`, and one that takes away an option of the board `--remove-options`. It waits until the board has restarted. If the new version cannot be reached, the board returns to the previous one after ten minutes |
+| `update` | Installs [an update](#what-counts-as-an-update) if there is one. `local` after the board stands for the image that was built last on this computer, whatever its version, and a path for that file. An older version needs `--downgrade`, and one that takes away an option of the board, or may do so, `--remove-options`. It waits until the board has restarted. If the new version cannot be reached, the board returns to the previous one after ten minutes |
 | `add-wifi` | Adds a network, or changes the passphrase of a known one. The board uses it from its next start on. `sprout add-wifi < file` reads the name and the passphrase from two lines |
 | `managers` | Shows the list of managers, or replaces it. The new list has to contain this computer |
 | `rename` | Gives a board in the list of this computer another name |

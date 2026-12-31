@@ -465,6 +465,7 @@ fn card(c: Card) -> Json {
             "choices",
             c.choices.into_iter().map(choice).collect::<Vec<_>>().into(),
         ),
+        ("left_out", c.left_out.into()),
         ("networks", d.networks.clone().into()),
         ("sign", sign.into()),
         ("state", c.line.state.into()),

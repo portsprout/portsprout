@@ -215,7 +215,9 @@ fn the_command_updates_only_as_asked() {
         (None, "", &[], false, "sprout cannot tell which one is newer"),
         (Some(("0.1.0", 1, 0)), "0.2.0-dev", &[], false, "write local after the board"),
         (Some(("0.3.0", 1, 0)), "0.2.0", &[], false, "It is older"),
-        (None, "0.2.0", &["local"], true, "does not say with which options"),
+        // A board that does not say what it can do needs a confirmation.
+        (None, "0.2.0", &["local"], false, "add --remove-options."),
+        (None, "0.2.0", &["local", "--remove-options"], true, "does not say with which options"),
         (Some(("0.1.0-dev", 1, 0)), "0.1.0-dev", &["local"], true, "another build of the same version"),
         // An older version and lost options need their word.
         (Some(("0.3.0", 1, 0)), "0.2.0", &["local"], false, "add --downgrade."),

@@ -122,11 +122,13 @@ function one({ notice, busy }, board) {
 }
 
 
-function updateAll(count) {
+function updateAll(count, boards) {
+  const out = boards.filter((b) => b.left_out);
   return {
     key: 'update all',
     title: `Update ${count} boards?`,
     text: `One after the other. If one fails, the rest keep their version. ${RETURNS}`,
+    body: out.map((b) => ({ kind: 'text', text: `${b.name} is left out. ${b.left_out}` })),
     actions: [
       { label: 'Update', kind: 'main', call: 'update', then: '/' },
       { label: 'Not now', go: '/' },
@@ -186,7 +188,7 @@ export function pageFor(path, state, extra) {
   const ready = together(state.boards);
   if (place === 'setup') return setupPage(state);
   if (place === 'add') return add();
-  if (place === 'update' && ready && !state.busy) return updateAll(ready);
+  if (place === 'update' && ready && !state.busy) return updateAll(ready, state.boards);
   const board = place === 'board'
     && state.boards.find((b) => encodeURIComponent(b.address) === address);
   if (!board) return list(state);

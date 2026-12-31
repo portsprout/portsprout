@@ -430,7 +430,14 @@ fn the_settings_of_a_board_change_over_the_network() {
     assert!(web.until(r#""id":"file""#).contains(r#""busy":false"#));
     assert_eq!(ask(&a, "update", "").0, 400);
     assert_eq!(ask(&a, "update", r#","version":"x""#).0, 400);
-    assert_eq!(ask(&a, "update", r#","version":"file""#).0, 200);
+    let (status, why) = ask(&a, "update", r#","version":"file""#);
+    assert!(
+        status == 400 && why.contains("does not say with which options"),
+        "{why}"
+    );
+    assert!(board.lock().unwrap().image.is_empty());
+    let agreed = r#","version":"file","agreed":"loss""#;
+    assert_eq!(ask(&a, "update", agreed).0, 200);
     web.until(r#""build":"07070707""#);
     assert!(board.lock().unwrap().image == image);
     // An update does not touch what is stored on the board.

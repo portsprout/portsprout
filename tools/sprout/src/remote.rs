@@ -5,6 +5,8 @@ use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use rustix::net::sockopt::set_socket_send_buffer_size;
+
 use crate::flash::printable;
 use crate::link::{Report, network_body};
 use crate::secret::Secret;
@@ -13,6 +15,9 @@ pub const PORT: u16 = 7777;
 /// How many computers can manage a board.
 pub const MANAGERS: usize = 4;
 const PIECE: usize = 4096;
+/// Bytes that this computer holds for a slow board. The system would take the whole
+/// image at once, and the progress would only show that.
+const WAITING: usize = 16 * 1024;
 /// The board returns to its previous version after ten minutes.
 const PATIENCE: Duration = Duration::from_secs(11 * 60);
 
@@ -175,6 +180,7 @@ impl Remote {
         mut progress: impl FnMut(usize),
     ) -> Result<(), Trouble> {
         let mut c = self.connect()?;
+        set_socket_send_buffer_size(&c, WAITING).map_err(|e| Trouble::NoAnswer(e.kind()))?;
         c.write_all(&head(b'U', image.len())).map_err(unanswered)?;
         let mut sent = 0;
         while sent < image.len() {

@@ -109,6 +109,7 @@ const KINDS = {
   text: (i) => el('p', null, i.text),
   note: (i) => el('p.note', null, i.text),
   message: (i) => el('p.message', { role: 'status' }, i.text),
+  warning: (i) => el('p.message', null, i.text),
   problem: (i) => el('p.problem', { role: 'alert' }, icon('warn'), i.text),
   status: (i) => el('p', { role: 'status' }, i.waiting ? sign('wait', i.text) : i.text),
   steps: (i) => el('ol', null, i.list.map((t) => el('li', null, t))),

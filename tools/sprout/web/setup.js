@@ -11,10 +11,11 @@ export const INTRO = {
 
 const LEAVE = { call: 'leave', then: '/' };
 
-function action({ label, kind, answer, file, link, copy }, page) {
+function action({ label, kind, answer, file, link, copy, board }, page) {
   const base = { label, kind: kind ?? undefined };
   if (link) return { ...base, link };
   if (copy) return { ...base, copy };
+  if (board) return { ...base, call: 'leave', then: `/board/${encodeURIComponent(board)}` };
   if (answer === 'leave') return { ...base, ...LEAVE };
   return { ...base, file: file && 'text', call: 'answer', with: { page, answer } };
 }

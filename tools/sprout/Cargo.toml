@@ -17,6 +17,7 @@ rustix = { version = "1.1.7", default-features = false, features = ["std", "even
 serialport = { version = "4.10", default-features = false }
 md-5 = "0.11"
 sha2 = "0.11"
+semver = "1.0.28"
 signal-hook = { version = "0.3.18", default-features = false }
 
 [dev-dependencies]

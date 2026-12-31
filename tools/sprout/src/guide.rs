@@ -13,6 +13,7 @@ use sprout::files;
 use sprout::remote;
 use sprout::store::{self, Store};
 use sprout::usb::Usb;
+use sprout::version::Build;
 use sprout::work::{self, News, Task};
 
 pub struct Guide {
@@ -72,9 +73,15 @@ impl Guide {
         }
         if let Some((address, project, build, network)) = self.app.installed() {
             let address = address.to_string();
+            // It says its version when the list asks it.
+            let runs = Build {
+                project: project.into(),
+                id: build.into(),
+                ..Build::default()
+            };
             if self.noted.as_ref() != Some(&address) {
                 let change = store.change(|all| {
-                    store::remember(all, &address, project, build);
+                    store::remember(all, &address, &runs);
                     store::add_network(all, &address, &network);
                 });
                 self.noted = Some(address);

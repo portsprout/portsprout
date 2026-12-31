@@ -1,9 +1,12 @@
 // The boards that this computer knows. Every page is a description that view.js draws.
 import { advanced } from './advanced.js';
 import { INTRO, setupPage } from './setup.js';
+import { RETURNS, version, versions } from './versions.js';
 import { el, sign } from './view.js';
 
 export const pathOf = (board, page = '') => `/board/${encodeURIComponent(board.address)}${page}`;
+/** The boards that get their update without a further question */
+const together = (boards) => boards.filter((b) => b.ready?.asks === '').length;
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 
 const OPEN = 'cable=on board=on wifi=on net=on vpn=on you=on';
@@ -46,13 +49,14 @@ function list({ boards, notice, busy, setup }) {
     const actions = setup ? [{ ...start, kind: 'main' }] : INTRO.actions;
     return { ...INTRO, key: 'none', body: message, actions: [...actions, add] };
   }
-  const update = { label: `Update ${ready} boards`, kind: 'main', go: '/update' };
+  const all = together(boards);
+  const update = { label: `Update ${all} boards`, kind: 'main', go: '/update' };
   return {
     key: 'list',
     title: 'Your boards.',
     text: ready ? `An update is ready for ${plural(ready, 'one board', 'boards')}.` : undefined,
     body: [...message, { kind: 'node', node: el('ul.boards', null, boards.map(row)) }],
-    actions: [...(ready > 1 && !busy ? [update] : []), start, add],
+    actions: [...(all > 1 && !busy ? [update] : []), start, add],
     way: '',
     wide: true,
   };
@@ -82,9 +86,9 @@ function one({ notice, busy }, board) {
     }
     const known = uptime === null ? { value: board.address } : { sign: 'ok', value: 'Connected', note: board.address };
     body.push({ kind: 'fact', name: board.service || 'Address', ...known });
-    if (board.build) {
-      const note = board.ready ? `Build ${board.ready} on this computer can replace it.` : undefined;
-      body.push({ kind: 'fact', name: 'Software', sign: board.ready ? 'ready' : undefined, value: `Build ${board.build}`, note });
+    if (board.version) {
+      const note = board.ready ? `${board.ready.name} can replace it.` : undefined;
+      body.push({ kind: 'fact', name: 'Software', sign: board.ready ? 'ready' : undefined, value: board.version, note });
     }
     if (board.answered) {
       body.push({ kind: 'note', text: silent ? `Last answer ${board.answered} ago.` : `Read through the tunnel ${board.answered} ago.` });
@@ -92,7 +96,10 @@ function one({ notice, busy }, board) {
   }
   const actions = [];
   if (board.ready && !busy) {
-    actions.push({ label: 'Update', kind: 'main', go: pathOf(board, '/update') });
+    actions.push({ label: 'Update', kind: 'main', go: pathOf(board, `/versions/${board.ready.id}`) });
+  }
+  if (board.choices.length) {
+    actions.push({ label: 'Versions', kind: 'plain', go: pathOf(board, '/versions') });
   }
   if (!board.updating) {
     actions.push({ label: 'Rename', kind: 'plain', go: pathOf(board, '/rename') });
@@ -112,21 +119,6 @@ function one({ notice, busy }, board) {
   };
 }
 
-const RETURNS = 'If the new version cannot be reached, the board returns to the previous one after ten minutes.';
-
-function update(board) {
-  const back = pathOf(board);
-  return {
-    key: 'update',
-    title: `Update ${board.name}?`,
-    text: `Build ${board.ready} on this computer replaces ${board.build}. Wi-Fi and connection stay. ${RETURNS}`,
-    actions: [
-      { label: 'Update', kind: 'main', call: 'update', with: { address: board.address }, then: back },
-      { label: 'Not now', go: back },
-    ],
-    way: WAYS.open,
-  };
-}
 
 function updateAll(count) {
   return {
@@ -189,14 +181,18 @@ function add() {
  */
 export function pageFor(path, state, extra) {
   const [, place, address, page, tab] = path.split('/');
-  const ready = state.boards.filter((b) => b.ready).length;
+  const ready = together(state.boards);
   if (place === 'setup') return setupPage(state);
   if (place === 'add') return add();
   if (place === 'update' && ready && !state.busy) return updateAll(ready);
   const board = place === 'board'
     && state.boards.find((b) => encodeURIComponent(b.address) === address);
   if (!board) return list(state);
-  if (page === 'update' && board.ready && !state.busy) return update(board);
+  if (page === 'versions' && !board.updating) {
+    const choice = board.choices.find((c) => c.id === tab);
+    const shown = choice ? version(board, choice, pathOf(board), state.busy) : versions(board, pathOf(board));
+    return { ...shown, way: wayOf(board) };
+  }
   if (page === 'rename') return rename(board);
   if (page === 'forget' && !board.updating) return forget(board);
   if (page === 'advanced') return { ...advanced(state, board, pathOf(board), tab, extra), way: wayOf(board) };

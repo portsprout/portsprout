@@ -8,9 +8,10 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::flash::printable;
+use crate::version::{Build, comparable};
 
-const TITLE: &str = "# Portsprout boards. Tabs separate name, address, program, build, \
-                     time of the last answer and Wi-Fi networks.";
+const TITLE: &str = "# Portsprout boards. Tabs separate name, address, program, version \
+                     and build, time of the last answer and Wi-Fi networks.";
 pub const LONGEST_NAME: usize = 24;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -20,11 +21,25 @@ pub struct Device {
     pub address: String,
     /// The project name of the image
     pub project: String,
+    /// Empty if the board has not said it
+    pub version: String,
     pub build: String,
     /// Seconds since 1970, or 0
     pub seen: u64,
     /// Names of the networks that this computer gave the board
     pub networks: Vec<String>,
+}
+
+impl Device {
+    /// What it ran when it answered last
+    pub fn runs(&self) -> Build {
+        Build {
+            project: self.project.clone(),
+            version: self.version.clone(),
+            id: self.build.clone(),
+            ..Build::default()
+        }
+    }
 }
 
 pub fn now() -> u64 {
@@ -38,11 +53,18 @@ fn parse(text: &str) -> Option<Vec<Device>> {
         .filter(|l| !l.is_empty() && !l.starts_with('#'));
     let device = |line: &str| {
         let mut parts = line.split('\t').map(str::to_owned);
+        let name = parts.next().filter(|n| !n.is_empty())?;
+        let address = parts.next().filter(|a| !a.is_empty())?;
+        let project = parts.next()?;
+        // One column for both, because an earlier sprout counts the columns.
+        let runs = parts.next()?;
+        let (version, build) = runs.rsplit_once(' ').unwrap_or(("", &runs));
         Some(Device {
-            name: parts.next().filter(|n| !n.is_empty())?,
-            address: parts.next().filter(|a| !a.is_empty())?,
-            project: parts.next()?,
-            build: parts.next()?,
+            name,
+            address,
+            project,
+            version: comparable(version),
+            build: build.to_owned(),
             seen: parts.next()?.parse().ok()?,
             networks: parts.collect(),
         })
@@ -54,7 +76,9 @@ fn text(list: &[Device]) -> String {
     let mut out = format!("{TITLE}\n");
     for d in list {
         let seen = d.seen.to_string();
-        let fixed = [&d.name, &d.address, &d.project, &d.build, &seen];
+        let build = format!("{} {}", d.version, d.build);
+        let build = build.trim_start().to_owned();
+        let fixed = [&d.name, &d.address, &d.project, &build, &seen];
         let all: Vec<_> = fixed
             .into_iter()
             .chain(&d.networks)
@@ -72,7 +96,7 @@ pub fn find<'a>(list: &'a [Device], text: &str) -> Option<&'a Device> {
 }
 
 /// Notes what a board has answered. A new board gets a name.
-pub fn remember(list: &mut Vec<Device>, address: &str, project: &str, build: &str) {
+pub fn remember(list: &mut Vec<Device>, address: &str, runs: &Build) {
     let at = list.iter().position(|d| d.address == address);
     let at = at.unwrap_or_else(|| {
         let name = (1..)
@@ -89,8 +113,9 @@ pub fn remember(list: &mut Vec<Device>, address: &str, project: &str, build: &st
         });
         list.len() - 1
     });
-    list[at].project = project.to_owned();
-    list[at].build = build.to_owned();
+    list[at].project.clone_from(&runs.project);
+    list[at].version.clone_from(&runs.version);
+    list[at].build.clone_from(&runs.id);
     list[at].seen = now();
 }
 

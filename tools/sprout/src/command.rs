@@ -7,12 +7,13 @@ use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers
 use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use sprout::files;
 use sprout::flash::Release;
-use sprout::fleet::{span, suits};
+use sprout::fleet::{LOCAL, span};
 use sprout::link::Report;
 use sprout::remote::{self, Info, Remote, Trouble, explain};
 use sprout::secret::Secret;
 use sprout::service;
 use sprout::store::{self, Store};
+use sprout::version::{Agreed, Build, Change, Relation};
 
 /// The name that a board has in a tailnet
 const BOARD: &str = "portsprout-air";
@@ -21,10 +22,20 @@ const COMMANDS: [&str; 6] = [
     "status", "update", "add-wifi", "managers", "rename", "forget",
 ];
 
+/// Which image a board gets
+#[derive(Debug, PartialEq)]
+pub enum Wanted {
+    /// A release that is newer than the version on the board
+    Newer,
+    /// The newest image that was built on this computer
+    Local,
+    File(PathBuf),
+}
+
 #[derive(Debug, PartialEq)]
 pub enum Action {
     Status,
-    Update(Option<PathBuf>),
+    Update(Wanted, Agreed),
     AddWiFi,
     /// Shows the list if this one is empty.
     Managers(Vec<Ipv4Addr>),
@@ -40,13 +51,24 @@ pub struct Command {
 
 impl Command {
     /// `None` if `name` is not a command.
-    pub fn parse(
-        name: &str,
-        mut args: impl Iterator<Item = String>,
-    ) -> Option<Result<Self, String>> {
+    pub fn parse(name: &str, args: impl Iterator<Item = String>) -> Option<Result<Self, String>> {
         if !COMMANDS.contains(&name) {
             return None;
         }
+        let mut agreed = Agreed::default();
+        let mut args = args.filter(|a| match &a[..] {
+            "--downgrade" if name == "update" => {
+                agreed.older = true;
+                false
+            }
+            "--remove-options" if name == "update" => {
+                agreed.loss = true;
+                false
+            }
+            _ => true,
+        });
+        // The options can stand anywhere.
+        let mut args = args.by_ref().collect::<Vec<_>>().into_iter();
         let board = match args.next() {
             Some(b) => b,
             None if matches!(name, "rename" | "forget") => {
@@ -59,7 +81,17 @@ impl Command {
         }
         let action = match name {
             "status" => Action::Status,
-            "update" => Action::Update(args.next().map(|p| files::expand(&p))),
+            "update" => {
+                let wanted = match args.next() {
+                    None => Wanted::Newer,
+                    Some(w) if w == LOCAL => Wanted::Local,
+                    Some(w) if w.starts_with('-') => {
+                        return Some(Err(format!("Unknown option {w}. See sprout --help.")));
+                    }
+                    Some(path) => Wanted::File(files::expand(&path)),
+                };
+                Action::Update(wanted, agreed)
+            }
             "add-wifi" => Action::AddWiFi,
             "rename" => match args.next() {
                 Some(new) => Action::Rename(new),
@@ -101,7 +133,7 @@ impl Command {
         }
         let board = Remote::new(known.as_ref().unwrap_or(&self.board)).map_err(explain)?;
         let network = match self.action {
-            Action::Update(path) => update(&board, path, starts).map(|()| None),
+            Action::Update(w, agreed) => update(&board, w, agreed, starts).map(|()| None),
             Action::AddWiFi => add_wifi(&board).map(Some),
             Action::Managers(list) => managers(&board, &list).map(|()| None),
             _ => return status(&board, &store),
@@ -122,7 +154,7 @@ fn unusable(e: io::Error) -> String {
 fn note(store: &Store, board: &Remote, project: &str, info: &Info, network: Option<&str>) {
     let address = board.address();
     let change = store.change(|all| {
-        store::remember(all, &address, project, &info.build);
+        store::remember(all, &address, &Build::on_board(project, info));
         store::add_network(all, &address, network.unwrap_or_default());
     });
     if let Err(e) = change {
@@ -133,53 +165,97 @@ fn note(store: &Store, board: &Remote, project: &str, info: &Info, network: Opti
 fn status(board: &Remote, store: &Store) -> Result<(), String> {
     let (project, info) = board.look().map_err(explain)?;
     let name = service::by_project(&project).map_or(&project[..], |s| s.name);
-    println!("{}", describe(name, &info));
+    println!("{}", describe(name, &project, &info));
     note(store, board, &project, &info, None);
     Ok(())
 }
 
-fn describe(service: &str, i: &Info) -> String {
+fn describe(service: &str, project: &str, i: &Info) -> String {
     let state = match i.report {
         Report::Online { .. } => "Online",
         Report::Reconnecting => "Reconnecting",
         _ => "Not connected",
     };
+    let software = match &Build::on_board(project, i).version[..] {
+        "" => format!("build {}, without a version", i.build),
+        version => format!("version {version}, build {}", i.build),
+    };
     format!(
         "{state}, {} dBm, running for {}\n\
-         {service}, build {}\n\
+         {service}, {software}\n\
          Free memory {} KB, {} KB at the lowest",
         i.signal,
         span(i.uptime),
-        i.build,
         i.free / 1024,
         i.lowest / 1024
     )
 }
 
-fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(), String> {
-    let (project, info) = board.look().map_err(explain)?;
-    let running = service::known(&project)?;
-    let release: Release = match path {
-        Some(p) => files::load(&p).map_err(sprout::app::load_error)?,
-        None => files::built(starts)
+/// The image that was asked for, if the board may get it.
+fn choose(
+    board: &Build,
+    wanted: Wanted,
+    agreed: Agreed,
+    starts: &[PathBuf],
+) -> Result<Option<(Release, Change)>, String> {
+    let service = service::known(&board.project)?;
+    let by_itself = wanted == Wanted::Newer;
+    let release = match wanted {
+        Wanted::File(path) => files::load(&path).map_err(sprout::app::load_error)?,
+        Wanted::Newer | Wanted::Local => files::built(starts)
             .into_iter()
-            .find(|r| r.service == running)
+            .find(|r| r.service == service)
             .ok_or_else(|| {
-                format!(
-                    "No image of {} was found. Give its path after the board.",
-                    running.name
-                )
+                let name = service.name;
+                format!("No image of {name} was found. Give its path after the board.")
             })?,
     };
-    suits(running, &release)?;
-    if info.build == release.build {
-        println!("The board already runs build {}.", info.build);
-        return Ok(());
+    let image = Build::from(&release);
+    let change = Change::new(board, &image);
+    if change.relation == Relation::Same {
+        println!("The board already runs {}.", board.phrase());
+        return Ok(None);
     }
-    println!(
-        "{}: build {} replaces {}.",
-        running.name, release.build, info.build
-    );
+    if by_itself && !change.is_update() {
+        return Err(format!(
+            "There is no newer release for the board. It runs {}, and this computer has {}. {} To \
+             install it anyway, write {LOCAL} after the board.",
+            board.phrase(),
+            image.phrase(),
+            change.notes().join(" ")
+        ));
+    }
+    if let Err(mut why) = change.permit(agreed) {
+        let asks = change.asks();
+        let mut options = Vec::new();
+        if change.possible() && asks.older {
+            options.push("--downgrade");
+        }
+        if change.possible() && asks.loss {
+            options.push("--remove-options");
+        }
+        if !options.is_empty() {
+            why += &format!(" To install it, add {}.", options.join(" "));
+        }
+        return Err(why);
+    }
+    Ok(Some((release, change)))
+}
+
+fn update(
+    board: &Remote,
+    wanted: Wanted,
+    agreed: Agreed,
+    starts: &[PathBuf],
+) -> Result<(), String> {
+    let (project, info) = board.look().map_err(explain)?;
+    let runs = Build::on_board(&project, &info);
+    let Some((release, change)) = choose(&runs, wanted, agreed, starts)? else {
+        return Ok(());
+    };
+    let new = Build::from(&release).phrase();
+    println!("The image is {new}. The board runs {}.", runs.phrase());
+    println!("{}", change.notes().join(" "));
     let image = release.file();
     let live = stdout().is_terminal();
     let mut shown = 0;
@@ -202,7 +278,7 @@ fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(
             }
             explain(e)
         })?;
-    println!("The board runs build {} and keeps it.", release.build);
+    println!("The board runs {new} and keeps it.");
     Ok(())
 }
 
@@ -333,12 +409,27 @@ mod tests {
         };
         is("status", BOARD, Action::Status);
         is("status 192.0.2.17", "192.0.2.17", Action::Status);
-        is("update", BOARD, Action::Update(None));
+        let none = Agreed::default();
+        let update = |wanted, agreed| Action::Update(wanted, agreed);
+        is("update", BOARD, update(Wanted::Newer, none));
+        is("update cabin local", "cabin", update(Wanted::Local, none));
+        let file = || Wanted::File("air.bin".into());
+        is("update cabin air.bin", "cabin", update(file(), none));
+        let older = Agreed {
+            older: true,
+            ..none
+        };
         is(
-            "update cabin air.bin",
+            "update cabin --downgrade air.bin",
             "cabin",
-            Action::Update(Some("air.bin".into())),
+            update(file(), older),
         );
+        let both = Agreed {
+            loss: true,
+            ..older
+        };
+        let text = "update cabin local --remove-options --downgrade";
+        is(text, "cabin", update(Wanted::Local, both));
         is("add-wifi cabin", "cabin", Action::AddWiFi);
         is("managers cabin", "cabin", Action::Managers(Vec::new()));
         let list = [[192, 0, 2, 1], [192, 0, 2, 3]].map(Ipv4Addr::from);
@@ -356,6 +447,8 @@ mod tests {
             "status --all",
             "status a b",
             "update a b c",
+            "update a --all",
+            "status --downgrade",
             "managers a b",
             "managers a 0.0.0.0",
             "rename",

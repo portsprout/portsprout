@@ -1264,6 +1264,7 @@ dependencies = [
  "md-5 0.11.0",
  "ratatui",
  "rustix",
+ "semver",
  "serialport",
  "sha2",
  "signal-hook",

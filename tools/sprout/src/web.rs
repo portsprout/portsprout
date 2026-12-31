@@ -16,11 +16,12 @@ use http::{Guard, Request, Response, refusal};
 use sprout::app::{Sign, WEAK, image_error};
 use sprout::files;
 use sprout::flash::Release;
-use sprout::fleet::{Card, Effect, Fleet, Mark, News, span};
+use sprout::fleet::{Card, Choice, Effect, Fleet, Mark, News, span};
 use sprout::json::{Fields, Json};
 use sprout::remote::{self, Remote, explain};
 use sprout::secret::Secret;
 use sprout::store::{self, Store};
+use sprout::version::{Agreed, Relation};
 use sprout::wireguard::unbase64;
 
 use crate::command::{STORED, manage, store_network};
@@ -42,7 +43,7 @@ macro_rules! design {
         include_bytes!(concat!("../../../design/", $name))
     };
 }
-const FILES: [(&str, &str, &[u8]); 17] = [
+const FILES: [(&str, &str, &[u8]); 18] = [
     ("/", HTML, include_bytes!("../web/index.html")),
     ("/style.css", CSS, include_bytes!("../web/style.css")),
     ("/app.js", SCRIPT, include_bytes!("../web/app.js")),
@@ -50,6 +51,7 @@ const FILES: [(&str, &str, &[u8]); 17] = [
     ("/api.js", SCRIPT, include_bytes!("../web/api.js")),
     ("/boards.js", SCRIPT, include_bytes!("../web/boards.js")),
     ("/setup.js", SCRIPT, include_bytes!("../web/setup.js")),
+    ("/versions.js", SCRIPT, include_bytes!("../web/versions.js")),
     ("/view.js", SCRIPT, include_bytes!("../web/view.js")),
     ("/way.js", SCRIPT, include_bytes!("../web/way.js")),
     ("/mark.svg", SVG, design!("mark.svg")),
@@ -259,7 +261,8 @@ fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<Answer, St
             let file = fields.secret("file").and_then(|f| unbase64(f.bytes()));
             let file = file.ok_or("The file did not arrive.")?;
             let image = Release::new(file.bytes(), None).map_err(image_error)?;
-            fleet.install(field("address")?, image)?
+            fleet.offer(field("address")?, image)?;
+            return Ok(Vec::new());
         }
         "forget" => {
             let address = field("address")?;
@@ -269,13 +272,17 @@ fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<Answer, St
             }
             vec![Effect::Forget(address.into())]
         }
-        "update" => {
-            let list = match fields.text("address") {
-                Some(one) => vec![one.to_owned()],
-                None => fleet.all_ready(),
-            };
-            fleet.update(list)
-        }
+        "update" => match fields.text("address") {
+            Some(address) => {
+                let agreed = fields.text("agreed").unwrap_or_default();
+                let agreed = Agreed {
+                    older: agreed.contains(OLDER),
+                    loss: agreed.contains(LOSS),
+                };
+                fleet.install(address, field("version")?, agreed)?
+            }
+            None => fleet.update_all(),
+        },
         _ => return Err("The page and sprout do not fit together.".into()),
     };
     state.carry_out(effects);
@@ -403,6 +410,33 @@ impl State {
     }
 }
 
+/// What a page sends when the user has agreed to it
+const OLDER: &str = "older";
+const LOSS: &str = "loss";
+
+fn choice(c: Choice) -> Json {
+    let sign = match c.change.relation {
+        Relation::Same => Some("ok"),
+        _ if c.change.is_update() => Some("ready"),
+        Relation::Older => Some("warn"),
+        _ if !c.change.possible() => Some("bad"),
+        _ => None,
+    };
+    let asks = c.change.asks();
+    let asks = [(asks.older, OLDER), (asks.loss, LOSS)];
+    let asks: Vec<_> = asks.iter().filter(|a| a.0).map(|a| a.1).collect();
+    Json::Object(vec![
+        ("id", c.id.into()),
+        ("name", c.name.into()),
+        ("place", c.place.into()),
+        ("word", c.change.word().into()),
+        ("sign", sign.into()),
+        ("notes", c.change.notes().join(" ").into()),
+        ("possible", c.change.possible().into()),
+        ("asks", asks.join(" ").into()),
+    ])
+}
+
 fn card(c: Card) -> Json {
     let d = c.device;
     let sign = match c.line.sign {
@@ -421,7 +455,12 @@ fn card(c: Card) -> Json {
         ("name", c.line.name.into()),
         ("service", c.line.service.into()),
         ("build", d.build[..].into()),
-        ("ready", c.ready.into()),
+        ("version", c.version.into()),
+        ("ready", c.update.map(choice).into()),
+        (
+            "choices",
+            c.choices.into_iter().map(choice).collect::<Vec<_>>().into(),
+        ),
         ("networks", d.networks.clone().into()),
         ("sign", sign.into()),
         ("state", c.line.state.into()),

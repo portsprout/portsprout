@@ -62,16 +62,42 @@ over USB ends online, when a command of the next section reaches it, or with `+`
 screen asks every board again each 30 seconds.
 
 `u` updates the selected board, and `a` all boards with an update, one after the other.
-The first failure ends the series. An update is ready if the newest image that was built
-on this computer differs from the one on the board. The board does not report the age of
-its image, so `sprout` cannot tell whether another computer has installed a newer one.
+The first failure ends the series. `v` shows the images for the selected board, and what
+each of them is to the version on the board.
 
 If the output is not a terminal, `sprout devices` prints one line per board: name,
-address, service, build, and `answers` or `silent`, with tabs between them.
+address, service, build, `answers` or `silent`, and version, with tabs between them.
 
 The list is in `$XDG_CONFIG_HOME/portsprout/devices` or `~/.config/portsprout/devices`,
 readable only by its user. It holds names, tunnel addresses and names of networks, but no
 passphrase and no key. Every computer has its own list.
+
+## What counts as an update
+
+A build identifier tells two images apart, but not which one is newer. `sprout` compares
+[semantic versions](https://semver.org), which boards and images carry since version 0.1.0:
+
+| The image is | When | Offered as an update |
+| --- | --- | --- |
+| Newer | Its version is higher | Yes, unless it is a pre-release or a build from a working tree, such as `0.2.0-dev` |
+| Another build | It has the same version | No |
+| Of unknown age | The board or the image has no version | No |
+| Older | Its version is lower | No, and it has to be confirmed as older |
+| Withdrawn | Its security version is lower | Never. The board refuses it too |
+| For another service | Its project name differs | Never over the network |
+
+Everything but the last two can be installed deliberately: on the page of versions, with
+`v`, or with `sprout update BOARD local`.
+
+An image can lack an option that was built into the version on the board, such as the
+[route to a LAN host](../../docs/guides/air-lan-host.md). `sprout` then says what the board
+loses, leaves it out when all boards are updated, and installs the image only if this is
+confirmed. A board from before version 0.1.0 does not report its options, and `sprout` can
+only point that out. It compares the options, not their content: a route to another host
+looks the same.
+
+An update keeps the Wi-Fi networks, the managers and the identity of the board, which are
+stored apart from the program.
 
 ## The page in the browser
 
@@ -84,7 +110,8 @@ computer. It runs until Control-C is pressed. `--no-browser` only prints the fil
 leads to the page, and `--port` and `--no-reset` work as in the terminal.
 
 "Advanced" on the page of a board shows its details, adds a Wi-Fi network, shows and
-replaces the list of computers that may manage it, and installs an image from a file.
+replaces the list of computers that may manage it, and takes an image from a file. The
+page then says what the image is to the version on the board, and asks before it installs it.
 
 The page looks for a board on USB after "Connect device" is pressed, since the program on
 a board pauses while it is looked at. The installation goes on if the page is closed or
@@ -132,7 +159,7 @@ name, which the admin console of the tailnet shows.
 | Command | Effect |
 | --- | --- |
 | `status` | Shows state, signal, version and free memory. Any peer that reaches the board can ask |
-| `update` | Installs the newest image that was built for the service on the board, or the file after the name. It waits until the board has restarted. If the new version cannot be reached, the board returns to the previous one after ten minutes |
+| `update` | Installs [an update](#what-counts-as-an-update) if there is one. `local` after the board stands for the image that was built last on this computer, whatever its version, and a path for that file. An older version needs `--downgrade`, and one that takes away an option of the board `--remove-options`. It waits until the board has restarted. If the new version cannot be reached, the board returns to the previous one after ten minutes |
 | `add-wifi` | Adds a network, or changes the passphrase of a known one. The board uses it from its next start on. `sprout add-wifi < file` reads the name and the passphrase from two lines |
 | `managers` | Shows the list of managers, or replaces it. The new list has to contain this computer |
 | `rename` | Gives a board in the list of this computer another name |

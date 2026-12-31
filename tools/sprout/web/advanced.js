@@ -8,8 +8,8 @@ function overview(board) {
     ['Address', board.address, true],
     ['Connection', board.service],
     ['State', board.state],
+    ['Software', board.version],
     ['Build', board.build, true],
-    ['On this computer', board.ready && `Build ${board.ready}`],
     ['Signal', board.signal && `${board.signal}${board.weak ? ', weak' : ''}`],
     ['Running for', board.uptime],
     ['Free memory', board.free !== null && `${board.free} KB, ${board.lowest} KB at the lowest`],
@@ -49,10 +49,10 @@ function managers(board, address, extra) {
 }
 
 function maintenance(board, address, base, busy) {
-  const file = { label: 'Choose an image', call: 'install', with: address, file: 'image', then: base };
+  const file = { label: 'Choose an image', call: 'install', with: address, file: 'image', then: `${base}/versions/file` };
   return {
     body: [
-      { kind: 'text', text: 'Install an image of the same service from a file. The board checks that it is complete. It checks who made it only if its version requires signatures. If the new version cannot be reached, the board returns to the previous one after ten minutes.' },
+      { kind: 'text', text: 'Install an image of the same service from a file. The next page says how it differs from the version on the board. The board checks that it is complete. It checks who made it only if its version requires signatures.' },
     ],
     actions: [
       ...(busy ? [] : [file]),

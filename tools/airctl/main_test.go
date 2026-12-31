@@ -58,6 +58,17 @@ func TestReadMemory(t *testing.T) {
 	}
 }
 
+func TestSigned(t *testing.T) {
+	image := make([]byte, 3*4096)
+	if signed(image) || signed(nil) || signed([]byte{0xe7, 2}) {
+		t.Error("found a signature")
+	}
+	copy(image[2*4096:], []byte{0xe7, 2})
+	if !signed(image) || signed(image[:len(image)-1]) {
+		t.Error("the signature block must be the last sector")
+	}
+}
+
 func TestImageBuild(t *testing.T) {
 	image := make([]byte, 512)
 	image[0] = 0xe9

@@ -45,6 +45,7 @@ cmake -S firmware/air/test -B /tmp/air-test && cmake --build /tmp/air-test
 ctest --test-dir /tmp/air-test --output-on-failure
 idf.py -C firmware/air/test/storage -B /tmp/air-storage --preview set-target linux build
 /tmp/air-storage/storage_test.elf
+python3 firmware/air/test/update/run.py # needs qemu-system-riscv32
 
 osv-scanner scan source --recursive .
 ```

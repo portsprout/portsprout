@@ -19,7 +19,7 @@ Never send credentials, keys or unredacted captures.
 | Access control | The packet filter of the tailnet. A filter that cannot be read denies new inbound traffic. |
 | Routes and exit node | Neither is advertised by default. A build option routes one LAN address, limited to listed ports. |
 | Test service | Accepts connections from the tunnel only, one at a time |
-| Updates | Accepted from one reserved peer only. The image hash is checked. Images are not signed. |
+| Updates | Accepted from one reserved peer only. The image hash, the project and a security version are checked. A [build option](docs/guides/signed-updates.md) also requires a signature. |
 | Failed update | The previous version returns if the reserved peer cannot reach the new one within ten minutes |
 
 ## Known limitations
@@ -31,8 +31,9 @@ Never send credentials, keys or unredacted captures.
 - Whoever controls the reserved peer can replace the firmware. The peer is known by
   its tailnet address, which an administrator of the tailnet can give to another
   node.
-- The version of an update is not checked, so an older one with known defects can be
-  installed again.
+- Without that option a changed image can state any version. With it the signature is
+  RSA-3072, which a large quantum computer could forge. The option has been tested in an
+  emulator, not on hardware.
 - The refusal of updates from other peers and of connections from the local network
   is tested on a computer, not on hardware.
 - The option that routes one LAN address has had a short test on one board. The effect of

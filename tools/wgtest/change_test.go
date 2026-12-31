@@ -295,3 +295,27 @@ func TestBoardNetwork(t *testing.T) {
 	s.reports(stateConnected, 30*time.Second)
 	s.peer.reaches(t, 5*time.Second)
 }
+
+func TestBoardManagers(t *testing.T) {
+	s := newBoardSetup(t, hostAddress)
+	s.reports(stateConnected, 30*time.Second)
+	s.answers('I', 26)
+	own, other := peerIP.AsSlice(), netip.MustParseAddr("198.51.100.77").AsSlice()
+	list := func(want byte, addresses ...[]byte) {
+		t.Helper()
+		body := bytes.Join(addresses, nil)
+		b, err := s.peer.request('P', uint32(len(body)), body, 17)
+		check(t, err)
+		if want := append(append([]byte{want}, other...), own...); !bytes.Equal(b, append(want, make([]byte, 8)...)) {
+			t.Errorf("answer %v", b)
+		}
+	}
+	list(1, other, own)
+	list(0, other) // without the client
+	list(1)        // report only
+	s.stop()
+	s.start()
+	s.reports(stateConnected, 30*time.Second)
+	s.answers('I', 26)
+	list(1)
+}

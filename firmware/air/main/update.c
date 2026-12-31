@@ -1,4 +1,4 @@
-// MIT. Updates. Only the reserved peer may write.
+// MIT. Updates. Only managers may write.
 #include <string.h>
 #include "esp_app_format.h"
 #include "esp_app_desc.h"

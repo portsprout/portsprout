@@ -56,7 +56,7 @@ idf.py -p "$PORT" flash
 ```
 
 Store the Wi-Fi network and the tailnet address of the computer that will manage the
-board. The file `credentials` holds the SSID and the passphrase on two lines.
+board, its reserved peer. The file `credentials` holds the SSID and the passphrase on two lines.
 
 ```sh
 ../../tools/airctl/airctl -port "$PORT" -wifi credentials -peer "$MANAGER_IP" -save
@@ -74,19 +74,28 @@ tailnet. Afterwards the board starts from any USB power supply.
 
 ## Operate and update
 
-The reserved peer can inspect the board and install a new version over the tailnet:
+Up to four computers can manage a board. They install a new version over the tunnel, add
+Wi-Fi networks and change the list of managers. This needs no USB cable:
 
 ```sh
-../../tools/airctl/airctl -board "$BOARD_IP"
-../../tools/airctl/airctl -board "$BOARD_IP" -update build/portsprout_air.bin
+sprout status "$BOARD"
+sprout update "$BOARD" build/portsprout_air.bin
+sprout add-wifi "$BOARD"
+sprout managers "$BOARD" "$MANAGER_IP" "$OTHER_MANAGER_IP"
 ```
 
-With `-memory` the first command also lists the free heap that DMA can use, the
+`airctl -board "$BOARD_IP" -memory` also lists the free heap that DMA can use, the
 number of failed allocations, how often two handshake tasks held memory at once, and
 the stack bytes that each task has never used.
 
-The previous version stays in flash. It returns if the reserved peer cannot reach
-the new one within ten minutes. The node identity is kept.
+The previous version stays in flash. It returns if no manager reaches the new one within
+ten minutes. The node identity is kept.
+
+The board keeps four Wi-Fi networks. It starts with the one from the installation and
+tries the next one after two failed attempts. A network that was added is used from the
+next start on. Only the first manager has a reserved peer slot, see
+[Limitations](#limitations). A manager cannot remove itself from the list. A version from
+before the list existed knows the first manager and the first network only.
 
 The board refuses an image of another project, one with a lower security version than
 its own, and one built before the security version was introduced. A build can also
@@ -94,10 +103,10 @@ require a [signature](../../docs/guides/signed-updates.md).
 
 The test service listens on TCP port 7777 of the tailnet address. A request is one
 byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
-answers with the count, `I` returns the state of the board, `N` the name of its image,
-and `M` the memory report, to the reserved peer only. `C` receives the settings of
-[another service](#change-the-service) from the reserved peer. The service has one client
-at a time and disconnects one that is silent for 30 seconds.
+answers with the count, `I` returns the state of the board and `N` the name of its image.
+Managers only: `M` returns the memory report, `U` receives an image, `W` a Wi-Fi network,
+`P` a list of managers and `C` the settings of [another service](#change-the-service). The
+service has one client at a time and disconnects one that is silent for 30 seconds.
 
 ## Route to one LAN host
 
@@ -156,14 +165,14 @@ USB, `sprout` replaces the service and its settings.
 The firmware can also change its service over the network. No tool in this repository
 offers this yet. It has been tested in the emulator, without a login to a tailnet:
 
-1. The reserved peer sends the name of the next image, its own address in the next network
-   and the settings: a WireGuard configuration, or a Tailscale auth key. The board stores
-   them beside the current ones. For WireGuard it creates a private key and answers with
-   the public key.
+1. A manager sends the name of the next image, its own address in the next network and the
+   settings: a WireGuard configuration, or a Tailscale auth key. The board stores them
+   beside the current ones. For WireGuard it creates a private key and answers with the
+   public key.
 2. The board accepts one image of that service.
-3. The new image runs. If the reserved peer reaches it within ten minutes, the board erases
-   the settings of the previous service. Otherwise the previous image returns with its
-   settings, and those of the new service are erased.
+3. The new image runs. If the manager reaches it within ten minutes, the board erases the
+   settings of the previous service. Otherwise the previous image returns with its settings,
+   and those of the new service are erased.
 
 ## Limitations
 

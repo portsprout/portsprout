@@ -22,7 +22,9 @@ bool air_save(const uint8_t *buf, size_t len, uint32_t peer) {
 bool air_save_peer(uint32_t peer) {
     nvs_handle_t nvs;
     if (nvs_open("air", NVS_READWRITE_PURGE, &nvs) != ESP_OK) return false;
-    bool ok = nvs_set_u32(nvs, "peer", peer) == ESP_OK && nvs_commit(nvs) == ESP_OK;
+    bool ok = nvs_set_u32(nvs, "peer", peer) == ESP_OK;
+    esp_err_t err = nvs_erase_key(nvs, "managers"); // the others, see managers.rs
+    ok = ok && (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(nvs) == ESP_OK;
     nvs_close(nvs);
     return ok;
 }

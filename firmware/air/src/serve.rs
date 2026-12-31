@@ -1,4 +1,5 @@
 //! The test service: one connection, from the first request to the last.
+use super::managers::{self, Managers};
 use super::{Request, change, networks, wipe};
 
 /// A connected client and the board it talks to.
@@ -6,8 +7,15 @@ pub trait Client {
     /// Zero or less when the connection is over.
     fn recv(&mut self, buf: &mut [u8]) -> isize;
     fn send(&mut self, buf: &[u8]) -> isize;
-    /// The client has the address that may update the board.
-    fn reserved(&self) -> bool;
+    /// The tunnel address of the client, 0 if it is unknown.
+    fn address(&self) -> u32;
+    fn managers(&self) -> Managers;
+    fn set_managers(&mut self, list: &Managers) -> bool;
+    /// The client may inspect and update the board.
+    fn manages(&self) -> bool {
+        let address = self.address();
+        address != 0 && self.managers().contains(&address)
+    }
     fn info(&self) -> [u8; 26];
     /// Writes the memory report and returns its length.
     fn memory(&self, out: &mut [u8]) -> usize;
@@ -69,8 +77,8 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
                 }
             }
             Some(Request::Info) => {
-                // The reserved peer can reach a new application: keep it.
-                if client.reserved() {
+                // A manager can reach a new application: keep it.
+                if client.manages() {
                     client.confirm();
                 }
                 if client.send(&client.info()) != 26 {
@@ -78,7 +86,7 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
                 }
             }
             Some(Request::Memory) => {
-                if !client.reserved() {
+                if !client.manages() {
                     return;
                 }
                 let n = client.memory(buf);
@@ -92,7 +100,7 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
                 }
             }
             Some(Request::Update(size)) => {
-                let ok = client.reserved() && update(client, size, buf);
+                let ok = client.manages() && update(client, size, buf);
                 client.send(&[ok as u8]);
                 if ok {
                     client.restart();
@@ -101,7 +109,7 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
             }
             Some(Request::Change(size)) => {
                 let size = size as usize;
-                if !client.reserved() || size > change::MAX_LEN.min(buf.len()) {
+                if !client.manages() || size > change::MAX_LEN.min(buf.len()) {
                     return;
                 }
                 let settings = &mut buf[..size];
@@ -120,13 +128,30 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
             }
             Some(Request::Network(size)) => {
                 let size = size as usize;
-                if !client.reserved() || size > networks::MAX_LEN.min(buf.len()) {
+                if !client.manages() || size > networks::MAX_LEN.min(buf.len()) {
                     return;
                 }
                 let credentials = &mut buf[..size];
                 let ok = read_exact(client, credentials) && client.network(credentials);
                 wipe(credentials);
                 if client.send(&[ok as u8]) != 1 {
+                    return;
+                }
+            }
+            Some(Request::Managers(size)) => {
+                let size = size as usize;
+                if !client.manages() || size > managers::MAX_LEN.min(buf.len()) {
+                    return;
+                }
+                let ok = size == 0
+                    || read_exact(client, &mut buf[..size])
+                        // A client cannot lock itself out.
+                        && managers::parse(&buf[..size]).is_some_and(|list| {
+                            list.contains(&client.address()) && client.set_managers(&list)
+                        });
+                let mut answer = [ok as u8; 1 + managers::MAX_LEN];
+                answer[1..].copy_from_slice(&managers::to_bytes(&client.managers()));
+                if client.send(&answer) != answer.len() as isize {
                     return;
                 }
             }

@@ -1,5 +1,5 @@
 //! The Wi-Fi networks of the board, for one that moves between places. The first one
-//! comes from the provisioning, and the reserved peer can add others over the tunnel.
+//! comes from the provisioning, and a manager can add others over the tunnel.
 use super::change::Store;
 use super::{parse_wifi, wipe};
 use core::ffi::CStr;
@@ -44,7 +44,7 @@ impl Networks {
         true
     }
 
-    /// Adds the networks that the reserved peer has stored.
+    /// Adds the networks that a manager has stored.
     pub fn add_stored(&mut self, store: &impl Store) {
         let mut buf = [0; MAX_LEN];
         for name in &NAMES[1..] {

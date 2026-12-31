@@ -19,8 +19,8 @@ Never send credentials, keys or unredacted captures.
 | Access control | The packet filter of the tailnet. A filter that cannot be read denies new inbound traffic. |
 | Routes and exit node | Neither is advertised by default. A build option routes one LAN address, limited to listed ports. |
 | Test service | Accepts connections from the tunnel only, one at a time |
-| Updates | Accepted from one reserved peer only. The image hash, the project and a security version are checked. A [build option](docs/guides/signed-updates.md) also requires a signature. |
-| Failed update | The previous version returns if the reserved peer cannot reach the new one within ten minutes |
+| Updates | Accepted from at most four managers, which are listed on the board. The image hash, the project and a security version are checked. A [build option](docs/guides/signed-updates.md) also requires a signature. |
+| Failed update | The previous version returns if no manager reaches the new one within ten minutes |
 
 ## Properties of Portsprout Air with WireGuard
 
@@ -36,7 +36,7 @@ This image has not run on hardware.
 | Access control | From allowed addresses, only the test service and ICMP echo requests |
 | Routing | None. No forwarding, NAT or default route |
 | Handshake floods | Cookies above 2 handshake messages per second, at most 8 per second from other addresses |
-| Test service, updates | As with Tailscale. An image of another service is refused, unless the reserved peer has sent the settings for it |
+| Test service, updates | As with Tailscale. An image of another service is refused, unless a manager has sent the settings for it |
 
 ## Known limitations
 
@@ -44,9 +44,9 @@ This image has not run on hardware.
   Physical access exposes them. Remove a lost board from the tailnet or the WireGuard
   peer, and change the Wi-Fi passphrase and the preshared key.
 - Secure boot and flash encryption are not enabled.
-- Whoever controls the reserved peer can replace the firmware. The peer is known by
-  its tailnet address, which an administrator of the tailnet can give to another
-  node.
+- Whoever controls a manager can replace the firmware, add Wi-Fi networks and change the
+  list of managers. A manager is known by its tailnet address, which an administrator of
+  the tailnet can give to another node.
 - Without that option a changed image can state any version. With it the signature is
   RSA-3072, which a large quantum computer could forge. The option has been tested in an
   emulator, not on hardware.

@@ -2,10 +2,6 @@
 #include "listen.h"
 #include "lwip/sockets.h"
 
-static uint32_t reserved_peer;
-
-void air_reserve(uint32_t peer) { reserved_peer = peer; }
-
 // Limited to the interface of the tunnel. An address alone is not enough: lwIP takes
 // packets for any address of the board from any interface, so that the local
 // network would reach the service past the packet filter, with any source address.
@@ -42,9 +38,9 @@ int air_accept(int listener) {
 }
 
 // WireGuard authenticates the source address of every tunnel packet.
-bool air_from_reserved_peer(int fd) {
+uint32_t air_peer_address(int fd) {
     struct sockaddr_in from;
     socklen_t len = sizeof from;
-    return reserved_peer && getpeername(fd, (struct sockaddr *)&from, &len) == 0 &&
-           from.sin_family == AF_INET && ntohl(from.sin_addr.s_addr) == reserved_peer;
+    bool ok = getpeername(fd, (struct sockaddr *)&from, &len) == 0 && from.sin_family == AF_INET;
+    return ok ? ntohl(from.sin_addr.s_addr) : 0;
 }

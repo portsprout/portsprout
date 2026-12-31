@@ -1,6 +1,7 @@
+use super::managers::{self, Managers};
 use super::networks::{self, Networks};
 use super::serve::{Client, serve};
-use super::{change, kind, parse_wifi, priority_peer, service, slip, usb_buffers, wipe};
+use super::{change, kind, parse_wifi, service, slip, usb_buffers, wipe};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
 unsafe extern "C" {
@@ -19,8 +20,7 @@ unsafe extern "C" {
     fn air_put(area: *const c_char, name: *const c_char, buf: *const u8, len: usize) -> bool;
     fn air_erase(area: *const c_char) -> bool;
     fn air_random(buf: *mut u8, len: usize);
-    fn air_reserve(peer: u32);
-    fn air_from_reserved_peer(fd: c_int) -> bool;
+    fn air_peer_address(fd: c_int) -> u32;
     fn air_ota_begin(size: u32) -> bool;
     fn air_ota_write(buf: *const u8, len: usize) -> bool;
     fn air_ota_finish(complete: bool) -> bool;
@@ -126,9 +126,13 @@ extern "C" fn air_wifi_failed(worked: bool) {
     }
 }
 
-fn start_service(peer: u32) -> bool {
-    unsafe { air_reserve(peer) };
-    service::start(peer)
+/// Belongs to the main task until the service starts, and then to the task that
+/// serves its clients.
+static mut MANAGERS: Managers = [0; managers::MAX];
+
+fn start_service(list: &Managers) -> bool {
+    unsafe { MANAGERS = *list };
+    service::start(list[0])
 }
 
 /// The storage in flash.
@@ -168,14 +172,16 @@ extern "C" fn air_main() -> ! {
     let mut buf = [0u8; 256];
     let mut phase = Phase::Unprovisioned;
     let (mut idle, mut last, mut serving) = (0u32, -1, false);
-    let mut peer = 0;
+    let mut list = [0; managers::MAX];
     if !unsafe { air_unconfirmed() } {
         change::settle(&own_name(), &mut Flash);
     }
-    let n = unsafe { air_saved(buf.as_mut_ptr(), buf.len(), &mut peer) };
-    if let Some(next) = change::reserved(&own_name(), &Flash) {
-        peer = next;
-    }
+    let n = unsafe { air_saved(buf.as_mut_ptr(), buf.len(), &mut list[0]) };
+    // After a change of the service the others are addresses of the previous network.
+    list = match change::reserved(&own_name(), &Flash) {
+        Some(next) => [next, 0, 0, 0],
+        None => managers::stored(list[0], &Flash),
+    };
     let (rx, tx) = usb_buffers(n > 0);
     unsafe { air_usb_start(rx, tx) };
     if n > 0 {
@@ -194,7 +200,7 @@ extern "C" fn air_main() -> ! {
                 kind::PACKET_IN if phase == Phase::Online => unsafe {
                     air_uplink_input(body.as_ptr(), body.len())
                 },
-                kind::PEER => peer = priority_peer(body),
+                kind::PEER => list = managers::parse(body).unwrap_or_default(),
                 kind::CONFIG if phase == Phase::Unprovisioned => {
                     if !service::configure(body) {
                         phase = Phase::Failed;
@@ -204,7 +210,8 @@ extern "C" fn air_main() -> ! {
                     let save = kind == kind::WIFI_SAVE && parse_wifi(body).is_some();
                     phase = if save
                         && !(service::save()
-                            && unsafe { air_save(body.as_ptr(), body.len(), peer) })
+                            && unsafe { air_save(body.as_ptr(), body.len(), list[0]) }
+                            && managers::store(&list, &mut Flash))
                     {
                         Phase::Failed
                     } else {
@@ -222,7 +229,7 @@ extern "C" fn air_main() -> ! {
                         air_wifi_start(core::ptr::null(), 0, core::ptr::null(), 0)
                             && service::prepare()
                             && air_uplink_start()
-                            && start_service(peer)
+                            && start_service(&list)
                     };
                     phase = if ok { Phase::Online } else { Phase::Failed };
                 }
@@ -237,7 +244,7 @@ extern "C" fn air_main() -> ! {
             wipe(&mut buf);
         }
         if phase == Phase::WaitWifi && unsafe { air_wifi_up() } {
-            phase = if start_service(peer) {
+            phase = if start_service(&list) {
                 Phase::Online
             } else {
                 Phase::Failed
@@ -292,8 +299,19 @@ impl Client for Socket {
     fn send(&mut self, buf: &[u8]) -> isize {
         unsafe { lwip_send(self.0, buf.as_ptr().cast(), buf.len(), 0) }
     }
-    fn reserved(&self) -> bool {
-        unsafe { air_from_reserved_peer(self.0) }
+    fn address(&self) -> u32 {
+        unsafe { air_peer_address(self.0) }
+    }
+    fn managers(&self) -> Managers {
+        unsafe { MANAGERS }
+    }
+    fn set_managers(&mut self, list: &Managers) -> bool {
+        // An unconfirmed image does not decide who may update the previous one.
+        let ok = !unsafe { air_unconfirmed() } && managers::store(list, &mut Flash);
+        if ok {
+            unsafe { MANAGERS = *list };
+        }
+        ok
     }
     fn info(&self) -> [u8; 26] {
         let mut out = [0; 26];

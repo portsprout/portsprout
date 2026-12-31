@@ -17,7 +17,7 @@ Never send credentials, keys or unredacted captures.
 | Tunnel data | ChaCha20-Poly1305 |
 | Control connection, relay, path discovery and node identity | Classical cryptography |
 | Access control | The packet filter of the tailnet. A filter that cannot be read denies new inbound traffic. |
-| Routes and exit node | Neither is advertised |
+| Routes and exit node | Neither is advertised by default. A build option routes one LAN address, limited to listed ports. |
 | Test service | Accepts connections from the tunnel only, one at a time |
 | Updates | Accepted from one reserved peer only. The image hash is checked. Images are not signed. |
 | Failed update | The previous version returns if the reserved peer cannot reach the new one within ten minutes |
@@ -35,6 +35,8 @@ Never send credentials, keys or unredacted captures.
   installed again.
 - The refusal of updates from other peers and of connections from the local network
   is tested on a computer, not on hardware.
+- The option that routes one LAN address has had a short test on one board. The effect of
+  withdrawn access and connection attempts from the LAN were tested on a computer only.
 - The ML-KEM implementation and the changes to MicroLink are not audited.
 
 ## Dependencies

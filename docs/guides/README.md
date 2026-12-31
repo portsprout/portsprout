@@ -9,7 +9,8 @@ These guides give one remote computer access to one TCP service on a second mach
 | Raspberry Pi 3B, 3B+ or 4B | [Parts and assembly](#parts-and-assembly) |
 | Other dedicated Debian machine | [Prepare the gateway](#prepare-the-gateway) |
 
-For the ESP32-C3, see [Portsprout Air](../../firmware/air/README.md).
+For the ESP32-C3, see [Portsprout Air](../../firmware/air/README.md) and its
+[route to one LAN host](air-lan-host.md).
 
 ## Parts and assembly
 

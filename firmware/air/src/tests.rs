@@ -409,7 +409,6 @@ impl Store for Memory {
     fn reserve(&mut self, peer: u32) -> bool {
         self.on() && {
             self.peer = peer;
-            self.values.remove(&("air".into(), "managers".into()));
             true
         }
     }
@@ -777,7 +776,7 @@ fn managers_are_parsed() {
 }
 
 #[test]
-fn managers_are_stored_beside_the_first_one() {
+fn managers_are_stored() {
     let mut m = Memory::default().powered();
     assert_eq!(managers::stored(5, &m), [5, 0, 0, 0]);
     for list in [[5, 6, 7, 8], [9, 5, 0, 0], [6, 0, 0, 0], [0; 4]] {
@@ -785,12 +784,67 @@ fn managers_are_stored_beside_the_first_one() {
         assert_eq!(m.peer, list[0]);
         assert_eq!(managers::stored(m.peer, &m), list);
     }
-    assert!(m.values.is_empty());
+    // From earlier versions: all but the first one
+    for (others, list) in [
+        (&[0, 0, 0, 6][..], [5, 6, 0, 0]),
+        (&[1, 0, 0, 1], [5, 0x0100_0001, 0, 0]),
+        (&[1, 0, 0, 1, 0, 0, 0, 7], [5, 0x0100_0001, 7, 0]),
+        (&[1; 12], [5, 0x0101_0101, 0x0101_0101, 0x0101_0101]),
+    ] {
+        assert!(m.put(c"air", c"managers", others));
+        assert_eq!(managers::stored(5, &m), list);
+    }
     // Damaged or unreadable: only the first one
-    assert!(m.put(c"air", c"managers", &[1; 5]));
-    assert_eq!(managers::stored(5, &m), [5, 0, 0, 0]);
+    for bad in [&[2, 0, 0, 0, 6][..], &[1; 6], &[1, 0, 0, 0, 0], &[2; 16]] {
+        assert!(m.put(c"air", c"managers", bad));
+        assert_eq!(managers::stored(5, &m), [5, 0, 0, 0]);
+    }
     m.unreadable = true;
     assert_eq!(managers::stored(5, &m), [5, 0, 0, 0]);
+}
+
+#[test]
+fn a_loss_of_power_leaves_the_old_or_the_new_managers() {
+    let lists = [
+        [0; 4],
+        [5, 0, 0, 0],
+        [6, 5, 0, 0],
+        [5, 7, 0, 0],
+        [8, 7, 6, 5],
+    ];
+    // The way that earlier versions stored them
+    let earlier = |list: &Managers| {
+        let mut m = Memory {
+            peer: list[0],
+            ..Default::default()
+        };
+        if list[1] != 0 {
+            let others = managers::to_bytes(list)[4..].to_vec();
+            let used = 4 * list[1..].iter().filter(|&&a| a != 0).count();
+            m.values
+                .insert(("air".into(), "managers".into()), others[..used].into());
+        }
+        m
+    };
+    let current = |list: &Managers| {
+        let mut m = Memory::default().powered();
+        assert!(managers::store(list, &mut m));
+        m
+    };
+    for old in &lists {
+        for new in &lists {
+            for before in [earlier(old), current(old)] {
+                for power in 0..3 {
+                    let mut m = before.clone();
+                    m.power = power;
+                    let ok = managers::store(new, &mut m);
+                    let want = if ok { new } else { old };
+                    assert_eq!(managers::stored(m.peer, &m), *want, "{power} writes");
+                    assert_eq!(ok, power > 0);
+                }
+            }
+        }
+    }
 }
 
 #[test]

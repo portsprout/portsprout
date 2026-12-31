@@ -9,6 +9,7 @@ import unittest
 import release
 
 PROGRAM = b"the linked program"
+EXAMPLES = pathlib.Path(__file__).with_name("examples")
 
 
 def image(service="portsprout_air", version="0.2.0", security=1, elf=PROGRAM, chip=5, magic=b"PSPR", options=0):
@@ -113,7 +114,24 @@ class Release(unittest.TestCase):
             with self.assertRaises(release.Refused):
                 release.describe(bad, "image")
         self.refused("not Portsprout", release.describe, image(magic=bytes(4)), "image")
-        self.refused("option", release.describe, image(options=1), "image")
+        for options in (1, 2, 4, 9, 16):
+            self.refused("option", release.describe, image(options=options), "image")
+
+    # sprout and the installer page read these files in their tests.
+
+    def test_the_example_of_a_release(self):
+        builds = [self.build(s, f"e{s}", options=8 if s == "portsprout_air" else 0)
+                  for s in release.SERVICES]
+        self.make(builds, date="2027-02-20")
+        example = EXAMPLES / "release.json"
+        self.assertEqual((self.out / "release.json").read_text(), example.read_text())
+
+    def test_the_versions_of_releases(self):
+        versions = json.loads((EXAMPLES / "versions.json").read_text())
+        for version in versions["releases"]:
+            self.assertTrue(release.number(version), version)
+        for version in versions["local"] + versions["refused"]:
+            self.assertFalse(release.number(version), version)
 
 
 if __name__ == "__main__":

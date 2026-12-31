@@ -132,8 +132,13 @@ pub struct Card<'a> {
     pub version: String,
     /// The newer release, if there is one
     pub update: Option<Choice>,
+<<<<<<< ours
     /// The newest version that is published for its service
     pub newest: Option<String>,
+=======
+    /// Why it does not get a release when all boards are updated
+    pub left_out: Option<String>,
+>>>>>>> theirs
     pub choices: Vec<Choice>,
     /// How much of an update it has, in percent
     pub sent: Option<usize>,
@@ -389,6 +394,15 @@ impl Fleet {
         };
         let ready = self.rows.iter().filter(plain);
         ready.map(|r| r.device.address.clone()).collect()
+    }
+
+    /// Why this board keeps its version when all are updated, if there is a release for it
+    fn left_out(&self, row: &Row) -> Option<String> {
+        let choices = self.choices(row).into_iter().filter(|c| c.id != FILE);
+        let first = choices
+            .map(|c| c.change)
+            .find(|c| c.is_update() || c.left_out().is_some())?;
+        first.left_out()
     }
 
     pub fn key(&mut self, key: Key) -> Vec<Effect> {
@@ -690,7 +704,11 @@ impl Fleet {
                 _ => r.device.runs().name(),
             },
             update: self.ready(r),
+<<<<<<< ours
             newest: self.catalog.newest(&r.device.project).map(str::to_owned),
+=======
+            left_out: self.left_out(r),
+>>>>>>> theirs
             choices: self.choices(r),
             sent: match r.state {
                 State::Sending(percent) => Some(percent),
@@ -888,6 +906,15 @@ impl Fleet {
                     ),
                     Block::Muted(RETURNS.into()),
                 ];
+                let all = self.rows.iter().enumerate();
+                let out = all.filter_map(|(i, r)| Some((i, self.left_out(r)?)));
+                for (i, why) in out {
+                    let name = self.shown_name(i);
+                    v.body.extend([
+                        Block::Gap,
+                        Block::Text(format!("{name} is left out. {why}")),
+                    ]);
+                }
             }
             Screen::Rename(text) => {
                 v.keys = vec![("Enter", "save"), ("Esc", "back")];

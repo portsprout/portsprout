@@ -23,7 +23,11 @@ PAGE = "https://github.com/portsprout/portsprout/releases/tag/v"
 NUMBER = r"(?:0|[1-9]\d*)"
 IDENTIFIER = rf"(?:{NUMBER}|\d*[A-Za-z-][0-9A-Za-z-]*)"
 VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(-{IDENTIFIER}(\.{IDENTIFIER})*)?", re.A)
+# The ability to store a route. The other options in firmware/air/main/update.c belong to one
+# owner: a route would publish an address, and an update would take it away or bring one.
+ALLOWED = 8
 SLOT, TABLE_OFFSET, TABLE_SIZE = 0x1E0000, 0x8000, 0x1000
+FACTS = "service", "build", "security", "options"
 MAIN, NOTICES = "release.json", "NOTICES.txt"
 
 
@@ -40,9 +44,15 @@ def sha256(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def number(version):
+    """Whether this is the version of a release. A build from a working tree has "dev" in it."""
+    return (VERSION.fullmatch(version) and len(version) < 32
+            and "dev" not in re.split(r"[.-]", version))
+
+
 def program(data, name):
     """Checks a program for the ESP32-C3 like its ROM code, and returns its descriptor."""
-    need(len(data) > 296 and data[0] == 0xE9, f"{name} is not a program")
+    need(len(data) > 304 and data[0] == 0xE9, f"{name} is not a program")
     need(struct.unpack_from("<H", data, 12)[0] == 5, f"{name} is for another chip")
     end = 24
     for _ in range(data[1]):
@@ -58,14 +68,14 @@ def describe(data, name):
     """What an application says about itself, and the hash of its program."""
     d = program(data, name)
     need(d[:4] == b"\x32\x54\xcd\xab" and data[288:292] == b"PSPR", f"{name} is not Portsprout")
-    # Such as a route, which would publish an address and which an update would take away
-    need(data[296:304] == b"PSPO" + bytes(4), f"{name} was built with an option")
+    magic, options = struct.unpack_from("<4sI", data, 296)
+    need(magic == b"PSPO" and options & ~ALLOWED == 0, f"{name} was built with an option")
 
     def text(at):
         return d[at:at + 32].split(b"\0")[0].decode("ascii")
 
     return {"service": text(48), "version": text(16), "build": d[144:148].hex(),
-            "security": struct.unpack_from("<I", data, 292)[0]}, d[144:176].hex()
+            "security": struct.unpack_from("<I", data, 292)[0], "options": options}, d[144:176].hex()
 
 
 def names(service, version):
@@ -79,8 +89,7 @@ def check(folder, dev=False):
     release = json.loads((folder / MAIN).read_text())
     version = release["version"]
     need(release["format"] == 1, "unknown format")
-    need(VERSION.fullmatch(version) and len(version) < 32, f"{version} is not a version")
-    need(dev or "dev" not in re.split(r"[.-]", version), f"{version} is not a release")
+    need(number(version) or dev and VERSION.fullmatch(version), f"{version} is not a release")
     datetime.date.fromisoformat(release["date"])
     need(release["notes"] == PAGE + version, "wrong link to the notes")
     need([i["service"] for i in release["images"]] == SERVICES, "not one image of each service")
@@ -93,7 +102,7 @@ def check(folder, dev=False):
             need(image[part] == said, f"{name} differs from {MAIN}")
             known.add(name)
         about, _ = describe(files["image"], image["image"]["file"])
-        said = {"version": version, **{k: image[k] for k in ("service", "build", "security")}}
+        said = {"version": version, **{k: image[k] for k in FACTS}}
         need(about == said, f"{image['image']['file']} says {about}")
         need(len(files["image"]) <= SLOT, "an image is larger than its slot")
         program(files["bootloader"], image["bootloader"]["file"])
@@ -106,7 +115,7 @@ def check(folder, dev=False):
     return version
 
 
-def make(folder, builds, collect=notices.collect, dev=False):
+def make(folder, builds, collect=notices.collect, dev=False, date=None):
     need(not folder.exists(), f"{folder} exists")
     found = {}
     for build in builds:
@@ -127,12 +136,12 @@ def make(folder, builds, collect=notices.collect, dev=False):
     files, images = {}, []
     for service in SERVICES:
         about, _, parts = found[service]
-        entry = {k: about[k] for k in ("service", "build", "security")}
+        entry = {k: about[k] for k in FACTS}
         for part, name in names(service, version).items():
             files[name] = parts[part]
             entry[part] = {"file": name, "size": len(parts[part]), "sha256": sha256(parts[part])}
         images.append(entry)
-    date = datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+    date = date or datetime.datetime.now(datetime.timezone.utc).date().isoformat()
     release = {"format": 1, "version": version, "date": date, "notes": PAGE + version,
                "images": images}
     files[MAIN] = (json.dumps(release, indent=2) + "\n").encode()

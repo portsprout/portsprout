@@ -101,6 +101,39 @@ class Web(unittest.TestCase):
             time.sleep(0.05)
         page.run("new Promise((done) => setTimeout(done, 100))")
 
+    def test_the_address_of_a_board_can_be_copied(self):
+        sprout = Sprout("blank")
+        self.addCleanup(sprout.close)
+        page = Page(self.chrome, sprout.address)
+        self.addCleanup(page.close)
+        self.addCleanup(lambda: self.assertEqual(page.messages, []))
+        page.wait("Your boards.")
+        # The clipboard of the computer stays as it is.
+        page.run("window.copied = []; navigator.clipboard.writeText = async (text) => {"
+                 "if (window.refuse) throw new Error(); window.copied.push(text); }")
+        page.press("Home")
+        page.wait("Home is connected.", 10)
+        place = page.run("location.hash")
+        address = page.run("decodeURIComponent(location.hash)").rsplit("/", 1)[1]
+        said = "document.querySelector('.copying [role=status]').textContent"
+        for base in ("", "/advanced"):
+            page.run(f"location.hash = '{place}{base}'")
+            page.wait("Home")
+            page.press(f"Copy {address}")
+            self.assertEqual(page.run(said), "Copied")
+            self.assertEqual(page.run("document.activeElement.ariaLabel"), f"Copy {address}")
+            self.refresh(page)
+            time.sleep(1)
+            self.assertEqual(page.run(said), "")
+        self.assertEqual(page.run("window.copied"), [address, address])
+        page.run("window.refuse = true")
+        page.press(f"Copy {address}")
+        self.refresh(page)
+        self.assertIn("Select the text instead.", page.text)
+        self.assertEqual(page.run(said), "")
+        page.press("Your boards")
+        page.wait("Your boards.")
+
     def test_a_visible_password_stays_visible(self):
         page = self.open_wifi("blank")
 
@@ -138,9 +171,9 @@ class Web(unittest.TestCase):
         values = "[...document.querySelectorAll('.field input')].map((i) => i.value)"
         page.fill("name", "example-wifi")
         page.fill("passphrase", "not a secret")
-        page.press("Who may manage it without the cable")
+        page.press("Advanced")
         page.fill("managers", "x")
-        page.press("Who may manage it without the cable")
+        page.press("Advanced")
         self.assertFalse(page.run(section))
         page.press("Continue")
         self.refresh(page)
@@ -151,7 +184,7 @@ class Web(unittest.TestCase):
 
         # The person goes on, and closes the section again.
         page.run("document.querySelector('[name=passphrase]').focus()")
-        page.press("Who may manage it without the cable")
+        page.press("Advanced")
         page.run("document.querySelector('[name=passphrase]').focus()")
         self.refresh(page)
         self.assertEqual(page.focus, "passphrase")
@@ -164,6 +197,22 @@ class Web(unittest.TestCase):
         self.assertEqual(page.focus, "name")
         self.assertEqual(page.run(values), ["", "not a secret", "x"])
 
+    def test_a_program_is_replaced_only_with_the_button(self):
+        page = self.open_wifi("other")
+        page.fill("name", "example-wifi")
+        page.fill("passphrase", "not a secret")
+        page.press("Continue")
+        page.wait("Save a backup first?")
+        page.press("Continue without one")
+        page.wait("Replace what is on the board?")
+        self.assertIn("There is no backup, so you cannot undo it.", page.text)
+        page.fill("label", "Living room")
+        page.enter()
+        self.refresh(page)
+        page.wait("Replace what is on the board?", 0.5)
+        page.press("Replace and install")
+        page.wait("Installing Portsprout.")
+
     def test_only_an_answer_of_the_board_means_connected(self):
         page = self.open_wifi("blank", "silent")
         page.fill("name", "example-wifi")
@@ -174,7 +223,8 @@ class Web(unittest.TestCase):
         page.wait("Not reachable yet.", 60)
         for text in ("Installed", "Signed in", "Not reached", "Open Tailscale on this computer"):
             self.assertIn(text, page.text)
-        self.assertNotIn("You’re connected", page.text)
+        for text in ("You’re connected", "Manage this board"):
+            self.assertNotIn(text, page.text)
         page.run("[...document.querySelectorAll('button')]"
                  ".find((b) => b.textContent === 'Finish').focus()")
         with socket.create_server(("127.0.0.1", 7777)) as listener:
@@ -183,6 +233,12 @@ class Web(unittest.TestCase):
         self.assertIn("Reached", page.text)
         self.assertNotIn("Open Tailscale", page.text)
         self.assertEqual(page.focus, "Finish")
+        # The name in the list, the address in the tunnel, and the page of the board
+        for text in ("Portsprout Air", "127.0.0.1", "does not set up access to other devices"):
+            self.assertIn(text, page.text)
+        page.press("Manage this board")
+        page.wait("Portsprout Air")
+        self.assertEqual(page.run("location.hash"), "#/board/127.0.0.1")
 
 
 if __name__ == "__main__":

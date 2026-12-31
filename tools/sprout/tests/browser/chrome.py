@@ -139,12 +139,12 @@ class Page:
         raise AssertionError(f"waited for {title!r}, got:\n{self.text}\n{self.messages}")
 
     def press(self, label):
-        """Clicks in the middle of what has this text, when it can be used."""
+        """Clicks in the middle of what has this text or name, when it can be used."""
         name = json.dumps(label)
         find = f"""(() => {{
-            const all = [...document.querySelectorAll('button, summary, label.choice')];
+            const all = [...document.querySelectorAll('a, button, summary, label.choice')];
             const e = all.find((e) => !e.disabled
-                && [e.textContent, e.querySelector('b')?.textContent].includes({name}));
+                && [e.textContent, e.querySelector('b')?.textContent, e.ariaLabel].includes({name}));
             if (!e) return null;
             e.scrollIntoView({{ block: 'nearest', behavior: 'instant' }});
             const b = e.getBoundingClientRect();

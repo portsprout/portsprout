@@ -7,13 +7,14 @@ pre-release. The files:
 
 | File | Contents |
 | --- | --- |
-| `release.json` | Version, date, and for each service the start of the hash of its program, its security version and the size and SHA-256 of its files |
+| `release.json` | Version, date, and for each service the start of the hash of its program, its security version, its options and the size and SHA-256 of its files |
 | `portsprout_air-*.bin`, `portsprout_air_wireguard-*.bin` | The application images, for updates |
 | `bootloader-*.bin`, `partition-table-*.bin` | What an installation over USB needs as well |
 | `NOTICES.txt` | The [licenses](../../firmware/air/THIRD_PARTY.md) that have to accompany the images |
 
 An image with an [option of the build](../../firmware/air/README.md#operate-and-update), such as a route
-to a LAN host, is refused: it belongs to one owner and can hold an address.
+to a LAN host, is refused: it belongs to one owner and can hold an address. Only the ability to
+store a route, option 8, may be in a release.
 
 Service, version, security version and build are also inside the image, and a program that
 installs one compares them. Nothing is signed. The checksums find damage, but not a file that
@@ -49,5 +50,9 @@ tools/release/build.sh /tmp/air-builds
 tools/release/release.py make --dev /tmp/air-release /tmp/air-builds/tailscale /tmp/air-builds/wireguard
 (cd tools/release && python3 -m unittest)
 ```
+
+The tests of this program, of `sprout` and of the installer read the same
+[examples](examples): a description, and versions in their order. Change them only together
+with all readers.
 
 `--dev` accepts builds that are not at the tag. Their version ends with `-dev`.

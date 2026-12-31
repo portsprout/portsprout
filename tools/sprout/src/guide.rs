@@ -71,6 +71,7 @@ impl Guide {
             changed = true;
             self.carry_out(effects);
         }
+        let label = self.app.label().map(str::to_owned);
         if let Some((address, project, build, network)) = self.app.installed() {
             let address = address.to_string();
             // It says its version when the list asks it.
@@ -83,6 +84,9 @@ impl Guide {
                 let change = store.change(|all| {
                     store::remember(all, &address, &runs);
                     store::add_network(all, &address, &network);
+                    if let Some(label) = &label {
+                        store::call(all, &address, label);
+                    }
                 });
                 self.noted = Some(address);
                 if change.is_err() {

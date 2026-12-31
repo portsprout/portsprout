@@ -17,7 +17,8 @@ function overview(board) {
   ];
   return {
     body: facts.filter(([, value]) => value)
-      .map(([name, value, code]) => ({ kind: 'fact', name, value, code })),
+      .map(([name, value, code]) => (
+        { kind: 'fact', name, value, code, copy: name === 'Address' && value })),
   };
 }
 

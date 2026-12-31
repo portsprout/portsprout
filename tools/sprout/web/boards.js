@@ -7,7 +7,11 @@ import { el, sign } from './view.js';
 export const pathOf = (board, page = '') => `/board/${encodeURIComponent(board.address)}${page}`;
 /** The boards that get their update without a further question */
 const together = (boards) => boards.filter((b) => b.ready?.asks === '').length;
+<<<<<<< ours
 const VERSIONS = { corner: [{ label: 'Versions', go: '/versions' }] };
+=======
+const LIST = { label: 'Your boards', go: '/' };
+>>>>>>> theirs
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 
 const OPEN = 'cable=on board=on wifi=on net=on vpn=on you=on';
@@ -87,7 +91,7 @@ function one({ notice, busy }, board) {
       body.push({ kind: 'fact', name: 'Wi-Fi', sign: board.weak ? 'warn' : 'ok', value: 'Connected', note: `Signal ${board.signal}${weak}` });
     }
     const known = uptime === null ? { value: board.address } : { sign: 'ok', value: 'Connected', note: board.address };
-    body.push({ kind: 'fact', name: board.service || 'Address', ...known });
+    body.push({ kind: 'fact', name: board.service || 'Address', copy: board.address, ...known });
     if (board.version) {
       const { ready, newest, version } = board;
       let note = newest && `The newest version is ${newest}.`;
@@ -115,6 +119,7 @@ function one({ notice, busy }, board) {
   if (board.updating) text = 'It is offline for about half a minute when it restarts.';
   return {
     key: `board ${board.address} ${board.updating}`,
+    back: LIST,
     title: title(board),
     text,
     body,
@@ -125,11 +130,13 @@ function one({ notice, busy }, board) {
 }
 
 
-function updateAll(count) {
+function updateAll(count, boards) {
+  const out = boards.filter((b) => b.left_out);
   return {
     key: 'update all',
     title: `Update ${count} boards?`,
     text: `One after the other. If one fails, the rest keep their version. ${RETURNS}`,
+    body: out.map((b) => ({ kind: 'text', text: `${b.name} is left out. ${b.left_out}` })),
     actions: [
       { label: 'Update', kind: 'main', call: 'update', then: '/' },
       { label: 'Not now', go: '/' },
@@ -189,8 +196,12 @@ export function pageFor(path, state, extra) {
   const ready = together(state.boards);
   if (place === 'setup') return setupPage(state);
   if (place === 'add') return add();
+<<<<<<< ours
   if (place === 'versions') return published(state);
   if (place === 'update' && ready && !state.busy) return updateAll(ready);
+=======
+  if (place === 'update' && ready && !state.busy) return updateAll(ready, state.boards);
+>>>>>>> theirs
   const board = place === 'board'
     && state.boards.find((b) => encodeURIComponent(b.address) === address);
   if (!board) return list(state);
@@ -199,6 +210,8 @@ export function pageFor(path, state, extra) {
   }
   if (page === 'rename') return rename(board);
   if (page === 'forget' && !board.updating) return forget(board);
-  if (page === 'advanced') return { ...advanced(state, board, pathOf(board), tab, extra), way: wayOf(board) };
+  if (page === 'advanced') {
+    return { ...advanced(state, board, pathOf(board), tab, extra), back: LIST, way: wayOf(board) };
+  }
   return one(state, board);
 }

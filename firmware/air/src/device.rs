@@ -181,7 +181,8 @@ extern "C" fn air_main() -> ! {
     // After a change of the service the others are addresses of the previous network.
     list = match change::reserved(&own_name(), &Flash) {
         Some(next) => [next, 0, 0, 0],
-        None => managers::stored(list[0], &Flash),
+        None if n > 0 => managers::stored(list[0], &Flash),
+        None => list,
     };
     let (rx, tx) = usb_buffers(n > 0);
     unsafe { air_usb_start(rx, tx) };
@@ -210,9 +211,10 @@ extern "C" fn air_main() -> ! {
                 kind::WIFI | kind::WIFI_SAVE if phase == Phase::Unprovisioned => {
                     let save = kind == kind::WIFI_SAVE && parse_wifi(body).is_some();
                     phase = if save
+                        // The network comes last: with it the board has all settings.
                         && !(service::save()
-                            && unsafe { air_save(body.as_ptr(), body.len(), list[0]) }
-                            && managers::store(&list, &mut Flash))
+                            && managers::store(&list, &mut Flash)
+                            && unsafe { air_save(body.as_ptr(), body.len(), list[0]) })
                     {
                         Phase::Failed
                     } else {

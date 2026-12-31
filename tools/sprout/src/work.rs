@@ -165,7 +165,7 @@ pub fn examine(device: &mut dyn Device, port: Port) -> Result<Board, Fault> {
 }
 
 /// Finds the board again, also if its port has a new name.
-fn reconnect(device: &mut dyn Device, port: &Port, mac: &str) -> Result<(), Fault> {
+pub fn reconnect(device: &mut dyn Device, port: &Port, mac: &str) -> Result<(), Fault> {
     let ports = device.ports();
     let port = match &ports[..] {
         _ if ports.contains(port) => port,

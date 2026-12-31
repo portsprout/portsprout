@@ -2,12 +2,13 @@
 use super::*;
 use crate::json::Fields;
 use crate::page::{Does, Field as Input, Item, Kind, Page, Sign as Mark};
+use crate::store;
 use crate::wireguard;
 
-const NETWORKS: &str = "The board uses 2.4 GHz Wi-Fi with WPA2 or newer. Networks that open a \
-                        sign-in page do not work. The password goes to sprout on this computer \
-                        and over the cable to the board, which stores it unencrypted. This page \
-                        and sprout do not keep it.";
+const NETWORKS: &str = "The network needs a password (WPA2 or newer). Networks that open a \
+                        sign-in page, as in many hotels, do not work. Your password goes over \
+                        the cable to the board, which stores it unencrypted. This page and \
+                        sprout do not keep it.";
 const EXAMPLE: &str = "[Interface]\nAddress = 198.51.100.2/32\n\n[Peer]\n\
                        PublicKey = <public key of the server>\nPresharedKey = <from wg genpsk>\n\
                        Endpoint = vpn.example.com:51820\nAllowedIPs = 198.51.100.1/32\n\
@@ -58,6 +59,15 @@ fn other(label: &str, answer: &'static str) -> (String, Kind, Does) {
 /// The pages and the box of the router call it a password.
 fn plain(text: &str) -> String {
     text.replace("passphrase", "password")
+}
+
+/// The board that was set up, in the list of this computer
+pub struct Listed {
+    pub name: String,
+    /// In the tunnel
+    pub address: String,
+    /// Whether this computer has an answer from it through the tunnel
+    pub reached: Option<bool>,
 }
 
 impl App {
@@ -139,6 +149,14 @@ impl App {
         }
         match self.screen {
             Screen::WiFi { installed, .. } => return self.wifi(fields, installed),
+            Screen::Review => {
+                if let Some(label) = fields.text("label") {
+                    self.label = label.into();
+                }
+                if self.label_problem().is_some() {
+                    return Vec::new();
+                }
+            }
             Screen::ImageFile { .. } | Screen::BackupFile => {
                 if !self.fill(Field::Path, fields, "path") {
                     return Vec::new();
@@ -186,18 +204,21 @@ impl App {
         fits
     }
 
+    fn label_problem(&self) -> Option<String> {
+        store::name_problem(self.label()?)
+    }
+
     fn proposed_managers(&self) -> String {
         let own = self.own.filter(|_| !self.has_peer());
         own.map_or_else(String::new, |a| a.to_string())
     }
 
-    /// `reached`: whether this computer has an answer from the board through its tunnel.
-    pub fn page(&self, reached: Option<bool>) -> Page {
+    pub fn page(&self, listed: Option<&Listed>) -> Page {
         let mut p = Page {
             id: self.id(),
             ..Page::default()
         };
-        self.lay_out(&mut p, reached);
+        self.lay_out(&mut p, listed);
         if let Some(notice) = &self.notice
             && !matches!(
                 self.screen,
@@ -220,7 +241,7 @@ impl App {
         p.way = way.into();
     }
 
-    fn lay_out(&self, p: &mut Page, reached: Option<bool>) {
+    fn lay_out(&self, p: &mut Page, listed: Option<&Listed>) {
         let plug = format!("plug tall {CONNECT}|The board is connected");
         let cable = format!("cable {CONNECT}|The computer is connected to the board");
         let tunnel =
@@ -370,12 +391,13 @@ impl App {
                         name: "name",
                         label: "Network name",
                         value: self.ssid.clone(),
+                        hint: "Choose a 2.4 GHz network. The board cannot use 5 GHz.".into(),
                         error: error(0),
                         ..Input::default()
                     }),
                     self.password(error(1)),
                     Item::More {
-                        title: "Who may manage it without the cable",
+                        title: "Advanced",
                         open: !error(2).is_empty(),
                         body: vec![self.managing(error(2))],
                     },
@@ -384,15 +406,14 @@ impl App {
                 if !installed {
                     p.actions.push(back());
                 }
-                let title = "Which networks work, and where the password goes";
+                let title = "Which networks work, and what happens to the password";
                 p.more = vec![more(title, vec![Item::Text(NETWORKS.into())])];
             }
             Screen::OldSettings { .. } => {
                 let (title, text) = if self.settings() == Settings::Other {
                     (
                         "Another program left settings on the board.",
-                        "Portsprout can start with a clean settings area, or keep them next to \
-                         its own.",
+                        "Keep them only if you want to return to that program.",
                     )
                 } else {
                     (
@@ -429,8 +450,8 @@ impl App {
                 ];
             }
             Screen::BackupFile => {
-                let text = "A copy of the whole flash memory. Only you can read the file. Do not \
-                            share it.";
+                let text = "It is a copy of everything on the board. Only you can read the file. \
+                            Do not share it.";
                 self.head(p, 4, "Where should the backup go?", text, &cable);
                 self.ask_path(p, "File on this computer", "Save");
             }
@@ -449,25 +470,7 @@ impl App {
                 ];
                 p.actions = vec![other("Stop", "back")];
             }
-            Screen::Review => {
-                self.head(p, 4, "Ready to install.", "", &cable);
-                let view = self.view();
-                for block in view.body {
-                    match block {
-                        Block::Fact(name, value) => p.body.push(fact(name, value)),
-                        Block::Text(text) => p.body.push(Item::Text(text)),
-                        _ => {}
-                    }
-                }
-                p.actions = vec![main("Install Portsprout", "next"), back()];
-                let slot = view.title.trim_end_matches('?').to_owned() + ".";
-                let checks = "The image is complete, and is for the ESP32-C3 (SHA-256). It is not \
-                              checked who made it. Every block is compared after it is written.";
-                p.more = vec![more(
-                    "Details",
-                    vec![Item::Text(slot), Item::Text(checks.into())],
-                )];
-            }
+            Screen::Review => self.lay_out_review(p, &cable),
             Screen::Writing { asking: true } => {
                 let done = self.progress.done;
                 let text = match &self.plan {
@@ -567,7 +570,7 @@ impl App {
             }
             Screen::Online {
                 signal, unplugged, ..
-            } => self.lay_out_end(p, *signal, *unplugged, reached),
+            } => self.lay_out_end(p, *signal, *unplugged, listed),
             Screen::Trouble(t) => {
                 let (step, way) = match t.again {
                     Again::Write => (4, "cable cable=broken board=on|The cable is interrupted"),
@@ -598,6 +601,99 @@ impl App {
                 p.more = vec![more("Details", vec![Item::Code(log.join("\n"))])];
             }
         }
+    }
+
+    /// What the installation takes away for good, unless there is a backup
+    fn lost(&self) -> Option<String> {
+        let program = self.board.as_ref().map(|b| &b.program);
+        let lost = match program {
+            _ if let Some(old) = self.replaced() => format!(
+                "This erases the board’s {} identity, its keys and its Wi-Fi network.",
+                old.name
+            ),
+            Some(Program::Other(name)) => {
+                let name = name
+                    .as_ref()
+                    .map_or_else(String::new, |n| format!(" “{n}”"));
+                let also = if self.erases() {
+                    ", and everything that it has stored"
+                } else {
+                    ""
+                };
+                format!("This removes the program{name} from the board{also}.")
+            }
+            _ if self.erases() => "This erases the settings and the identity of the board.".into(),
+            _ => return None,
+        };
+        Some(match self.backup {
+            BackupState::Saved(_) => format!("{lost} Your backup can bring it back."),
+            _ => format!("{lost} There is no backup, so you cannot undo it."),
+        })
+    }
+
+    fn lay_out_review(&self, p: &mut Page, cable: &str) {
+        let lost = self.lost();
+        let title = match lost {
+            Some(_) => "Replace what is on the board?",
+            None => "Ready to install.",
+        };
+        self.head(p, 4, title, "", cable);
+        p.body.extend(lost.clone().map(Item::Warning));
+        p.body.push(fact("Connection", self.service()));
+        if let Some(t) = self.tunnel.as_ref().filter(|_| !self.keeps_network()) {
+            p.body
+                .push(fact("Tunnel", format!("{} to {}", t.address, t.host)));
+        }
+        let network = self.network_name();
+        if !network.is_empty() {
+            p.body.push(fact("Wi-Fi", network));
+        }
+        if self.keeps_network() {
+            let stays = "The Wi-Fi network and all settings stay as they are.";
+            p.body.push(Item::Text(stays.into()));
+        } else {
+            let who = match &self.managers().unwrap_or_default()[..] {
+                [] => "With the cable only".into(),
+                [one] if self.own == Some(*one) => "From this computer, or with the cable".into(),
+                [_] => "From one other computer, or with the cable".into(),
+                all => format!("From {} computers, or with the cable", all.len()),
+            };
+            p.body.push(fact("Management", who));
+        }
+        if let BackupState::Saved(path) = &self.backup {
+            p.body.push(fact("Backup", path.clone()));
+        }
+        let mut hint = "For the list of boards on this computer, such as Living room.".to_owned();
+        if !self.has_peer() {
+            hint += " In Tailscale, the board appears as portsprout-air.";
+        }
+        p.body.push(Item::Field(Input {
+            name: "label",
+            label: "Your name for it (optional)",
+            value: self.label.clone(),
+            hint,
+            error: self.label_problem().unwrap_or_default(),
+            ..Input::default()
+        }));
+        // The Enter key presses the main button only.
+        let install = match lost {
+            Some(_) => (
+                "Replace and install".into(),
+                Kind::Danger,
+                Does::Answer("next"),
+            ),
+            None => main("Install Portsprout", "next"),
+        };
+        p.actions = vec![install, other("Back", "back")];
+        let view = self.view();
+        let slot = view.title.trim_end_matches('?').to_owned() + ".";
+        let build = self.release.as_ref().map_or("", |r| &r.build);
+        let checks = format!(
+            "Build {build}. The image is complete, and is for the ESP32-C3 (SHA-256). It is not \
+             checked who made it. Every block is compared after it is written."
+        );
+        let body = vec![Item::Text(slot), Item::Text(checks)];
+        p.more = vec![more("Details", body)];
     }
 
     /// Marks the choice and adds the buttons.
@@ -640,13 +736,18 @@ impl App {
             false => self.managers.clone(),
         };
         let hint = format!(
-            "{} addresses of up to four computers, with commas between them. They can update the \
-             board and add networks. Without any, this works over USB only.",
-            if self.has_peer() { "Tunnel" } else { "Tailnet" }
+            "The {} addresses of up to four computers, with commas between them. They can update \
+             the board and add Wi-Fi networks without the cable. If this is empty, only the cable \
+             works.",
+            if self.has_peer() {
+                "tunnel"
+            } else {
+                "Tailscale"
+            }
         );
         Item::Field(Input {
             name: "managers",
-            label: "Computers",
+            label: "Computers that may manage the board",
             value,
             hint,
             error,
@@ -698,8 +799,9 @@ impl App {
         p: &mut Page,
         signal: Option<i8>,
         unplugged: bool,
-        reached: Option<bool>,
+        listed: Option<&Listed>,
     ) {
+        let reached = listed.and_then(|l| l.reached);
         let vpn = self.service();
         let network = self.network_name();
         let (title, text) = match (reached, unplugged) {
@@ -732,7 +834,9 @@ impl App {
         } else {
             "Signed in"
         };
-        p.body = vec![checked("Portsprout", Mark::Ok, "Installed", "")];
+        p.body.extend(listed.map(|l| fact("Name", l.name.clone())));
+        p.body
+            .push(checked("Portsprout", Mark::Ok, "Installed", ""));
         // Without the cable only an answer through the tunnel says how the board is.
         if unplugged && reached != Some(true) {
             let waits = "Waiting for the board";
@@ -743,15 +847,21 @@ impl App {
             // The board measured it where the cable was.
             let signal = signal.filter(|_| !unplugged);
             let weak = signal.is_some_and(|s| s < WEAK);
-            let mut note =
-                signal.map_or_else(String::new, |s| format!("Signal −{} dBm", s.unsigned_abs()));
-            if weak {
-                note += ", weak. Large files may fail. Move the board closer to the router.";
-            }
+            let note = signal.map_or_else(String::new, |s| {
+                let dbm = s.unsigned_abs();
+                match weak {
+                    true => format!(
+                        "Weak signal (−{dbm} dBm). Large files may fail. Move the board closer to \
+                         the router."
+                    ),
+                    false => format!("Good signal (−{dbm} dBm)"),
+                }
+            });
             let sign = if weak { Mark::Warn } else { Mark::Ok };
             let on = format!("Connected to {network}");
             p.body.push(checked("Wi-Fi", sign, on, note));
-            p.body.push(checked(vpn, Mark::Ok, there, ""));
+            let address = listed.map_or_else(String::new, |l| l.address.clone());
+            p.body.push(checked(vpn, Mark::Ok, there, address));
         }
         let (sign, answer) = match reached {
             Some(true) => (Mark::Ok, "Reached"),
@@ -782,7 +892,22 @@ impl App {
             let text = "You can delete the file with the preshared key.";
             p.body.push(Item::Note(text.into()));
         }
-        p.actions = vec![main("Finish", "leave"), other("Set up another", "another")];
+        if reached == Some(true) {
+            let not = "This guide does not set up access to other devices on your Wi-Fi network.";
+            p.body.push(Item::Note(not.into()));
+        }
+        let plain = |label: &str, does| (label.into(), Kind::Plain, does);
+        p.actions = vec![main("Finish", "leave")];
+        if let Some(l) = listed {
+            if reached == Some(true) {
+                p.actions
+                    .push(plain("Manage this board", Does::Show(l.address.clone())));
+            }
+            p.actions
+                .push(plain("Copy VPN address", Does::Copy(l.address.clone())));
+        }
+        p.actions
+            .push(plain("Set up another", Does::Answer("another")));
         p.way = match (reached, unplugged) {
             (Some(true), _) => {
                 format!("all low charger {ONLINE} vpn=on you=on|The way to this computer is open")

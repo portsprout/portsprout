@@ -52,9 +52,15 @@ impl From<&Release> for Build {
     }
 }
 
+<<<<<<< ours
 /// A build that is not a release says so with `-dev`.
 pub fn is_local(version: &Version) -> bool {
     version.pre.split('.').any(|p| p == "dev")
+=======
+/// A build that is not a release says so with `-dev`, also after another suffix.
+pub fn is_local(version: &Version) -> bool {
+    version.pre.split(['.', '-']).any(|p| p == "dev")
+>>>>>>> theirs
 }
 
 /// The version if it is a semantic one, or nothing. ESP-IDF puts the state of the
@@ -83,6 +89,9 @@ const OPTIONS: [(u32, &str); 4] = [
     // Reserved. No image has it yet.
     (8, "the ability to store a route"),
 ];
+/// These say that an image has a route, but not to where. Two images with the same bit
+/// can open different ones.
+const BUILT_IN: u32 = 1 | 2;
 
 /// What an image is to the program on a board.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -99,13 +108,26 @@ pub enum Relation {
     Withdrawn,
 }
 
+/// Why the options of two builds do not show what an update changes
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Doubt {
+    /// The board does not say its options.
+    Board,
+    /// One of the two has an option that this version does not know.
+    Option,
+    /// Both have a route that was built in.
+    Route,
+    /// Only the image has one.
+    NewRoute,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub relation: Relation,
     /// What the board loses
     pub lost: Vec<&'static str>,
-    /// The board does not say what it would lose.
-    pub unsure: bool,
+    /// What nobody can tell from the two builds
+    pub doubt: Option<Doubt>,
     release: bool,
     /// Names of the two services if they differ
     services: Option<[String; 2]>,
@@ -115,6 +137,7 @@ pub struct Change {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Agreed {
     pub older: bool,
+    /// The board loses something, or may lose it.
     pub loss: bool,
 }
 
@@ -140,19 +163,37 @@ impl Change {
         } else {
             Relation::Unknown
         };
-        let missing = board.options.unwrap_or(0) & !image.options.unwrap_or(0);
+        let [has, gets] = [board, image].map(|b| b.options.unwrap_or(0));
+        let missing = has & !gets;
         let named = OPTIONS.iter().filter(|(bit, _)| missing & bit != 0);
         let mut lost: Vec<_> = named.map(|(_, name)| *name).collect();
-        if OPTIONS.iter().fold(missing, |m, (bit, _)| m & !bit) != 0 {
+        let unknown = |bits| OPTIONS.iter().fold(bits, |m, (bit, _)| m & !bit) != 0;
+        if unknown(missing) {
             lost.push("an option that this version of sprout does not know");
         }
+        let mut doubt = if board.options.is_none() {
+            Some(Doubt::Board)
+        } else if unknown(has | gets) {
+            Some(Doubt::Option)
+        } else if gets & BUILT_IN == 0 {
+            None
+        } else if has & BUILT_IN == 0 {
+            Some(Doubt::NewRoute)
+        } else {
+            Some(Doubt::Route)
+        };
         if relation == Relation::Same {
             lost.clear();
+            doubt = None;
         }
         Self {
             relation,
             lost,
+<<<<<<< ours
             unsure: board.options.is_none() && relation != Relation::Same,
+=======
+            doubt,
+>>>>>>> theirs
             release,
             services: (relation == Relation::OtherService).then(|| {
                 [board, image].map(|b| {
@@ -177,7 +218,7 @@ impl Change {
     pub fn asks(&self) -> Agreed {
         Agreed {
             older: self.relation == Relation::Older,
-            loss: !self.lost.is_empty(),
+            loss: !self.lost.is_empty() || self.doubt.is_some(),
         }
     }
 
@@ -188,6 +229,14 @@ impl Change {
             return Ok(());
         }
         Err(self.notes().join(" "))
+    }
+
+    /// Why a board does not get a release together with others, although it may be newer
+    pub fn left_out(&self) -> Option<String> {
+        let release = self.release && matches!(self.relation, Relation::Newer | Relation::Unknown);
+        let plain = self.is_update() && self.asks() == Agreed::default();
+        let known = usize::from(self.relation == Relation::Newer);
+        (release && !plain).then(|| self.notes()[known..].join(" "))
     }
 
     pub fn word(&self) -> &'static str {
@@ -238,13 +287,25 @@ impl Change {
                 "It takes away {}, which this image does not have.",
                 self.lost.join(" and ")
             ));
-        } else if self.unsure {
-            notes.push(
+        }
+        let doubt = self.doubt.map(|d| match d {
+            Doubt::Board => {
                 "The board does not say with which options it was built. If it has a route to a \
                  LAN host, only an image with the same route keeps it."
-                    .into(),
-            );
-        }
+            }
+            Doubt::Option => {
+                "One of the two has an option that this version of sprout does not know. A newer \
+                 sprout may know what changes."
+            }
+            Doubt::Route => {
+                "Both have a route that was built in, and it can be another one in the image. Only \
+                 whoever built the image knows."
+            }
+            Doubt::NewRoute => {
+                "The image has a route to the LAN built in, which the board does not have now."
+            }
+        });
+        notes.extend(doubt.map(str::to_owned));
         notes
     }
 }

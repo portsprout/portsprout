@@ -18,7 +18,7 @@ use sprout::remote::{Info, Trouble, explain};
 use sprout::service;
 use sprout::store::{self, Device, Store};
 use sprout::ui::{self, Palette, Theme};
-use sprout::version::{Agreed, Build};
+use sprout::version::{Agreed, Build, is_local, name};
 
 const HOME: &str = "100.64.0.15";
 const CABIN: &str = "192.0.2.17";
@@ -162,6 +162,20 @@ fn names_are_unique_and_short() {
     }
     store::rename(&mut list, HOME, "HOME").unwrap();
     assert_eq!(list[0].name, "HOME");
+
+    // The guide does not ask again when another board has the name.
+    let long = "x".repeat(24);
+    for (name, given) in [
+        (" Office ", "Office"),
+        ("home", "home"),
+        ("cabin", "cabin 2"),
+        (&long, &long),
+    ] {
+        store::call(&mut list, HOME, name);
+        assert_eq!(list[0].name, given);
+    }
+    store::call(&mut list, CABIN, &long);
+    assert_eq!(list[1].name, format!("{} 2", "x".repeat(22)));
 }
 
 #[test]
@@ -290,8 +304,8 @@ fn another_build_is_not_an_update() {
         (("0.10.0", OLD, 1, 0), ("0.9.0", 1, 0), "Older", false, Some(OLDER)),
         (("0.2.0", OLD, 1, 0), ("0.2.0-dev", 1, 0), "Older", false, Some(OLDER)),
         // No version on one side or on both, and a text that is none
-        (("", OLD, 0, 0), ("0.2.0", 1, 0), "Age unknown", false, Some(NONE)),
-        (("", OLD, 0, 0), ("", 0, 0), "Age unknown", false, Some(NONE)),
+        (("", OLD, 0, 0), ("0.2.0", 1, 0), "Age unknown", false, Some(LOSS)),
+        (("", OLD, 0, 0), ("", 0, 0), "Age unknown", false, Some(LOSS)),
         (("8d5d1cb-dirty", OLD, 1, 0), ("0.2.0", 1, 0), "Age unknown", false, Some(NONE)),
         // The security version decides, whatever the version says.
         (("0.1.0", OLD, 2, 0), ("0.2.0", 1, 0), "Not possible", false, None),
@@ -299,7 +313,13 @@ fn another_build_is_not_an_update() {
         (("0.1.0", "2c915f7d", 1, 0), ("0.1.0", 1, 0), "On the board", false, None),
         // What was built in on the board and is missing in the image, also a later option
         (("0.1.0", OLD, 1, 1), ("0.2.0", 1, 0), "Newer", true, Some(LOSS)),
-        (("0.1.0", OLD, 1, 1), ("0.2.0", 1, 5), "Newer", true, Some(NONE)),
+        // The same option on both sides can stand for another route, and a new one opens access.
+        (("0.1.0", OLD, 1, 1), ("0.2.0", 1, 1), "Newer", true, Some(LOSS)),
+        (("0.1.0", OLD, 1, 2), ("0.2.0", 1, 2), "Newer", true, Some(LOSS)),
+        (("0.1.0", OLD, 1, 0), ("0.2.0", 1, 1), "Newer", true, Some(LOSS)),
+        (("0.1.0", OLD, 1, 4), ("0.2.0", 1, 4), "Newer", true, Some(NONE)),
+        (("0.1.0", OLD, 1, 8), ("0.2.0", 1, 8), "Newer", true, Some(NONE)),
+        (("0.1.0", OLD, 1, 1 << 31), ("0.2.0", 1, 1 << 31), "Newer", true, Some(LOSS)),
         (("0.1.0", OLD, 1, 8), ("0.2.0", 1, 1), "Newer", true, Some(LOSS)),
         (("0.1.0", OLD, 1, 1 << 31), ("0.2.0", 1, 0), "Newer", true, Some(LOSS)),
         (("0.2.0", OLD, 1, 5), ("0.1.0", 1, 1), "Older", false, Some(BOTH)),
@@ -399,9 +419,20 @@ fn a_mixed_fleet_is_updated_only_where_it_is_right() {
     assert_eq!(states(&f), want);
     // The one with a route has an update, but not without a question.
     assert_eq!(f.all_ready(), [at(0), at(8)]);
+    let out: Vec<_> = f.cards().map(|c| c.left_out).collect();
+    let left: Vec<_> = (0..9).filter(|&i| out[i].is_some()).collect();
+    assert_eq!(left, [3, 7]);
 
     f.key(Key::Char('a'));
-    assert!(screen(&f, (80, 24)).contains("Update 2 boards?"));
+    let text = squeezed(&screen(&f, (80, 30)));
+    for part in [
+        "Update 2 boards?",
+        "Early is left out. The board or the image has no version",
+        "does not say with which options it was built.",
+        "Route is left out. It takes away the route to a LAN host",
+    ] {
+        assert!(text.contains(part), "{part}\n{text}");
+    }
     let effects = f.key(Key::Enter);
     assert!(matches!(&effects[..], [Effect::Update(a, _)] if *a == at(0)));
     // The last board gets another version meanwhile, and is not updated then.
@@ -560,6 +591,7 @@ fn screens() {
     );
 }
 
+<<<<<<< ours
 fn published(version: &str, project: &str, security: u32) -> Published {
     Published {
         version: version.into(),
@@ -697,4 +729,25 @@ fn the_versions_fit_on_the_screen() {
     assert_eq!(screen(&f, (80, 24)), want);
     assert!(matches!(f.key(Key::Char('r'))[..], [Effect::Look(true)]));
     assert!(screen(&f, (80, 24)).contains("Asking GitHub"));
+=======
+/// The examples are shared with the tool that makes releases and the installer page.
+#[test]
+fn versions_are_read_like_elsewhere() {
+    let text = include_str!("../../release/examples/versions.json");
+    let list = |name: &str| -> Vec<String> {
+        let start = text.split_once(&format!("\"{name}\": [")).unwrap().1;
+        let list = start.split_once(']').unwrap().0;
+        let parts = list.split('"').skip(1).step_by(2);
+        parts.map(str::to_owned).collect()
+    };
+    let releases = list("releases");
+    let parsed: Vec<_> = releases.iter().map(|v| semver::Version::parse(v)).collect();
+    let parsed: Vec<_> = parsed.into_iter().map(Result::unwrap).collect();
+    assert!(parsed.len() > 10 && parsed.is_sorted_by(|a, b| a < b));
+    assert!(!parsed.iter().any(is_local));
+    for version in list("local") {
+        assert!(is_local(&semver::Version::parse(&version).unwrap()));
+        assert!(name(&version, "2c915f7d").starts_with("Local build"));
+    }
+>>>>>>> theirs
 }

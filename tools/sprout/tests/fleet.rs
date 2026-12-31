@@ -11,9 +11,11 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use sprout::app::Key;
 use sprout::flash::Release;
-use sprout::fleet::{Effect, FILE, Fleet, LOCAL, News};
+use sprout::fleet::{Effect, FILE, Fleet, LOCAL, News, Source};
 use sprout::link::Report;
-use sprout::remote::{Info, Trouble};
+use sprout::releases::{Catalog, Published};
+use sprout::remote::{Info, Trouble, explain};
+use sprout::service;
 use sprout::store::{self, Device, Store};
 use sprout::ui::{self, Palette, Theme};
 use sprout::version::{Agreed, Build};
@@ -168,7 +170,9 @@ fn all_boards_are_updated_one_after_the_other() {
     assert_eq!(states(&f), ["Update ready"; 2]);
     assert!(f.key(Key::Char('a')).is_empty());
     let effects = f.key(Key::Enter);
-    assert!(matches!(&effects[..], [Effect::Update(a, r)] if a == HOME && r.build == "2c915f7d"));
+    assert!(
+        matches!(&effects[..], [Effect::Update(a, r)] if a == HOME && r.about().id == "2c915f7d")
+    );
     let half = News::Sent {
         address: HOME.into(),
         sent: 50,
@@ -183,7 +187,7 @@ fn all_boards_are_updated_one_after_the_other() {
     assert!(matches!(f.key(Key::Interrupt)[..], [Effect::Quit]));
     // The board is busy and is not asked.
     let asked = f.tick(Duration::from_secs(31));
-    assert!(matches!(&asked[..], [Effect::Ask(a)] if a == CABIN));
+    assert!(matches!(&asked[..], [Effect::Ask(a), Effect::Look(false)] if a == CABIN));
 
     let effects = f.news(News::Updated(HOME.into(), Ok(())));
     assert!(
@@ -201,7 +205,7 @@ fn a_failed_update_ends_the_series() {
     let mut f = fleet();
     f.key(Key::Char('a'));
     f.key(Key::Enter);
-    let effects = f.news(News::Updated(HOME.into(), Err(Trouble::Returned)));
+    let effects = f.news(News::Updated(HOME.into(), Err(explain(Trouble::Returned))));
     assert!(matches!(&effects[..], [Effect::Ask(a)] if a == HOME));
     assert_eq!(states(&f), ["Update failed", "Update ready"]);
     let text = screen(&f, (80, 24));
@@ -513,15 +517,15 @@ fn screens() {
 
     2 boards, 2 updates are ready
 
-  › Home                      Tailscale  ▂▄▆█ −52 dBm    ↑ Update ready
-    Cabin                     Tailscale  ▂▄▆█ −52 dBm    ↑ Update ready
+  › Home                      Tailscale  ▂▄▆█ 0.1.0      ↑ Update ready
+    Cabin                     Tailscale  ▂▄▆█ 0.1.0      ↑ Update ready
 
     Home
     Address      100.64.0.15
     Networks     Example Home
     Software     Version 0.1.0
-    Update       Version 0.2.0
-    Running for  2 h 2 min
+    Update       Version 0.2.0 (This computer)
+    Running for  2 h 2 min, signal −52 dBm
     Memory       146 KB free, 78 KB at the lowest
 
 
@@ -545,7 +549,7 @@ fn screens() {
     }
     let long = News::Updated(
         HOME.into(),
-        Err(Trouble::NoAnswer(std::io::ErrorKind::TimedOut)),
+        Err(explain(Trouble::NoAnswer(std::io::ErrorKind::TimedOut))),
     );
     f.news(long);
     f.news(News::Answer(HOME.into(), Ok(info("0.1.0", OLD))));
@@ -554,4 +558,143 @@ fn screens() {
         text.contains("may be busy.") && text.contains("Memory"),
         "{text}"
     );
+}
+
+fn published(version: &str, project: &str, security: u32) -> Published {
+    Published {
+        version: version.into(),
+        date: "2027-01-15".into(),
+        service: service::by_project(project).unwrap(),
+        build: format!(
+            "{:08x}",
+            version.len() * 7 + usize::from(version.as_bytes()[2])
+        ),
+        security,
+        file: "x.bin".into(),
+        size: 1,
+        sha256: "0".repeat(64),
+    }
+}
+
+fn catalog() -> Catalog {
+    let versions = ["0.4.0-rc.1", "0.3.0", "0.2.0", "0.1.0"];
+    let all = versions.iter().flat_map(|v| {
+        // The first version has a known defect.
+        let security = if *v == "0.1.0" { 1 } else { 2 };
+        [AIR, WIREGUARD].map(|project| published(v, project, security))
+    });
+    Catalog {
+        images: all
+            .filter(|p| p.version != "0.3.0" || p.service.project == AIR)
+            .collect(),
+        checked: Some(store::now() - 180),
+        ..Catalog::default()
+    }
+}
+
+#[test]
+fn published_versions_are_offered_by_service() {
+    let list = vec![device("Home", HOME), device("Cabin", CABIN)];
+    let (mut f, _) = Fleet::new(list, vec![release_of(AIR, "0.5.0-dev", NEW)], false);
+    // Without a board or a page nobody asks GitHub.
+    let (mut empty, _) = Fleet::new(Vec::new(), Vec::new(), false);
+    assert!(empty.tick(Duration::from_secs(100)).is_empty());
+    let looks = |effects: &[Effect]| effects.iter().any(|e| matches!(e, Effect::Look(false)));
+    assert!(looks(&f.tick(Duration::from_secs(1))));
+    assert!(!looks(&f.tick(Duration::from_secs(90))) && f.looking);
+    f.news(News::Releases(catalog()));
+    assert!(looks(&f.tick(Duration::from_secs(91))));
+    f.news(News::Releases(catalog()));
+
+    let mut home = info("0.2.0", OLD);
+    home.1.security = Some(2);
+    f.news(News::Answer(HOME.into(), Ok(home)));
+    let mut cabin = info("0.2.0", OLD);
+    (cabin.0, cabin.1.security) = (WIREGUARD.into(), Some(1));
+    f.news(News::Answer(CABIN.into(), Ok(cabin)));
+    let cards: Vec<_> = f.cards().collect();
+    let words = |i: usize| -> Vec<_> {
+        let all = cards[i].choices.iter();
+        all.map(|c| (&c.id[..], c.change.word())).collect()
+    };
+    assert_eq!(
+        words(0),
+        [
+            ("0.4.0-rc.1", "Newer"),
+            ("0.3.0", "Newer"),
+            ("0.2.0", "Different build"),
+            ("0.1.0", "Not possible"),
+            ("local", "Not possible"),
+        ]
+    );
+    // Neither the pre-release nor the local build is the update.
+    assert_eq!(cards[0].update.as_ref().unwrap().id, "0.3.0");
+    assert_eq!(cards[0].choices[0].place, "2027-01-15, pre-release");
+    assert!(cards[1].update.is_none() && words(1)[2] == ("0.1.0", "Older"));
+    assert_eq!(cards[1].newest.as_deref(), Some("0.2.0"));
+    drop(cards);
+
+    let effects = f.update_all();
+    assert!(
+        matches!(&effects[..], [Effect::Update(a, Source::Published(p))] if a == HOME && p.version == "0.3.0")
+    );
+    assert_eq!(states(&f)[0], "Downloading");
+    f.news(News::Updated(
+        HOME.into(),
+        Err("GitHub was not reached.".into()),
+    ));
+    assert_eq!(f.notice(), Some("Home: GitHub was not reached."));
+    assert_eq!(states(&f)[0], "Update failed");
+}
+
+#[test]
+fn the_versions_fit_on_the_screen() {
+    let (mut f, _) = Fleet::new(
+        vec![device("Home", HOME)],
+        vec![release_of(AIR, "0.3.0-dev", NEW)],
+        false,
+    );
+    let mut home = info("0.3.0", OLD);
+    home.1.security = Some(1);
+    f.news(News::Answer(HOME.into(), Ok(home)));
+    f.news(News::Releases(Catalog {
+        problem: Some("GitHub was not reached, because it did not answer in time.".into()),
+        ..catalog()
+    }));
+    assert!(matches!(f.key(Key::Char('v'))[..], [Effect::Look(false)]));
+    f.news(News::Releases(Catalog {
+        problem: Some("GitHub was not reached, because it did not answer in time.".into()),
+        ..catalog()
+    }));
+    for _ in 0..3 {
+        f.key(Key::Down);
+    }
+    let want = "
+   P   Portsprout   on your network                                Privacy off
+
+    Versions for Home
+
+    Version 0.4.0-rc.1        2027-01-15, pre-release    · Newer
+    Version 0.3.0             2027-01-15                 · Different build
+    Version 0.2.0             2027-01-15                 · Older
+  › Version 0.1.0             2027-01-15                 · Older
+    Local build 0.3.0-dev     This computer              · Older
+
+    Version 0.1.0
+    It is older than the version on the board. It lacks later corrections,
+    also of security problems, and may not know every setting.
+
+    On the board Version 0.3.0
+    Checked      3 min ago
+    GitHub was not reached, because it did not answer in time.
+
+
+
+
+  ↑↓ move   Enter choose   r check again   Esc back   p privacy
+
+";
+    assert_eq!(screen(&f, (80, 24)), want);
+    assert!(matches!(f.key(Key::Char('r'))[..], [Effect::Look(true)]));
+    assert!(screen(&f, (80, 24)).contains("Asking GitHub"));
 }

@@ -1,9 +1,11 @@
 //! A board that is reached through its tunnel, played by a thread.
 mod board;
+mod github;
 mod network;
 
 use std::io::ErrorKind;
 use std::net::{Ipv4Addr, TcpListener};
+use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -53,6 +55,7 @@ fn a_board_reports_its_state() {
 #[test]
 fn an_update_ends_when_the_new_version_answers() {
     let (r, board) = play(Board {
+        next: Some([2; 4]),
         restart: Duration::from_millis(300),
         ..Board::new()
     });
@@ -73,7 +76,7 @@ fn a_failed_update_has_a_reason() {
     };
     assert_eq!(update(refusing), Err(Trouble::Refused));
     let returning = Board {
-        next: [1; 4],
+        next: Some([1; 4]),
         ..Board::new()
     };
     // The start has to be less than a second ago, in whole seconds.
@@ -155,9 +158,11 @@ fn commands_note_the_board() {
     let folder = std::env::temp_dir().join(format!("sprout-list-{}", std::process::id()));
     let (address, _) = Board::new().play();
     let run = |args: &[&str]| {
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_sprout"))
+        let out = Command::new(env!("CARGO_BIN_EXE_sprout"))
             .args(args)
+            .arg("--offline")
             .env("XDG_CONFIG_HOME", &folder)
+            .env("XDG_CACHE_HOME", &folder)
             .output()
             .unwrap();
         (out.status.success(), String::from_utf8(out.stdout).unwrap())
@@ -170,7 +175,7 @@ fn commands_note_the_board() {
             .1
             .contains("build 01010101, without a version")
     );
-    let line = format!("Cabin\t{address}\tTailscale\t01010101\tanswers\t\n");
+    let line = format!("Cabin\t{address}\tTailscale\t01010101\tanswers\t\t\n");
     assert_eq!(run(&["devices"]), (true, line));
     assert!(run(&["forget", "Cabin"]).0);
     assert!(!run(&["forget", "Cabin"]).0);
@@ -185,11 +190,13 @@ fn the_command_updates_only_as_asked() {
     let new = [0x2c, 0x91, 0x5f, 0x7d];
     let run = |version: &str, address: &str, args: &[&str]| {
         board::build_images(&folder, new, version);
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_sprout"))
+        let out = Command::new(env!("CARGO_BIN_EXE_sprout"))
             .args(["update", address])
             .args(args)
+            .arg("--offline")
             .current_dir(&folder)
             .env("XDG_CONFIG_HOME", &folder)
+            .env("XDG_CACHE_HOME", &folder)
             .output()
             .unwrap();
         let text = [out.stdout, out.stderr].concat();
@@ -199,7 +206,7 @@ fn the_command_updates_only_as_asked() {
         let version = version.map(|(v, s, o)| (v.to_owned(), s, o));
         Board {
             version,
-            next: new,
+            next: Some(new),
             ..Board::new()
         }
         .play()
@@ -243,5 +250,102 @@ fn the_command_updates_only_as_asked() {
     let (ok, text) = run("0.2.0", &address, &[file.to_str().unwrap()]);
     assert!(!ok && text.contains("the image is WireGuard"), "{text}");
     assert!(board.lock().unwrap().image.is_empty());
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
+fn the_commands_know_the_published_versions() {
+    let folder = std::env::temp_dir().join(format!("sprout-published-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let github = github::GitHub::start();
+    let none = Command::new(env!("CARGO_BIN_EXE_sprout"))
+        .arg("versions")
+        .env("XDG_CONFIG_HOME", &folder)
+        .env("XDG_CACHE_HOME", folder.join("none"))
+        .env("SPROUT_GITHUB", &github.url)
+        .output()
+        .unwrap();
+    assert_eq!(none.stdout, b"No version is published yet.\n");
+    let asked = github.count();
+    github.publish("0.1.0", "2027-01-15", [1; 4], 1);
+    github.publish("0.2.0", "2027-02-20", [2; 4], 1);
+    github.publish("0.3.0-rc.1", "2027-03-01", [3; 4], 1);
+    github.list(&["0.1.0", "0.2.0", "0.3.0-rc.1"]);
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sprout"))
+            .args(args)
+            .current_dir(&folder)
+            .env("XDG_CONFIG_HOME", &folder)
+            .env("XDG_CACHE_HOME", folder.join("cache"))
+            .env("SPROUT_GITHUB", &github.url)
+            .output()
+            .unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (out.status.success(), String::from_utf8(text).unwrap())
+    };
+    let (address, board) = Board {
+        version: Some(("0.1.0".into(), 1, 0)),
+        ..Board::new()
+    }
+    .play();
+    let lines = |text: &str| -> Vec<Vec<String>> {
+        let words = |l: &str| {
+            l.split("  ")
+                .filter(|w| !w.is_empty())
+                .map(|w| w.trim().into())
+                .collect()
+        };
+        text.lines().map(words).collect()
+    };
+    // Status shows what is known already and asks nobody.
+    assert!(!run(&["status", &address]).1.contains("ready") && github.count() == asked);
+    let (_, text) = run(&["versions"]);
+    assert_eq!(
+        lines(&text),
+        [
+            [
+                "Version 0.3.0-rc.1",
+                "2027-03-01, pre-release",
+                "Tailscale, WireGuard"
+            ],
+            ["Version 0.2.0", "2027-02-20", "Tailscale, WireGuard"],
+            ["Version 0.1.0", "2027-01-15", "Tailscale, WireGuard"],
+        ]
+    );
+    let (_, text) = run(&["versions", &address]);
+    assert_eq!(lines(&text)[2], ["Version 0.2.0", "2027-02-20", "Newer"]);
+    assert_eq!(
+        lines(&text)[3],
+        ["Version 0.1.0", "2027-01-15", "On the board"]
+    );
+    assert!(
+        run(&["status", &address])
+            .1
+            .contains("Version 0.2.0 is ready to install")
+    );
+    let line = format!("\t{address}\tTailscale\t01010101\tanswers\t0.1.0\t0.2.0\n");
+    assert!(run(&["devices"]).1.ends_with(&line));
+
+    assert!(
+        run(&["update", &address, "0.9.0"])
+            .1
+            .contains("Version 0.9.0 is not published")
+    );
+    let (ok, text) = run(&["update", &address]);
+    assert!(
+        ok && text.contains("The board runs version 0.2.0 and keeps it."),
+        "{text}"
+    );
+    assert!(
+        run(&["update", &address])
+            .1
+            .contains("already runs version 0.2.0")
+    );
+    let (ok, text) = run(&["update", &address, "v0.1.0"]);
+    assert!(!ok && text.contains("add --downgrade."), "{text}");
+    assert!(run(&["update", &address, "0.1.0", "--downgrade"]).0);
+    assert_eq!(board.lock().unwrap().version, Some(("0.1.0".into(), 1, 0)));
+    // The list was asked for once in a minute, and each file once.
+    assert_eq!(github.count(), asked + 1 + 3 + 2);
     std::fs::remove_dir_all(folder).unwrap();
 }

@@ -27,10 +27,12 @@ class Sprout:
         folder, command = re.fullmatch(r"cd (.*?) && (.*)\n",
                                        self.boards.stdout.readline()).groups()
         self.folder = folder
-        setting, *program = shlex.split(command)
+        words = shlex.split(command)
+        first = next(i for i, word in enumerate(words) if "=" not in word)
+        settings, program = words[:first], words[first:]
         self.program = subprocess.Popen(
             [*program, "--no-browser"], cwd=folder, stdout=subprocess.PIPE, text=True,
-            env={**os.environ, **dict([setting.split("=", 1)])})
+            env={**os.environ, **dict(s.split("=", 1) for s in settings)})
         entry = [self.program.stdout.readline() for _ in range(3)][-1].strip()
         self.address = re.search(r'url=([^"]+)', pathlib.Path(entry).read_text())[1]
 

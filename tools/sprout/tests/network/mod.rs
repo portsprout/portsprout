@@ -11,8 +11,9 @@ pub struct Board {
     pub build: [u8; 4],
     /// Version, security version and options. An early board does not know the question.
     pub version: Option<(String, u32, u32)>,
-    /// The build after a restart, and how long the restart takes
-    pub next: [u8; 4],
+    /// The build after a restart, if it is not the one of the image
+    pub next: Option<[u8; 4]>,
+    /// How long a restart takes
     pub restart: Duration,
     /// Closes every connection without an answer.
     pub silent: bool,
@@ -50,7 +51,7 @@ impl Board {
             project: "portsprout_air",
             build: [1; 4],
             version: None,
-            next: [2; 4],
+            next: None,
             restart: Duration::ZERO,
             silent: false,
             managed: true,
@@ -134,7 +135,8 @@ impl Board {
                 c.write_all(&[accepts as u8])?;
                 if accepts {
                     thread::sleep(self.restart);
-                    self.build = self.next;
+                    let build = self.image[176..180].try_into().unwrap();
+                    self.build = self.next.unwrap_or(build);
                     self.version = new;
                     self.started = Instant::now();
                 }

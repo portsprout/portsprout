@@ -5,17 +5,38 @@ use std::time::Duration;
 use crate::app::{Block, Key, Sign, WEAK, shorten};
 use crate::flash::Release;
 use crate::link::Report;
-use crate::remote::{Info, Trouble, explain};
+use crate::releases::{Catalog, Published};
+use crate::remote::{Info, Trouble};
 use crate::service;
 use crate::store::{self, Device};
 use crate::version::{Agreed, Build, Change, Relation};
 
 /// Between two questions to a board
 const EVERY: Duration = Duration::from_secs(30);
+/// Between two looks at the published versions. `github` asks less often than that.
+const LOOK: Duration = Duration::from_secs(60);
+
+/// Where an image comes from
+pub enum Source {
+    Here(Release),
+    /// It has to be loaded and checked first.
+    Published(Published),
+}
+
+impl Source {
+    pub fn about(&self) -> Build {
+        match self {
+            Self::Here(r) => r.into(),
+            Self::Published(p) => p.about(),
+        }
+    }
+}
 
 pub enum Effect {
     Ask(String),
-    Update(String, Release),
+    Update(String, Source),
+    /// Looks for published versions, at once if a person asks.
+    Look(bool),
     /// Looks for a board of this name or address, and notes it.
     Add(String),
     Rename(String, String),
@@ -33,13 +54,15 @@ pub enum News {
         sent: usize,
         total: usize,
     },
-    Updated(String, Result<(), Trouble>),
+    Updated(String, Result<(), String>),
+    Releases(Catalog),
 }
 
 enum State {
     Asking,
     Known(Info),
     Silent,
+    Loading,
     Waiting,
     Sending(usize),
     Restarting,
@@ -64,7 +87,7 @@ impl Row {
     fn updating(&self) -> bool {
         matches!(
             self.state,
-            State::Waiting | State::Sending(_) | State::Restarting
+            State::Loading | State::Waiting | State::Sending(_) | State::Restarting
         )
     }
 }
@@ -74,7 +97,7 @@ enum Screen {
     /// The images for the selected board
     Versions(usize),
     /// Asks before this image is installed.
-    Install(&'static str),
+    Install(String),
     UpdateAll,
     Rename(String),
     Add(String),
@@ -86,6 +109,8 @@ pub struct Line {
     pub name: String,
     pub service: String,
     pub signal: Option<(usize, String)>,
+    /// Short, what the board runs
+    pub version: String,
     pub sign: Mark,
     pub state: String,
 }
@@ -107,6 +132,8 @@ pub struct Card<'a> {
     pub version: String,
     /// The newer release, if there is one
     pub update: Option<Choice>,
+    /// The newest version that is published for its service
+    pub newest: Option<String>,
     pub choices: Vec<Choice>,
     /// How much of an update it has, in percent
     pub sent: Option<usize>,
@@ -116,10 +143,13 @@ pub struct Card<'a> {
 /// An image that a board could get. `id` names it in a request.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Choice {
-    pub id: &'static str,
+    pub id: String,
     pub name: String,
-    pub place: &'static str,
+    /// The date of a release, or where the image is
+    pub place: String,
     pub change: Change,
+    /// What is new in it, on GitHub
+    pub page: Option<String>,
 }
 
 /// The newest image that was built on this computer
@@ -142,6 +172,10 @@ pub struct Fleet {
     rows: Vec<Row>,
     at: usize,
     built: Vec<Release>,
+    catalog: Catalog,
+    looked: Option<Duration>,
+    /// GitHub is being asked.
+    pub looking: bool,
     /// A file, and the board that it is for
     file: Option<(String, Release)>,
     screen: Screen,
@@ -158,6 +192,9 @@ impl Fleet {
             rows: devices.into_iter().map(Row::new).collect(),
             at: 0,
             built,
+            catalog: Catalog::default(),
+            looked: None,
+            looking: false,
             file: None,
             screen: Screen::List,
             queue: VecDeque::new(),
@@ -206,6 +243,10 @@ impl Fleet {
                 effects.push(Effect::Ask(r.device.address.clone()));
             }
         }
+        let due = self.looked.is_none_or(|l| now.saturating_sub(l) >= LOOK);
+        if due && !self.rows.is_empty() {
+            effects.extend(self.look(false));
+        }
         effects
     }
 
@@ -217,6 +258,20 @@ impl Fleet {
         };
         (r.state, r.asked) = (State::Asking, now);
         vec![Effect::Ask(address.into())]
+    }
+
+    /// Looks for published versions. `now`: a person asks.
+    pub fn look(&mut self, now: bool) -> Option<Effect> {
+        if self.looking {
+            return None;
+        }
+        self.looking = true;
+        self.looked = Some(self.now);
+        Some(Effect::Look(now))
+    }
+
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
     }
 
     pub fn say(&mut self, text: String) {
@@ -261,41 +316,69 @@ impl Fleet {
         }
     }
 
-    fn image(&self, row: &Row, id: &str) -> Option<&Release> {
+    fn image(&self, row: &Row, id: &str) -> Option<Source> {
         let is = |r: &&Release| r.service.project == row.device.project;
+        let here = |r: &Release| Source::Here(r.clone());
         match id {
-            LOCAL => self.built.iter().find(is),
-            FILE => self
-                .file
-                .as_ref()
-                .filter(|(a, _)| *a == row.device.address)
-                .map(|(_, r)| r),
-            _ => None,
+            LOCAL => self.built.iter().find(is).map(here),
+            FILE => {
+                let file = self.file.as_ref().filter(|(a, _)| *a == row.device.address);
+                file.map(|(_, r)| here(r))
+            }
+            _ => {
+                let mut all = self.published(row);
+                all.find(|p| p.version == id)
+                    .cloned()
+                    .map(Source::Published)
+            }
         }
     }
 
-    fn choice(&self, row: &Row, id: &'static str, place: &'static str) -> Option<Choice> {
-        let image = Build::from(self.image(row, id)?);
-        Some(Choice {
-            id,
-            name: image.name(),
-            place,
-            change: Change::new(&Self::runs(row)?, &image),
-        })
+    fn published<'a>(&'a self, row: &'a Row) -> impl Iterator<Item = &'a Published> {
+        let all = self.catalog.images.iter();
+        all.filter(|p| p.service.project == row.device.project)
     }
 
-    /// The images for a board that answers
+    /// The images for a board that answers: the published ones, the newest first, and those
+    /// on this computer
     fn choices(&self, row: &Row) -> Vec<Choice> {
-        let all = [(LOCAL, "This computer"), (FILE, "Your file")];
-        all.into_iter()
-            .filter_map(|(id, place)| self.choice(row, id, place))
+        let Some(board) = Self::runs(row) else {
+            return Vec::new();
+        };
+        let published = self.published(row).map(|p| {
+            let trial = if p.is_trial() { ", pre-release" } else { "" };
+            let place = format!("{}{trial}", p.date);
+            (p.version.clone(), place, p.about(), Some(p.page()))
+        });
+        let here = [(LOCAL, "This computer"), (FILE, "Your file")];
+        let here = here.into_iter().filter_map(|(id, place)| {
+            let Source::Here(image) = self.image(row, id)? else {
+                return None;
+            };
+            Some((id.to_owned(), place.to_owned(), Build::from(&image), None))
+        });
+        published
+            .chain(here)
+            .map(|(id, place, image, page)| Choice {
+                id,
+                place,
+                name: image.name(),
+                change: Change::new(&board, &image),
+                page,
+            })
             .collect()
     }
 
-    /// A release that is newer than the version on the board. Another build is none.
+    /// The newest release, if it is newer than the version on the board. Another build is not.
     fn ready(&self, row: &Row) -> Option<Choice> {
         let mut all = self.choices(row).into_iter();
         all.find(|c| c.change.is_update() && c.id != FILE)
+    }
+
+    /// The newest published version, unless the board runs it or would get it as an update
+    fn newest_other(&self, row: &Row) -> Option<&str> {
+        let newest = self.catalog.newest(&row.device.project)?;
+        (newest != row.device.version).then_some(newest)
     }
 
     /// The boards that get an update without a further question
@@ -333,19 +416,20 @@ impl Fleet {
             Screen::Versions(at) => match key {
                 Key::Up => *at = at.saturating_sub(1),
                 Key::Down => *at = (*at + 1).min(versions.saturating_sub(1)),
+                Key::Char('r') => return self.look(true).into_iter().collect(),
                 Key::Esc => self.screen = Screen::List,
                 Key::Enter => return self.entered(),
                 Key::Char('p') => self.private = !self.private,
                 _ => {}
             },
             Screen::Install(id) => {
-                let id = *id;
-                let asks = self.selected().and_then(|r| self.asks(r, id));
+                let id = id.clone();
+                let asks = self.selected().and_then(|r| self.asks(r, &id));
                 match key {
                     Key::Esc => self.screen = Screen::List,
                     // Not the key that leads here
                     Key::Char('y') if asks.is_some_and(|a| a != Agreed::default()) => {
-                        return self.install_selected(id, asks.unwrap_or_default());
+                        return self.install_selected(&id, asks.unwrap_or_default());
                     }
                     Key::Enter if asks == Some(Agreed::default()) => return self.entered(),
                     Key::Char('p') => self.private = !self.private,
@@ -373,8 +457,9 @@ impl Fleet {
                     }
                 }
                 Key::Char('v') if !self.busy() => {
-                    if self.selected().is_some_and(|r| !self.choices(r).is_empty()) {
+                    if self.selected().and_then(Self::runs).is_some() {
                         self.screen = Screen::Versions(0);
+                        return self.look(false).into_iter().collect();
                     }
                 }
                 Key::Char('a') if !self.busy() && self.all_ready().len() > 1 => {
@@ -418,11 +503,11 @@ impl Fleet {
                 let all = self.selected().map(|r| self.choices(r)).unwrap_or_default();
                 let at = at.min(all.len().saturating_sub(1));
                 self.screen = match all.get(at).filter(|c| c.change.possible()) {
-                    Some(c) => Screen::Install(c.id),
+                    Some(c) => Screen::Install(c.id.clone()),
                     None => Screen::Versions(at),
                 };
             }
-            Screen::Install(id) => return self.install_selected(id, Agreed::default()),
+            Screen::Install(id) => return self.install_selected(&id, Agreed::default()),
             Screen::UpdateAll => return self.update_all(),
             Screen::List => {}
         }
@@ -472,8 +557,8 @@ impl Fleet {
         let row = self.rows.iter().find(|r| r.device.address == address);
         let row = row.ok_or("The board is not in the list.")?;
         let board = Self::runs(row).ok_or("The board does not answer.")?;
-        let image = self.image(row, id).ok_or("This version is gone.")?.clone();
-        Change::new(&board, &Build::from(&image)).permit(agreed)?;
+        let image = self.image(row, id).ok_or("This version is gone.")?;
+        Change::new(&board, &image.about()).permit(agreed)?;
         self.notice = None;
         Ok(self.start(address.to_owned(), image))
     }
@@ -494,9 +579,12 @@ impl Fleet {
         })
     }
 
-    fn start(&mut self, address: String, image: Release) -> Vec<Effect> {
+    fn start(&mut self, address: String, image: Source) -> Vec<Effect> {
         if let Some(r) = self.row(&address) {
-            r.state = State::Waiting;
+            r.state = match image {
+                Source::Here(_) => State::Waiting,
+                Source::Published(_) => State::Loading,
+            };
         }
         vec![Effect::Update(address, image)]
     }
@@ -509,7 +597,7 @@ impl Fleet {
             let image = row.and_then(|r| {
                 let choice = self.ready(r)?;
                 choice.change.permit(Agreed::default()).ok()?;
-                self.image(r, choice.id).cloned()
+                self.image(r, &choice.id)
             });
             if let Some(image) = image {
                 return self.start(address, image);
@@ -558,6 +646,10 @@ impl Fleet {
                     };
                 }
             }
+            News::Releases(catalog) => {
+                self.catalog = catalog;
+                self.looking = false;
+            }
             News::Updated(address, result) => {
                 let failed = result.is_err();
                 if let Some(r) = self.row(&address) {
@@ -565,7 +657,7 @@ impl Fleet {
                     r.state = if failed { State::Failed } else { State::Asking };
                 }
                 if let Err(why) = result {
-                    let mut text = format!("{}: {}", self.name(&address), explain(why));
+                    let mut text = format!("{}: {why}", self.name(&address));
                     if !self.queue.is_empty() {
                         text += " The other boards were not updated.";
                     }
@@ -598,6 +690,7 @@ impl Fleet {
                 _ => r.device.runs().name(),
             },
             update: self.ready(r),
+            newest: self.catalog.newest(&r.device.project).map(str::to_owned),
             choices: self.choices(r),
             sent: match r.state {
                 State::Sending(percent) => Some(percent),
@@ -649,6 +742,7 @@ impl Fleet {
             }
             State::Known(_) => (Mark::Of(Sign::Attention), "Not connected".to_owned()),
             State::Silent => (Mark::Of(Sign::Failed), "No answer".to_owned()),
+            State::Loading => (Mark::Quiet, "Downloading".to_owned()),
             State::Waiting => (Mark::Quiet, "Starting".to_owned()),
             State::Sending(percent) => (Mark::Ready, format!("Sending {percent} %")),
             State::Restarting => (Mark::Quiet, "Restarting".to_owned()),
@@ -658,9 +752,39 @@ impl Fleet {
             name: self.shown_name(at),
             service: service.to_owned(),
             signal,
+            version: match (&r.device.build[..], &r.device.version[..]) {
+                ("", _) => String::new(),
+                (_, "") => "no version".into(),
+                (_, version) => version.chars().take(10).collect(),
+            },
             sign,
             state,
         }
+    }
+
+    /// How old the list of versions is, and what is wrong with it
+    fn look_state(&self) -> Vec<Block> {
+        let c = &self.catalog;
+        let text = match c.checked {
+            _ if self.looking => "Asking GitHub".to_owned(),
+            Some(t) => {
+                let ago = Duration::from_secs(store::now().saturating_sub(t));
+                format!(
+                    "{} ago{}",
+                    span(ago),
+                    if c.offline { ", now offline" } else { "" }
+                )
+            }
+            None => (if c.offline {
+                "Never, now offline"
+            } else {
+                "Never"
+            })
+            .to_owned(),
+        };
+        let mut out = vec![Block::Fact("Checked", text)];
+        out.extend(c.problem.clone().map(Block::Muted));
+        out
     }
 
     fn shown(&self, text: &str) -> String {
@@ -691,7 +815,7 @@ impl Fleet {
                 if !self.busy() && self.ready(r).is_some() {
                     keys.push(("u", "update"));
                 }
-                if !self.busy() && !self.choices(r).is_empty() {
+                if !self.busy() && Self::runs(r).is_some() {
                     keys.push(("v", "versions"));
                 }
                 if !self.busy() && self.all_ready().len() > 1 {
@@ -704,14 +828,24 @@ impl Fleet {
                 v.body = self.details(r);
             }
             Screen::Versions(at) => {
-                v.keys = vec![("↑↓", "move"), ("Esc", "back"), ("p", "privacy")];
+                v.keys = vec![
+                    ("↑↓", "move"),
+                    ("r", "check again"),
+                    ("Esc", "back"),
+                    ("p", "privacy"),
+                ];
                 v.title = format!("Versions for {name}");
                 let Some(r) = self.selected() else { return };
                 let all = self.choices(r);
                 v.at = (*at).min(all.len().saturating_sub(1));
                 v.lines = all.iter().map(version_line).collect();
                 let Some(c) = all.get(v.at) else {
-                    v.body = vec![Block::Text("The board does not answer any more.".into())];
+                    let text = match r.state {
+                        State::Known(_) => "There is no version for it.",
+                        _ => "The board does not answer any more.",
+                    };
+                    v.body = vec![Block::Text(text.into())];
+                    v.body.extend(self.look_state());
                     return;
                 };
                 if c.change.possible() {
@@ -722,6 +856,7 @@ impl Fleet {
                 let runs = r.device.runs().name();
                 v.body
                     .extend([Block::Gap, Block::Fact("On the board", runs)]);
+                v.body.extend(self.look_state());
             }
             Screen::Install(id) => {
                 v.keys = vec![("Esc", "back"), ("p", "privacy")];
@@ -791,11 +926,15 @@ impl Fleet {
             body.push(Block::Fact("Software", software));
         }
         if let Some(c) = self.ready(r) {
-            body.push(Block::Fact("Update", c.name));
+            body.push(Block::Fact("Update", format!("{} ({})", c.name, c.place)));
+        } else if let Some(newest) = self.newest_other(r) {
+            body.push(Block::Fact("Newest", format!("Version {newest}")));
         }
         match &r.state {
             State::Known(i) => {
-                body.push(Block::Fact("Running for", span(i.uptime)));
+                let (_, signal) = signal(i.signal);
+                let text = format!("{}, signal {signal}", span(i.uptime));
+                body.push(Block::Fact("Running for", text));
                 let (free, lowest) = (i.free / 1024, i.lowest / 1024);
                 body.push(Block::Fact(
                     "Memory",
@@ -834,8 +973,9 @@ fn version_line(c: &Choice) -> Line {
             .chars()
             .take(24)
             .collect(),
-        service: c.place.into(),
+        service: c.place.clone(),
         signal: None,
+        version: String::new(),
         sign,
         state: c.change.word().into(),
     }

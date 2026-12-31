@@ -1,12 +1,13 @@
 // The boards that this computer knows. Every page is a description that view.js draws.
 import { advanced } from './advanced.js';
 import { INTRO, setupPage } from './setup.js';
-import { RETURNS, version, versions } from './versions.js';
+import { published, RETURNS, versionPage } from './versions.js';
 import { el, sign } from './view.js';
 
 export const pathOf = (board, page = '') => `/board/${encodeURIComponent(board.address)}${page}`;
 /** The boards that get their update without a further question */
 const together = (boards) => boards.filter((b) => b.ready?.asks === '').length;
+const VERSIONS = { corner: [{ label: 'Versions', go: '/versions' }] };
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);
 
 const OPEN = 'cable=on board=on wifi=on net=on vpn=on you=on';
@@ -36,7 +37,7 @@ function row(board) {
     state.lastChild.append(typeof about === 'string' ? el(signal, null, about) : about);
   }
   return el('li', null, el('a', { href: `#${pathOf(board)}` },
-    el('span', null, el('b', null, board.name), el('span.note', null, board.service)),
+    el('span', null, el('b', null, board.name), el('span.note', null, [board.service, board.version].filter(Boolean).join(' · '))),
     state, sign('next', '').firstChild));
 }
 
@@ -47,11 +48,12 @@ function list({ boards, notice, busy, setup }) {
   const message = notice ? [{ kind: 'message', text: notice }] : [];
   if (!boards.length) {
     const actions = setup ? [{ ...start, kind: 'main' }] : INTRO.actions;
-    return { ...INTRO, key: 'none', body: message, actions: [...actions, add] };
+    return { ...INTRO, ...VERSIONS, key: 'none', body: message, actions: [...actions, add] };
   }
   const all = together(boards);
   const update = { label: `Update ${all} boards`, kind: 'main', go: '/update' };
   return {
+    ...VERSIONS,
     key: 'list',
     title: 'Your boards.',
     text: ready ? `An update is ready for ${plural(ready, 'one board', 'boards')}.` : undefined,
@@ -87,7 +89,10 @@ function one({ notice, busy }, board) {
     const known = uptime === null ? { value: board.address } : { sign: 'ok', value: 'Connected', note: board.address };
     body.push({ kind: 'fact', name: board.service || 'Address', ...known });
     if (board.version) {
-      const note = board.ready ? `${board.ready.name} can replace it.` : undefined;
+      const { ready, newest, version } = board;
+      let note = newest && `The newest version is ${newest}.`;
+      if (version === `Version ${newest}`) note = 'The newest version.';
+      if (ready) note = `${ready.name} can replace it.`;
       body.push({ kind: 'fact', name: 'Software', sign: board.ready ? 'ready' : undefined, value: board.version, note });
     }
     if (board.answered) {
@@ -98,7 +103,7 @@ function one({ notice, busy }, board) {
   if (board.ready && !busy) {
     actions.push({ label: 'Update', kind: 'main', go: pathOf(board, `/versions/${board.ready.id}`) });
   }
-  if (board.choices.length) {
+  if (uptime !== null) {
     actions.push({ label: 'Versions', kind: 'plain', go: pathOf(board, '/versions') });
   }
   if (!board.updating) {
@@ -184,14 +189,13 @@ export function pageFor(path, state, extra) {
   const ready = together(state.boards);
   if (place === 'setup') return setupPage(state);
   if (place === 'add') return add();
+  if (place === 'versions') return published(state);
   if (place === 'update' && ready && !state.busy) return updateAll(ready);
   const board = place === 'board'
     && state.boards.find((b) => encodeURIComponent(b.address) === address);
   if (!board) return list(state);
   if (page === 'versions' && !board.updating) {
-    const choice = board.choices.find((c) => c.id === tab);
-    const shown = choice ? version(board, choice, pathOf(board), state.busy) : versions(board, pathOf(board));
-    return { ...shown, way: wayOf(board) };
+    return { ...versionPage(state, board, pathOf(board), tab), way: wayOf(board) };
   }
   if (page === 'rename') return rename(board);
   if (page === 'forget' && !board.updating) return forget(board);

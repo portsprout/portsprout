@@ -1,5 +1,6 @@
 //! Simulated boards to try `sprout web` without hardware: one on USB and five that are
-//! reached through a tunnel. It prints the command that uses them and nothing else:
+//! reached through a tunnel, with a server that plays GitHub. It prints the command that
+//! uses them and nothing else:
 //!
 //!     cargo build
 //!     cargo run --example web -- blank
@@ -9,6 +10,8 @@
 //! `not a secret`.
 #[path = "../tests/board/mod.rs"]
 mod board;
+#[path = "../tests/github/mod.rs"]
+mod github;
 #[path = "../tests/network/mod.rs"]
 mod network;
 
@@ -23,13 +26,23 @@ fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let folder = std::env::temp_dir().join(format!("sprout-example-{}", std::process::id()));
     let new = [0x2c, 0x91, 0x5f, 0x7d];
-    board::build_images(&folder, new, "0.2.0");
+    let old = [0x01, 0x23, 0x45, 0x67];
+    board::build_images(&folder, new, "0.3.0-dev");
+    let github = github::GitHub::start();
+    let releases = [
+        ("0.3.0-rc.1", "2027-03-01", [0x9d, 0x1f, 0x02, 0x6e]),
+        ("0.2.0", "2027-02-20", [0x6b, 0x3e, 0x91, 0x5c]),
+        ("0.1.0", "2027-01-15", old),
+    ];
+    for (version, date, build) in releases {
+        github.publish(version, date, build, 1);
+    }
+    github.list(&releases.map(|r| r.0));
     let store = Store::at(folder.join("portsprout/devices"));
     let note = |name: &str, signal, old: [u8; 4], version: Option<(&str, u32)>| {
         let (address, _) = network::Board {
             build: old,
             version: version.map(|(v, options)| (v.to_owned(), 1, options)),
-            next: new,
             restart: Duration::from_secs(5),
             signal,
             block: Duration::from_millis(400),
@@ -43,8 +56,7 @@ fn main() {
         });
         change.unwrap();
     };
-    let old = [0x01, 0x23, 0x45, 0x67];
-    note("Home", -52, new, Some(("0.2.0", 0)));
+    note("Home", -52, releases[1].2, Some(("0.2.0", 0)));
     note("Garage", -74, old, Some(("0.1.0", 0)));
     // One from before versions, and one with a route to a LAN host
     note("Office", -61, old, None);
@@ -60,10 +72,12 @@ fn main() {
     let air = (!silent).then(|| air.play_at(remote::PORT)).flatten();
     let program = std::env::current_exe().unwrap();
     println!(
-        "cd {0} && XDG_CONFIG_HOME={0} {1}/sprout web --port {2} --no-reset",
+        "cd {0} && XDG_CONFIG_HOME={0} XDG_CACHE_HOME={0}/cache SPROUT_GITHUB={3} \
+         {1}/sprout web --port {2} --no-reset",
         folder.display(),
         program.ancestors().nth(2).unwrap().display(),
-        usb.path
+        usb.path,
+        github.url
     );
     loop {
         std::thread::sleep(Duration::from_millis(500));

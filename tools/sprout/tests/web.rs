@@ -792,8 +792,9 @@ fn a_service_is_shared_only_after_agreement() {
 
     // Less access holds at once. More needs an answer again.
     let one = r#","do":"disable","service":"tcp:443""#;
-    assert_eq!(ask("share", one).1, "{}");
-    assert!(ask("access", "").1.contains(r#""word":"Turned off""#));
+    let now = ask("share", one).1;
+    assert!(now.contains(r#""word":"Turned off""#), "{now}");
+    assert_eq!(ask("access", "").1, now);
     let (_, asks) = ask("share", r#","do":"on""#);
     assert_eq!(asks, r#"{"asks":true}"#);
     assert!(ask("access", "").1.contains(r#""word":"Turned off""#));

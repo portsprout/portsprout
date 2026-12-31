@@ -1,7 +1,5 @@
 //! The services that a board shares, for the page. `sprout::access` decides.
-use std::net::{SocketAddr, SocketAddrV4, TcpStream};
 use std::sync::Mutex;
-use std::time::Duration;
 
 use sprout::access::{self, Access, Edit, Plan, Protocol, Route, Sent, Service};
 use sprout::json::{Fields, Json};
@@ -35,7 +33,7 @@ pub fn act(
     })
 }
 
-/// Sends what takes something away, and keeps everything else until a person agrees.
+/// Sends what only closes, and keeps everything else until a person agrees.
 fn share(
     state: &Mutex<State>,
     address: &str,
@@ -43,9 +41,9 @@ fn share(
     fields: &Fields,
 ) -> Result<Answer, String> {
     let plan = Plan::new(edit(fields)?, &access::look(board)?)?;
-    if !plan.opens && plan.route.is_some() {
-        access::send(board, &plan).map_err(plain)?;
-        return Ok(Vec::new());
+    if !plan.asks {
+        let sent = access::send(board, &plan).map_err(plain)?;
+        return finish(state, address, board, sent);
     }
     let id = random(8).map_err(|e| format!("The system gave no random number: {e}."))?;
     state.lock().unwrap().question = Some(Question {
@@ -116,21 +114,31 @@ fn agree(
         locked.question = None;
     }
     drop(locked);
-    if sent == Sent::Restarts {
-        let after = access::wait(board);
-        let mut state = state.lock().unwrap();
-        let effects = state.fleet.ask_anew(address);
-        state.carry_out(effects);
-        after?;
-    }
-    Ok(Vec::new())
+    finish(state, address, board, sent)
+}
+
+/// What the board shares after a change
+fn finish(
+    state: &Mutex<State>,
+    address: &str,
+    board: &Remote,
+    sent: Sent,
+) -> Result<Answer, String> {
+    let after = match sent {
+        Sent::Done(after) => after,
+        Sent::Restarts => {
+            let after = access::wait(board);
+            let mut state = state.lock().unwrap();
+            let effects = state.fleet.ask_anew(address);
+            state.carry_out(effects);
+            after?
+        }
+    };
+    Ok(shown(&after))
 }
 
 fn verify(board: &Remote) -> Result<Answer, String> {
-    let reach = |a: SocketAddrV4| {
-        TcpStream::connect_timeout(&SocketAddr::V4(a), Duration::from_secs(5)).map(drop)
-    };
-    let found = access::verify(board, reach)?
+    let found = access::verify(board, |a| board.reach(a))?
         .into_iter()
         .map(|f| Json::Object(vec![("good", f.good.into()), ("text", f.text.into())]));
     Ok(vec![("found", found.collect::<Vec<_>>().into())])

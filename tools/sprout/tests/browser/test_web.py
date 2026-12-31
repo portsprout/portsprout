@@ -221,6 +221,50 @@ class Web(unittest.TestCase):
         page.wait("Shared through Workshop.")
         page.wait_text("Printer")
 
+        page.press("Add a service")
+        page.wait("What do you want to reach?")
+        page.press("Web interface")
+        page.wait("Web interface.")
+        page.wait_text("Address of the device")
+        page.press("Continue")
+        page.wait("Share this?")
+        page.press("Share")
+        page.wait("Shared through Workshop.")
+        page.wait_text("Open to everybody")
+        # From now on the board is slow, except with changes.
+        page.run("window.quick = window.fetch; window.fetch = async (path, ...rest) => {"
+                 "if (path.endsWith('/access')) await new Promise((go) => setTimeout(go, 4000));"
+                 "return window.quick(path, ...rest); }")
+        page.press("Turn all off")
+        page.wait_text("Nothing can be reached.", 2)
+        self.assertNotIn("Turned on", page.text)
+        page.press("Turn on Printer")
+        page.wait("Share this?")
+        self.assertNotIn("Web interface", page.text)
+        page.press("Share")
+        page.wait("Shared through Workshop.")
+        page.wait_text("Open to everybody")
+        # The focus does not go to the same button of the next service.
+        page.press("Remove Printer")
+        page.wait_text("Nothing can be reached.", 2)
+        self.assertNotIn("Printer", page.text)
+        self.assertEqual(page.focus, "Shared through Workshop.")
+
+        # An error says where it belongs if the person is somewhere else by then.
+        page.run("window.fetch = async (path, ...rest) => {"
+                 "if (!path.endsWith('/share')) return window.quick(path, ...rest);"
+                 "await new Promise((go) => setTimeout(go, 1500));"
+                 "return new Response(JSON.stringify({ error: 'No answer.' }),"
+                 "{ status: 400, headers: { 'Content-Type': 'application/json' } }); }")
+        page.press("Remove Web interface")
+        page.press("Workshop")
+        page.wait("Workshop is connected.")
+        page.wait_text("Shared through Workshop. No answer.")
+        page.run("window.fetch = window.quick")
+        page.press("Shared services")
+        page.wait("Shared through Workshop.")
+        page.wait_text("Web interface")
+
         page.press("Remove all")
         page.wait("Remove all services?")
         page.press("Remove all")

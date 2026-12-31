@@ -17,7 +17,7 @@ export function el(name, attributes, ...children) {
   const made = document.createElement(tag);
   if (classes.length) made.className = classes.join(' ');
   for (const [key, value] of Object.entries(attributes ?? {})) {
-    if (key === 'press') made.press = value;
+    if (key === 'press' || key === 'does') made[key] = value;
     else if (value === true) made.setAttribute(key, '');
     else if (value !== undefined && value !== null && value !== false) {
       made.setAttribute(key, value);
@@ -183,12 +183,13 @@ function items(list, how, firmware = false) {
 function button(action, press, busy) {
   const { label, kind, link, name: said } = action;
   const name = kind === 'plain' ? 'plain' : `button${kind ? `.${kind}` : ''}`;
+  const does = action.does ?? JSON.stringify([action.call, action.with, action.go, action.file]);
   if (link) {
     // Only sprout's own guide gives links, and only to the login of the service.
     const safe = link.startsWith('https://') ? link : undefined;
     return el(`a.${name}`, { href: safe, target: '_blank', rel: 'noopener noreferrer' }, label);
   }
-  return el(`button.${name}`, { type: 'button', disabled: busy, 'aria-label': said, press: () => press(action) }, label);
+  return el(`button.${name}`, { type: 'button', disabled: busy, 'aria-label': said, does, press: () => press(action) }, label);
 }
 
 /** `press`: what an action does. `busy`: an action goes on. `page.copied`: the text that
@@ -235,9 +236,10 @@ export function revealErrors(root) {
   wrong[0]?.focus();
 }
 
-/** Makes `old` equal to `now` and keeps what a person has typed, opened or focused. */
+/** Makes `old` equal to `now` and keeps what a person has typed, opened or focused. A button
+ * that does something else is another one, so that a second press cannot hit it. */
 export function morph(old, now) {
-  if (old.nodeName !== now.nodeName || old.id !== now.id) {
+  if (old.nodeName !== now.nodeName || old.id !== now.id || old.does !== now.does) {
     old.replaceWith(now);
     return;
   }

@@ -25,7 +25,7 @@ export function shared(board, base, extra) {
   const manage = { label: 'Shared services', kind: 'plain', go: `${base}/services` };
   return {
     ask: ask(board),
-    facts: [{ kind: 'fact', name, sign: extra.sign, value: extra.word, note: on && `${on} on ${route.host}` }],
+    facts: [{ kind: 'fact', name, sign: extra.sign, value: extra.word, note: extra.on && `${on} on ${route.host}` }],
     actions: [...(extra.room ? [add] : []), ...(extra.empty ? [] : [manage])],
   };
 }
@@ -41,14 +41,15 @@ function list(board, base, extra) {
   if (extra.error) return { ...page, body: [{ kind: 'problem', text: extra.error }] };
   const { route } = extra;
   const change = (what, more) => ({ call: 'share', with: { address: board.address, do: what, ...more }, asks: `${base}/services/confirm`, again: true, wait: 'Asking the board.' });
+  // None is on while all are turned off together.
+  const on = (service) => extra.on && service.on;
   const row = (service) => ({
     name: nameOf(service),
     note: service.name && service.place,
     copy: service.at,
-    sign: service.on ? 'ok' : 'no',
-    value: service.on ? 'Turned on' : 'Turned off',
+    ...(on(service) ? { sign: extra.sign, value: 'Turned on' } : { sign: 'no', value: 'Turned off' }),
     actions: [
-      { label: service.on ? 'Turn off' : 'Turn on', name: `Turn ${service.on ? 'off' : 'on'} ${nameOf(service)}`, ...change(service.on ? 'disable' : 'enable', { service: service.id }) },
+      { label: on(service) ? 'Turn off' : 'Turn on', name: `Turn ${on(service) ? 'off' : 'on'} ${nameOf(service)}`, does: `switch ${service.id}`, ...change(on(service) ? 'disable' : 'enable', { service: service.id }) },
       { label: 'Remove', name: `Remove ${nameOf(service)}`, ...change('remove', { service: service.id }) },
     ],
   });

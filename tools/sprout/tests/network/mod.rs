@@ -43,7 +43,8 @@ pub struct Route {
     /// The state of an open route: 8 control server silent, 9 not approved, 10 open
     pub open: u8,
     pub counters: Vec<u32>,
-    /// Seconds since the host answered
+    /// Seconds since the VPN was heard, and since the host answered
+    pub heard: u32,
     pub answered: u32,
     /// The address since the start
     pub host: [u8; 4],
@@ -60,6 +61,7 @@ impl Route {
             here: (b"example-wifi".to_vec(), [2, 0, 0, 0, 0, 1]),
             open: 10,
             counters: vec![0; 14],
+            heard: 7,
             answered: u32::MAX,
             host: [0; 4],
             stores: true,
@@ -118,7 +120,7 @@ impl Route {
         b.extend(&self.here.0);
         b.resize(37, 0);
         b.extend(self.here.1);
-        b.extend(7u32.to_be_bytes());
+        b.extend(self.heard.to_be_bytes());
         b.extend(self.answered.to_be_bytes());
         b.extend([0, 2, self.counters.len() as u8]);
         b.extend(self.counters.iter().flat_map(|c| c.to_be_bytes()));

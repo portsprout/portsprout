@@ -69,7 +69,7 @@ tailnet. Afterwards the board starts from any USB power supply.
 | --- | --- |
 | Without `-save` | Credentials stay in memory and are needed after each restart |
 | Without `-wifi` | Internet access through the computer's USB port, for development |
-| `-forget` | Erases stored credentials and restarts the board |
+| `-erase-settings` | Erases the Wi-Fi networks and the managers, and restarts the board. The Tailscale node identity stays. A [factory reset](#factory-reset) erases it as well |
 | `-status 1s` | Shows the state and signal strength every second |
 
 ## Operate and update
@@ -94,8 +94,9 @@ ten minutes. The node identity is kept.
 The board keeps four Wi-Fi networks. It starts with the one from the installation and
 tries the next one after two failed attempts. A network that was added is used from the
 next start on. Only the first manager has a reserved peer slot, see
-[Limitations](#limitations). A manager cannot remove itself from the list. A version from
-before the list existed knows the first manager and the first network only.
+[Limitations](#limitations). A manager cannot remove itself from the list. After a return
+to an earlier version only the first manager may be known, and with the oldest ones only
+the first network.
 
 The board refuses an image of another project, one with a lower security version than
 its own, and one built before the security version was introduced. A build can also
@@ -107,6 +108,17 @@ answers with the count, `I` returns the state of the board and `N` the name of i
 Managers only: `M` returns the memory report, `U` receives an image, `W` a Wi-Fi network,
 `P` a list of managers and `C` the settings of [another service](#change-the-service). The
 service has one client at a time and disconnects one that is silent for 30 seconds.
+
+## Factory reset
+
+```sh
+sprout reset
+```
+
+erases over USB everything that the board has stored: Wi-Fi networks, managers, tunnel
+settings, and the identity and keys of both services. The installed program stays. It
+works with every version of the firmware, also if the program does not start. See
+[sprout](../../tools/sprout/README.md#remove-or-reset-a-board).
 
 ## Route to one LAN host
 
@@ -155,7 +167,7 @@ of the board as allowed address. The board then reports `state=connected`. Delet
 `tunnel.conf` afterwards.
 
 `airctl -board` and `-update` work as above, with
-`build-wireguard/portsprout_air_wireguard.bin`. `-forget` also erases the private key.
+`build-wireguard/portsprout_air_wireguard.bin`. `-erase-settings` also erases the private key.
 
 ## Change the service
 

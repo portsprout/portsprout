@@ -46,7 +46,7 @@ One run per row unless stated.
 | Update, confirmed by the peer | Kept after a power loss |
 | Update that the reserved peer does not ask for its state | Previous image returned after ten minutes |
 | Provisioning, status and update with `airctl` | Passed, 20 of 20 |
-| Private key, preshared key and passphrase after `-forget` | Not found in the flash |
+| Private key, preshared key and passphrase after the settings were erased with `airctl` | Not found in the flash |
 | The same secrets in the serial output | Not found |
 
 The `airctl` test failed in 2 of 10 runs before its last version, because it waited for

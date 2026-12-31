@@ -6,7 +6,7 @@
 
 size_t air_saved(uint8_t *buf, size_t len, uint32_t *peer);
 bool air_save(const uint8_t *buf, size_t len, uint32_t peer);
-// Makes this the only address that may update the board.
+// The first manager, for versions that know only one. See src/managers.rs.
 bool air_save_peer(uint32_t peer);
 // Each service has areas of its own, so that the settings of two can exist at once.
 size_t air_get(const char *area, const char *name, void *buf, size_t len);

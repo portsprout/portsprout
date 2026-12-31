@@ -13,7 +13,7 @@ path = "src/lib.rs"
 [dependencies]
 espflash = { version = "4.7.0", default-features = false, features = ["serialport"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
-rustix = { version = "1.1.7", default-features = false, features = ["std", "event", "stdio"] }
+rustix = { version = "1.1.7", default-features = false, features = ["std", "event", "net", "stdio"] }
 serialport = { version = "4.10", default-features = false }
 md-5 = "0.11"
 sha2 = "0.11"

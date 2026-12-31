@@ -1,9 +1,11 @@
 use super::change::{self, Name, Store};
 use super::managers::{self, Managers};
 use super::networks::{self, Networks};
+use super::route::{self, Rule};
 use super::serve::{Client, serve};
 use super::{Request, parse_wifi, slip, usb_buffers};
 use core::ffi::CStr;
+use core::net::Ipv4Addr;
 use std::collections::BTreeMap;
 
 fn decode<const N: usize>(bytes: &[u8]) -> Vec<Vec<u8>> {
@@ -114,6 +116,7 @@ fn requests_are_checked() {
     );
     assert_eq!(Request::parse(b"C\0\0\x01\0"), Some(Request::Change(256)));
     assert_eq!(Request::parse(b"W\0\0\0\x20"), Some(Request::Network(32)));
+    assert_eq!(Request::parse(b"R\0\0\0\x04"), Some(Request::Route(4)));
     assert_eq!(Request::parse(b"X\0\0\0\0"), None);
 }
 
@@ -178,6 +181,12 @@ impl Client for Script {
         self.log.push("network");
         self.settings = credentials.to_vec();
         true
+    }
+    fn route(&mut self, request: &[u8], out: &mut [u8]) -> usize {
+        self.log.push("route");
+        self.settings = request.to_vec();
+        out[..3].fill(4);
+        3
     }
     fn ota_begin(&mut self, size: u32) -> bool {
         self.log.push("begin");
@@ -873,4 +882,446 @@ fn managers_change_their_list_and_stay_on_it() {
     assert_eq!((c.output[0], c.log.len()), (0, 0));
     let c = run(reserved(), b"P\0\0\0\x14");
     assert!(c.output.is_empty());
+}
+
+#[test]
+fn only_managers_ask_about_the_route() {
+    let request = b"R\0\0\0\x04abcd";
+    for client in [
+        Script::default(),
+        Script {
+            address: 9,
+            ..reserved()
+        },
+    ] {
+        let c = run(client, request);
+        assert!(c.output.is_empty() && c.log.is_empty());
+        assert_eq!(c.input.len(), 4, "the record is not even read");
+    }
+    let c = run(reserved(), &[&request[..], b"R\0\0\0\0"].concat());
+    assert_eq!((c.output, c.log), (vec![4; 6], vec!["route"; 2]));
+    assert!(c.settings.is_empty());
+    let c = run(reserved(), request);
+    assert_eq!(c.settings, b"abcd");
+    // Unfinished, and more than the buffer or any record holds
+    for bad in [&request[..8], b"R\0\0\0\x11", b"R\0\0\0\xcd"] {
+        let c = run(reserved(), bad);
+        assert!(c.output.is_empty() && c.log.is_empty());
+    }
+    const { assert!(route::MAX_LEN + route::MAX_ANSWER <= 1400) }; // BUF in device.rs
+}
+
+// The LAN of the board, from private addresses that no text has to name
+const LAN: u32 = 10 << 24 | 7 << 8;
+const HOST: u32 = LAN + 20;
+const LAN_ADDRESS: u32 = LAN + 5;
+const LAN_GATEWAY: u32 = LAN + 1;
+
+fn place() -> route::Board {
+    let mut name = [0; 32];
+    name[..7].copy_from_slice(b"example");
+    route::Board {
+        confirmed: true,
+        lan: Some(route::Lan {
+            address: LAN_ADDRESS,
+            mask: !0xff,
+            gateway: LAN_GATEWAY,
+            name,
+            name_len: 7,
+        }),
+        tunnel: |_| false,
+    }
+}
+fn padded(text: &[u8], len: usize) -> Vec<u8> {
+    let mut out = text.to_vec();
+    out.resize(len, 0);
+    out
+}
+fn service(protocol: u8, port: u16, name: &str) -> Vec<u8> {
+    let [high, low] = port.to_be_bytes();
+    [&[protocol, 1, high, low][..], &padded(name.as_bytes(), 16)].concat()
+}
+/// A record that is on, or a request that replaces the one of this generation.
+fn record(generation: u32, host: u32, services: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = generation.to_be_bytes().to_vec();
+    out.extend([1, 1]);
+    out.extend(host.to_be_bytes());
+    out.push(7);
+    out.extend(padded(b"example", 32));
+    out.push(services.len() as u8);
+    out.extend(services.concat());
+    out
+}
+fn web(generation: u32) -> Vec<u8> {
+    let services = [service(6, 443, "web"), service(17, 53, "dns")];
+    record(generation, HOST, &services)
+}
+
+/// Result, rule, state, rule and record of the answer
+#[derive(Debug, PartialEq)]
+struct Answer([u8; 4], Vec<u8>);
+
+const DONE: u8 = 0;
+const REFUSED: u8 = 2;
+const CHANGED: u8 = 3;
+const UNCONFIRMED: u8 = 4;
+const NOT_STORED: u8 = 5;
+const EMPTY: u8 = 0;
+const OFF: u8 = 1;
+const UNREADABLE: u8 = 2;
+const OTHER_NETWORK: u8 = 3;
+const UNSUITABLE: u8 = 4;
+const CLOSED: u8 = 5;
+
+fn ask(request: &[u8], board: &route::Board, m: &mut impl Store) -> Answer {
+    let mut out = [0; route::MAX_ANSWER];
+    let n = route::answer(request, board, c"wg", m, &mut out);
+    assert_eq!(usize::from(out[0]) << 8 | usize::from(out[1]), n - 2);
+    Answer(out[2..6].try_into().unwrap(), out[6..n].to_vec())
+}
+fn with_route(record: &[u8]) -> Memory {
+    let mut m = Memory::default().powered();
+    assert!(m.put(c"wg", c"route", record));
+    m
+}
+
+#[test]
+fn a_route_is_stored_and_never_opened() {
+    let board = place();
+    let mut m = Memory::default().powered();
+    let nothing = Answer([DONE, 0, EMPTY, 0], vec![0; 4]);
+    assert_eq!(ask(b"", &board, &mut m), nothing);
+    assert!(m.values.is_empty());
+
+    let stored = Answer([DONE, 0, CLOSED, 0], web(1));
+    assert_eq!(ask(&web(0), &board, &mut m), stored);
+    assert_eq!(ask(b"", &board, &mut m), stored);
+    assert_eq!(m.value("wg", "route"), web(1));
+
+    // An answer that was lost: the same request does not fit any more
+    let changed = Answer([CHANGED, 0, CLOSED, 0], web(1));
+    for old in [0, 2, u32::MAX] {
+        assert_eq!(ask(&web(old), &board, &mut m), changed);
+        assert_eq!(ask(&old.to_be_bytes(), &board, &mut m), changed);
+    }
+
+    let mut off = web(1);
+    off[5] = 0;
+    let Answer(result, now) = ask(&off, &board, &mut m);
+    assert_eq!((result, &now[4..]), ([DONE, 0, OFF, 0], &off[4..]));
+    // The generation goes on after an empty record.
+    let empty = Answer([DONE, 0, EMPTY, 0], vec![0, 0, 0, 3]);
+    assert_eq!(ask(&[0, 0, 0, 2], &board, &mut m), empty);
+    assert_eq!(ask(&web(3), &board, &mut m).1, web(4));
+
+    // The number after the last one is not that of a missing record.
+    let mut m = with_route(&web(u32::MAX));
+    assert_eq!(ask(&web(u32::MAX), &board, &mut m).1, web(1));
+}
+
+#[test]
+fn each_rule_of_the_record_is_checked() {
+    let edit = |at: usize, value: &[u8]| {
+        let mut r = web(0);
+        r[at..at + value.len()].copy_from_slice(value);
+        r
+    };
+    let mut cases = vec![
+        (edit(4, &[0]), Rule::Format),
+        (edit(4, &[2]), Rule::Format),
+        (b"\0\0\0\0\x02".to_vec(), Rule::Format),
+        (edit(5, &[4]), Rule::Flags),
+        (edit(5, &[0x81]), Rule::Flags),
+        (edit(10, &[0]), Rule::Network),
+        (edit(10, &[6]), Rule::Network), // text after its end
+        (edit(10, &[33]), Rule::Network),
+        (edit(10, &[255]), Rule::Network),
+        (edit(42, b"x"), Rule::Network),
+        (edit(43, &[0]), Rule::Count),
+        (edit(43, &[9]), Rule::Count),
+        (edit(43, &[1]), Rule::Length),
+        (edit(43, &[3]), Rule::Length),
+        (edit(44, &[0]), Rule::Protocol),
+        (edit(44, &[1]), Rule::Protocol),
+        (edit(45, &[2]), Rule::Flags),
+        (edit(46, &[0, 0]), Rule::Port),
+        (edit(48, &[0]), Rule::Name),
+        (edit(48, &[0x1b]), Rule::Name),
+        (edit(48, &[0x7f]), Rule::Name),
+        (edit(48, &[0xc3, 0xa5]), Rule::Name),
+        (edit(63, b"x"), Rule::Name),
+        (edit(64, &[6, 1, 1, 0xbb]), Rule::Duplicate),
+        (edit(64, &[6, 0, 1, 0xbb]), Rule::Duplicate),
+    ];
+    for host in [
+        [0, 0, 0, 0],
+        [9, 255, 255, 255],
+        [11, 0, 0, 0],
+        [100, 64, 0, 9],
+        [127, 0, 0, 1],
+        [169, 254, 0, 1],
+        [172, 15, 255, 255],
+        [172, 32, 0, 0],
+        [192, 0, 2, 10],
+        [192, 167, 255, 255],
+        [192, 169, 0, 0],
+        [224, 0, 0, 1],
+        [255, 255, 255, 255],
+    ] {
+        cases.push((edit(6, &host), Rule::Address));
+    }
+    for (request, rule) in cases {
+        let refused = [REFUSED, rule as u8];
+        let mut m = Memory::default().powered();
+        assert_eq!(ask(&request, &place(), &mut m).0[..2], refused);
+        assert!(m.values.is_empty());
+        // The same as a record: closed, kept, and replaced by the next one
+        let mut m = with_route(&request);
+        let unreadable = Answer([DONE, 0, UNREADABLE, rule as u8], vec![0; 4]);
+        assert_eq!(ask(b"", &place(), &mut m), unreadable);
+        assert_eq!(m.value("wg", "route"), request);
+        assert_eq!(ask(&web(0), &place(), &mut m).1, web(1));
+    }
+
+    // Off, it can have any private address. The limits of names and services
+    let last = [
+        0xac1f_ffff,
+        0xac10_0000,
+        0xc0a8_0000,
+        0xc0a8_ffff,
+        0x0a00_0000,
+    ];
+    for host in last {
+        let mut r = record(0, host, &[service(17, 65535, "0123456789 ~!@#$")]);
+        r[5] = 0;
+        r[10] = 32;
+        r[11..43].fill(0xff);
+        assert_eq!(ask(&r, &place(), &mut with_route(b"")).0, [DONE, 0, OFF, 0]);
+    }
+    let eight: Vec<_> = (1..=8).map(|port| service(6, port, "")).collect();
+    let r = record(0, HOST, &eight);
+    assert_eq!(r.len(), route::MAX_LEN);
+    let Answer(result, now) = ask(&r, &place(), &mut with_route(b""));
+    assert_eq!((result, &now[4..]), ([DONE, 0, CLOSED, 0], &r[4..]));
+}
+
+#[test]
+fn the_host_has_to_suit_the_network() {
+    let on = |host| record(0, host, &[service(6, 443, "")]);
+    let check = |host: u32, board: &route::Board, rule: Rule| {
+        let refused = [REFUSED, rule as u8, EMPTY, 0];
+        let mut m = Memory::default().powered();
+        assert_eq!(ask(&on(host), board, &mut m).0, refused);
+        // Stored before the network of the board changed
+        let mut m = with_route(&on(host));
+        let closed = [DONE, 0, UNSUITABLE, rule as u8];
+        assert_eq!(ask(b"", board, &mut m), Answer(closed, on(host)));
+        // It can still be turned off.
+        let mut off = on(host);
+        off[5] = 0;
+        assert_eq!(ask(&off, board, &mut m).0, [DONE, 0, OFF, 0]);
+    };
+    check(LAN_ADDRESS, &place(), Rule::Own);
+    check(LAN - 1, &place(), Rule::Outside);
+    check(LAN + 256, &place(), Rule::Outside);
+    check(LAN, &place(), Rule::Edge);
+    check(LAN + 255, &place(), Rule::Edge);
+    check(LAN_GATEWAY, &place(), Rule::Gateway);
+    let mut board = place();
+    board.tunnel = |host| host == Ipv4Addr::from_bits(HOST);
+    check(HOST, &board, Rule::Tunnel);
+    board.lan = None;
+    check(HOST, &board, Rule::Tunnel);
+
+    let mut intended = on(LAN_GATEWAY);
+    intended[5] = 3;
+    let mut m = Memory::default().powered();
+    assert_eq!(ask(&intended, &place(), &mut m).0, [DONE, 0, CLOSED, 0]);
+
+    // Another network, a longer name, or none
+    let mut other = place();
+    other.lan.as_mut().unwrap().name[0] = b'E';
+    let mut longer = place();
+    longer.lan.as_mut().unwrap().name_len = 8;
+    let mut none = place();
+    none.lan = None;
+    for board in [other, longer, none] {
+        for host in [HOST, LAN_GATEWAY, LAN + 256] {
+            let mut m = Memory::default().powered();
+            assert_eq!(
+                ask(&on(host), &board, &mut m).0,
+                [DONE, 0, OTHER_NETWORK, 0]
+            );
+        }
+    }
+}
+
+#[test]
+fn an_unconfirmed_image_reads_the_route_and_does_not_write_it() {
+    let mut board = place();
+    board.confirmed = false;
+    let mut m = with_route(&web(7));
+    let before = m.clone();
+    assert_eq!(
+        ask(b"", &board, &mut m),
+        Answer([DONE, 0, CLOSED, 0], web(7))
+    );
+    for request in [web(7), vec![0, 0, 0, 7], b"damaged".to_vec()] {
+        let refused = Answer([UNCONFIRMED, 0, CLOSED, 0], web(7));
+        assert_eq!(ask(&request, &board, &mut m), refused);
+    }
+    assert_eq!(m.contents(), before.contents());
+}
+
+#[test]
+fn a_failed_write_is_reported() {
+    let mut m = with_route(&web(7));
+    m.power = 0;
+    let mut other = web(7);
+    other[47] = 80;
+    let failed = Answer([NOT_STORED, 0, CLOSED, 0], web(7));
+    assert_eq!(ask(&other, &place(), &mut m), failed);
+
+    // A write that only seems to work
+    struct Deaf(Memory);
+    impl Store for Deaf {
+        fn get(&self, area: &CStr, name: &CStr, buf: &mut [u8]) -> Option<usize> {
+            self.0.get(area, name, buf)
+        }
+        fn put(&mut self, _: &CStr, _: &CStr, _: &[u8]) -> bool {
+            true
+        }
+        fn erase(&mut self, _: &CStr) -> bool {
+            unreachable!()
+        }
+        fn reserve(&mut self, _: u32) -> bool {
+            unreachable!()
+        }
+        fn random(&mut self, _: &mut [u8]) {
+            unreachable!()
+        }
+    }
+    let mut m = Deaf(m);
+    assert_eq!(ask(&other, &place(), &mut m), failed);
+    assert_eq!(ask(&[0, 0, 0, 7], &place(), &mut m), failed);
+
+    m.0.unreadable = true;
+    let unreadable = [NOT_STORED, 0, UNREADABLE, Rule::Length as u8];
+    assert_eq!(ask(&web(0), &place(), &mut m).0, unreadable);
+}
+
+/// Checks a record of any origin, without the rules of route.rs.
+fn valid(r: &[u8]) -> bool {
+    let services: Vec<_> = r.get(44..).unwrap_or_default().chunks(20).collect();
+    let text = |b: &[u8], max: u8| {
+        let end = b.iter().position(|&b| b == 0).unwrap_or(b.len());
+        b[..end].iter().all(|b| (0x20..=max).contains(b)) && b[end..].iter().all(|&b| b == 0)
+    };
+    let mut ports: Vec<_> = services.iter().map(|s| (s[0], s.get(2..4))).collect();
+    ports.sort();
+    ports.dedup();
+    (64..=204).contains(&r.len())
+        && r.len() == 44 + 20 * usize::from(r[43])
+        && (r[4], r[5] & 0xfc) == (1, 0)
+        && matches!(r[6..8], [10, _] | [172, 16..=31] | [192, 168])
+        && (1..=32).contains(&r[10])
+        && r[11 + usize::from(r[10])..43].iter().all(|&b| b == 0)
+        && ports.len() == services.len()
+        && services
+            .iter()
+            .all(|s| matches!(s[..2], [6 | 17, 0 | 1]) && s[2..4] != [0, 0] && text(&s[4..], 0x7e))
+}
+
+/// A record is refused, or read back as it is. Its state never claims more.
+fn survives(bytes: &[u8]) -> bool {
+    let mut m = with_route(bytes);
+    let Answer([outcome, _, state, rule], now) = ask(b"", &place(), &mut m);
+    assert_eq!(outcome, DONE);
+    assert!(state <= CLOSED);
+    if bytes.len() < 4 || state == UNREADABLE {
+        assert!(!valid(bytes));
+        assert!(now.len() == 4 && (bytes.is_empty() || rule != 0));
+    } else {
+        assert!(valid(bytes) || bytes.len() == 4);
+        assert_eq!(now, bytes);
+    }
+    // As a request it is stored under the same condition.
+    let mut m = with_route(bytes.get(..4).unwrap_or_default());
+    let [outcome, _, stored, _] = ask(bytes, &place(), &mut m).0;
+    assert!(matches!(outcome, DONE | REFUSED));
+    if outcome == DONE && bytes.len() > 4 {
+        assert!(valid(bytes) && stored == state);
+    }
+    state == CLOSED
+}
+
+#[test]
+fn records_of_every_length_are_checked() {
+    let eight: Vec<_> = (1..=8).map(|port| service(6, port, "x")).collect();
+    let whole = [record(1, HOST, &eight), vec![0; 100]].concat();
+    for n in 0..whole.len() {
+        assert_eq!(survives(&whole[..n]), n == route::MAX_LEN, "{n} bytes");
+        let mut r = whole[..n].to_vec();
+        if n > 43 {
+            r[43] = ((n - 44) / 20) as u8;
+        }
+        let fits = n > 44 && n <= route::MAX_LEN && (n - 44) % 20 == 0;
+        assert_eq!(survives(&r), fits, "{n} bytes");
+    }
+}
+
+#[test]
+fn damaged_and_random_records_are_checked() {
+    let good = web(1);
+    for at in 0..good.len() {
+        for value in 0..=255 {
+            let mut r = good.clone();
+            r[at] = value;
+            survives(&r);
+        }
+    }
+    let mut seed = 1u32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        seed >> 16
+    };
+    let mut closed = 0;
+    for _ in 0..100_000 {
+        let bytes: Vec<u8> = (0..random() % 230).map(|_| random() as u8).collect();
+        survives(&bytes);
+        // Closer to a record
+        let mut r = web(1);
+        for _ in 0..random() % 4 {
+            let at = random() as usize % r.len();
+            r[at] = if random() % 2 == 0 {
+                random() as u8
+            } else {
+                r[random() as usize % r.len()]
+            };
+        }
+        closed += u32::from(survives(&r));
+    }
+    assert!((20_000..80_000).contains(&closed), "{closed}");
+}
+
+#[test]
+fn a_change_of_the_service_removes_the_route() {
+    for (from, to, body, _) in changes() {
+        let mut m = running(from);
+        for area in [c"wg", c"tailscale"] {
+            assert!(m.put(area, c"route", &web(1)));
+        }
+        change::prepare(&name(from), &body, &mut m).unwrap();
+        let (old, new) = match from {
+            WIREGUARD => ("wg", "tailscale"),
+            _ => ("tailscale", "wg"),
+        };
+        let route = |m: &Memory, area: &str| {
+            let key = (area.to_string(), "route".to_string());
+            m.values.contains_key(&key)
+        };
+        assert!(route(&m, old) && !route(&m, new));
+        assert!(change::settle(&name(to), &mut m));
+        assert!(!route(&m, old) && !route(&m, new));
+    }
 }

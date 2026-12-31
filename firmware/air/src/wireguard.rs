@@ -34,6 +34,8 @@ unsafe extern "C" {
     fn air_wg_uptime_ms() -> u64;
 }
 
+/// The settings of the board for this service. A change of the service erases them.
+pub const AREA: &CStr = WIREGUARD;
 pub const READY: &[u8] = b"portsprout-air wireguard 1";
 
 // States, in the numbering of airctl
@@ -149,6 +151,15 @@ pub fn state() -> c_int {
 }
 pub fn ip() -> u32 {
     ADDRESS.load(Relaxed)
+}
+/// Also if the configuration cannot be read.
+pub fn reaches(address: Ipv4Addr) -> bool {
+    let mut config = [0; MAX_CONFIG_LEN];
+    let n = get(CONFIG, &mut config).unwrap_or(0);
+    let found =
+        Config::parse(&config[..n]).is_none_or(|c| c.address == address || c.allows(address));
+    wipe(&mut config);
+    found
 }
 pub fn login_url(_: &mut [u8]) -> usize {
     0

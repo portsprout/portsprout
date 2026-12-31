@@ -1,7 +1,7 @@
 use super::managers::{self, Managers};
 use super::networks::{self, Networks};
 use super::serve::{Client, serve};
-use super::{change, kind, parse_wifi, service, slip, usb_buffers, wipe};
+use super::{change, kind, parse_wifi, route, service, slip, usb_buffers, wipe};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
 unsafe extern "C" {
@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn air_wifi_use(ssid: *const u8, ssid_len: usize, pass: *const u8, pass_len: usize) -> bool;
     fn air_wifi_up() -> bool;
     fn air_rssi() -> c_int;
+    fn air_lan(address: &mut [u32; 3], name: &mut [u8; 32]) -> usize;
     fn air_saved(buf: *mut u8, len: usize, peer: &mut u32) -> usize;
     fn air_save(buf: *const u8, len: usize, peer: u32) -> bool;
     fn air_save_peer(peer: u32) -> bool;
@@ -350,6 +351,23 @@ impl Client for Socket {
     }
     fn network(&mut self, credentials: &[u8]) -> bool {
         networks::store(credentials, &mut Flash)
+    }
+    fn route(&mut self, request: &[u8], out: &mut [u8]) -> usize {
+        let (mut address, mut name) = ([0; 3], [0; 32]);
+        let name_len = unsafe { air_lan(&mut address, &mut name) };
+        let [address, mask, gateway] = address;
+        let board = route::Board {
+            confirmed: !unsafe { air_unconfirmed() },
+            lan: (name_len > 0).then_some(route::Lan {
+                address,
+                mask,
+                gateway,
+                name,
+                name_len,
+            }),
+            tunnel: service::reaches,
+        };
+        route::answer(request, &board, service::AREA, &mut Flash, out)
     }
     fn ota_begin(&mut self, size: u32) -> bool {
         unsafe { air_ota_begin(size) }

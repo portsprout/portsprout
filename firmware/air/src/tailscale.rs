@@ -1,7 +1,8 @@
 //! The Tailscale service, implemented by MicroLink behind `main/tailscale.c`.
 use super::change::{AUTH_KEY, MAX_AUTH_KEY, Store, TAILSCALE};
 use super::device::Flash;
-use core::ffi::c_int;
+use core::ffi::{CStr, c_int};
+use core::net::Ipv4Addr;
 use core::ptr::addr_of_mut;
 // Exports the C interface that MicroLink calls.
 use pq_handshake as _;
@@ -13,6 +14,8 @@ unsafe extern "C" {
     fn air_ts_url(buf: *mut u8, len: usize) -> usize;
 }
 
+/// The settings of the board for this service. A change of the service erases them.
+pub const AREA: &CStr = TAILSCALE;
 pub const READY: &[u8] = b"portsprout-air 1";
 
 /// There is nothing to configure before the login.
@@ -23,7 +26,9 @@ pub fn save() -> bool {
     true
 }
 /// The node identity is kept.
-pub fn forget() {}
+pub fn forget() {
+    Flash.erase(AREA);
+}
 
 /// Called when the radio runs, before there is a network.
 pub fn prepare() -> bool {
@@ -47,6 +52,10 @@ pub fn state() -> c_int {
 }
 pub fn ip() -> u32 {
     unsafe { air_ts_ip() }
+}
+/// Never for an address that a route can have: the tailnet has no private ones.
+pub fn reaches(_: Ipv4Addr) -> bool {
+    false
 }
 pub fn login_url(buf: &mut [u8]) -> usize {
     unsafe { air_ts_url(buf.as_mut_ptr(), buf.len()) }

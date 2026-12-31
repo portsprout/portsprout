@@ -106,14 +106,41 @@ The test service listens on TCP port 7777 of the tailnet address. A request is o
 byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
 answers with the count, `I` returns the state of the board and `N` the name of its image.
 Managers only: `M` returns the memory report, `U` receives an image, `W` a Wi-Fi network,
-`P` a list of managers and `C` the settings of [another service](#change-the-service). The
-service has one client at a time and disconnects one that is silent for 30 seconds.
+`P` a list of managers, `R` the [record of a route](#record-of-the-route) and `C` the
+settings of [another service](#change-the-service). The service has one client at a time
+and disconnects one that is silent for 30 seconds.
 
 ## Route to one LAN host
 
 A build option of the Tailscale image lets peers reach one IPv4 address on the LAN, on
 listed ports. It has had a short test on hardware. See the
 [guide](../../docs/guides/air-lan-host.md).
+
+### Record of the route
+
+Both images can store which host and ports a route should have, without a new build. **No
+image uses the record yet**: it opens nothing and does not change the build option. The
+layout and the numbers of the rules are in [route.rs](src/route.rs). No tool in this
+repository offers this yet.
+
+`R` without a body reads the record. With a body it replaces the whole record. The body has
+the same layout and starts with the generation of the record that it replaces, so that a
+change based on an old copy is refused. A body with only the generation empties the record.
+The answer, with big-endian numbers:
+
+| Bytes | Field |
+| --- | --- |
+| 2 | Number of bytes that follow. Later versions may add fields at the end, which a client skips |
+| 1 | Result: 0 done, 2 refused by a rule, 3 the record has changed, 4 the image is not confirmed yet, 5 not stored |
+| 1 | The rule for result 2, otherwise 0 |
+| 1 | State: 0 empty, 1 off, 2 unreadable, 3 the board is on another Wi-Fi network, 4 the address is not suitable here, 5 this version cannot open a route |
+| 1 | The rule for states 2 and 4, otherwise 0 |
+| 4 to 204 | The record, or only its generation if it is empty or unreadable |
+
+The host has a private address. A record that is on must also fit the Wi-Fi network that it
+names, while the board is on that network. A record that this version does not
+understand stays in flash until a manager replaces it. The storage of ESP-IDF drops one
+with a wrong checksum. A change of the service erases the record, and so does `-forget`.
 
 ## WireGuard image
 

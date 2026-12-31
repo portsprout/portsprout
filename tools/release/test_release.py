@@ -101,9 +101,11 @@ class Release(unittest.TestCase):
 
         main = self.out / "release.json"
         text = main.read_text()
+        made = json.loads(text)
         for old, new, why in [('"security": 1', '"security": 2', "says"),
                               ('"build": "', '"build": "0', "says"),
                               ('"format": 1', '"format": 2', "format"),
+                              (made["date"], made["date"].replace("-", ""), "date"),
                               ("releases/tag/v", "releases/tag/", "notes")]:
             main.write_text(text.replace(old, new, 1))
             self.refused(why, release.check, self.out)

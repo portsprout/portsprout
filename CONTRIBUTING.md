@@ -41,8 +41,10 @@ host=$(rustc -vV | sed -n 's/^host: //p')
 (cd firmware/air && cargo fmt --check && cargo test --locked --lib --target "$host")
 (cd tools/airctl && go vet . && go test .)
 (cd tools/sprout && cargo fmt --check && cargo test --locked)
+(cd web/installer/rules && cargo fmt --check && cargo test --locked)
 # With Chrome or Chromium, which CHROME can name
 (cd tools/sprout && cargo build --locked --examples && python3 -m unittest discover tests/browser)
+(cd web/installer/test && python3 -m unittest)
 
 # With ESP-IDF activated
 cmake -S firmware/air/test -B /tmp/air-test && cmake --build /tmp/air-test

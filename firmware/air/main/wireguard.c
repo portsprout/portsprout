@@ -2,7 +2,6 @@
 // src/wireguard.rs.
 #include <string.h>
 #include "esp_log.h"
-#include "esp_random.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -14,7 +13,6 @@
 #include "lwip/sockets.h"
 #include "lwip/tcpip.h"
 #include "lwip/udp.h"
-#include "nvs.h"
 #include "tunnel_hook.h"
 
 #if !LWIP_TCPIP_CORE_LOCKING
@@ -55,33 +53,6 @@ static struct {
     uint16_t port;
 } current;
 
-// Values are purged when they are replaced or erased. See storage.c.
-// Returns 0 if there is no such value, and SIZE_MAX if it cannot be read.
-size_t air_wg_get(const char *name, void *buf, size_t len) {
-    nvs_handle_t nvs;
-    esp_err_t err = nvs_open("wg", NVS_READONLY, &nvs);
-    if (err == ESP_OK) {
-        err = nvs_get_blob(nvs, name, buf, &len);
-        nvs_close(nvs);
-    }
-    return err == ESP_OK ? len : err == ESP_ERR_NVS_NOT_FOUND ? 0 : SIZE_MAX;
-}
-bool air_wg_put(const char *name, const void *buf, size_t len) {
-    nvs_handle_t nvs;
-    if (nvs_open("wg", NVS_READWRITE_PURGE, &nvs) != ESP_OK) return false;
-    bool ok = nvs_set_blob(nvs, name, buf, len) == ESP_OK && nvs_commit(nvs) == ESP_OK;
-    nvs_close(nvs);
-    return ok;
-}
-void air_wg_erase(void) {
-    nvs_handle_t nvs;
-    if (nvs_open("wg", NVS_READWRITE_PURGE, &nvs) != ESP_OK) return;
-    nvs_erase_all(nvs);
-    nvs_purge_all(nvs);
-    nvs_commit(nvs);
-    nvs_close(nvs);
-}
-void air_wg_random(void *buf, size_t len) { esp_fill_random(buf, len); }
 uint64_t air_wg_uptime_ms(void) { return esp_timer_get_time() / 1000; }
 
 static void push(packet_t packet) {

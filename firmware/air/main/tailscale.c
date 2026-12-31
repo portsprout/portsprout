@@ -23,9 +23,11 @@
 
 static microlink_t *ml;
 
-bool air_ts_start(uint32_t priority_peer) {
-    // No auth key: the control server answers with a login link.
+// The key is present after a change to this service. Without one the control server
+// answers with a login link.
+bool air_ts_start(uint32_t priority_peer, const char *auth_key) {
     microlink_config_t config = {
+        .auth_key = auth_key,
         .device_name = "portsprout-air",
         .enable_derp = true,
         .enable_stun = true,

@@ -1,7 +1,9 @@
 //! The WireGuard service: one peer, end node only. The protocol and its timers are
 //! in `wg-node`, the network interface and the storage in `main/wireguard.c`.
-use super::device::{PORT, wipe};
-use core::ffi::c_int;
+use super::change::{self, CONFIG, KEY, LIMIT, Store, WIREGUARD};
+use super::device::{Flash, PORT};
+use super::wipe;
+use core::ffi::{CStr, c_int};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use core::ptr::addr_of_mut;
 use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
@@ -23,10 +25,6 @@ struct Item {
 }
 
 unsafe extern "C" {
-    fn air_wg_get(name: *const u8, buf: *mut u8, len: usize) -> usize;
-    fn air_wg_put(name: *const u8, buf: *const u8, len: usize) -> bool;
-    fn air_wg_erase();
-    fn air_wg_random(buf: *mut u8, len: usize);
     fn air_wg_open(ip: u32) -> bool;
     fn air_wg_next(item: &mut Item, ms: u32) -> bool;
     fn air_wg_done();
@@ -37,11 +35,6 @@ unsafe extern "C" {
 }
 
 pub const READY: &[u8] = b"portsprout-air wireguard 1";
-
-// Entries in flash
-const KEY: *const u8 = c"key".as_ptr().cast();
-const CONFIG: *const u8 = c"config".as_ptr().cast();
-const LIMIT: *const u8 = c"limit".as_ptr().cast();
 
 // States, in the numbering of airctl
 const CONNECTING: u8 = 2;
@@ -74,11 +67,11 @@ static mut MEMORY: Memory = Memory {
     host: [0; MAX_HOST_LEN + 1],
 };
 
-fn get<const N: usize>(name: *const u8, buf: &mut [u8; N]) -> usize {
-    unsafe { air_wg_get(name, buf.as_mut_ptr(), N) }
+fn get(name: &CStr, buf: &mut [u8]) -> Option<usize> {
+    Flash.get(WIREGUARD, name, buf)
 }
-fn put(name: *const u8, value: &[u8]) -> bool {
-    unsafe { air_wg_put(name, value.as_ptr(), value.len()) }
+fn put(name: &CStr, value: &[u8]) -> bool {
+    Flash.put(WIREGUARD, name, value)
 }
 
 pub fn configure(body: &[u8]) -> bool {
@@ -98,7 +91,7 @@ pub fn save() -> bool {
 
 /// Erases the private key, the preshared key and the Wi-Fi passphrase from flash.
 pub fn forget() {
-    unsafe { air_wg_erase() }
+    Flash.erase(WIREGUARD);
 }
 
 /// Creates the private key on the first start. The radio has to run, because the
@@ -106,28 +99,18 @@ pub fn forget() {
 pub fn prepare() -> bool {
     let m = unsafe { &mut *addr_of_mut!(MEMORY) };
     let mut key = [0; 32];
-    let ok = match get(KEY, &mut key) {
-        32 => true,
+    let public = match get(KEY, &mut key) {
+        Some(32) => Some(wg_node::public_key(&key)),
         // Only if there is none. A key that cannot be read is not replaced.
-        0 => {
-            unsafe { air_wg_random(key.as_mut_ptr(), key.len()) };
-            match wg_node::private_key(key) {
-                Some(k) => {
-                    key = k;
-                    // The key comes last, so that a key always has a limit.
-                    put(LIMIT, &0u64.to_be_bytes()) && put(KEY, &key)
-                }
-                None => false,
-            }
-        }
-        _ => false,
+        Some(0) => change::create_key(&mut Flash),
+        _ => None,
     };
-    if ok {
-        m.public = wg_node::public_key(&key);
+    wipe(&mut key);
+    if let Some(public) = public {
+        m.public = public;
         HAS_KEY.store(true, Relaxed);
     }
-    wipe(&mut key);
-    ok
+    public.is_some()
 }
 
 pub fn public_key() -> Option<[u8; 32]> {
@@ -140,8 +123,8 @@ pub fn start(_: u32) -> bool {
     let m = unsafe { &mut *addr_of_mut!(MEMORY) };
     if m.config_len == 0 {
         m.config_len = match get(CONFIG, &mut m.config) {
-            len if len <= MAX_CONFIG_LEN => len,
-            _ => return false,
+            Some(len) => len,
+            None => return false,
         };
     }
     if m.config_len == 0 {
@@ -149,7 +132,7 @@ pub fn start(_: u32) -> bool {
         return true;
     }
     let (mut key, mut limit) = ([0; 32], [0; 8]);
-    let ok = get(KEY, &mut key) == 32 && get(LIMIT, &mut limit) == 8;
+    let ok = get(KEY, &mut key) == Some(32) && get(LIMIT, &mut limit) == Some(8);
     if ok && let Some(config) = Config::parse(&m.config[..m.config_len]) {
         let clock = Clock::new(u64::from_be_bytes(limit));
         m.node = Node::new(&mut m.storage, &config, &key, clock, PORT);
@@ -188,7 +171,7 @@ impl Port for Board {
         unsafe { air_wg_deliver(packet.as_ptr(), packet.len()) }
     }
     fn random(&mut self, out: &mut [u8]) {
-        unsafe { air_wg_random(out.as_mut_ptr(), out.len()) }
+        Flash.random(out)
     }
     fn reserve(&mut self, limit: u64) -> bool {
         put(LIMIT, &limit.to_be_bytes())

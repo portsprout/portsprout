@@ -74,7 +74,7 @@ def main():
             "other key": signed(unsigned, "other"),
             "changed bit": rehash(bit),
             "older": changed(RELEASE + 4, struct.pack("<I", 1)),
-            "other project": changed(NAME, b"other"),
+            "other project": changed(NAME, b"other".ljust(32, b"\0")),
             "no release": changed(RELEASE, bytes(8)),
             "newer": changed(RELEASE + 4, struct.pack("<I", 3)),
         }
@@ -120,6 +120,8 @@ def main():
             expected += [f"{name}: refused, starts ota_0"]
         else:
             expected += [f"{name}: refused, starts ota_0, erased"]
+        if name == "other project":
+            expected += ["expected project: accepted, starts ota_1"]
     expected += ["running ota_1", "done"]
     seen = [line for line in lines if line in expected or ": refused" in line or ": accepted" in line]
     if seen != expected:

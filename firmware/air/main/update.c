@@ -24,7 +24,11 @@ const __attribute__((used, retain, section(".rodata_custom_desc"))) release_t ai
 static esp_ota_handle_t ota;
 static const esp_partition_t *slot;
 
-// The same firmware, and not older than a version that closed a known defect.
+// The image of another service, once its settings are stored. Empty until then.
+static char expected[sizeof((esp_app_desc_t *)0)->project_name];
+void air_ota_expect(const char name[32]) { memcpy(expected, name, sizeof expected); }
+
+// The same firmware, or the expected one, and not older than a version that closed a known defect.
 static bool may_follow(const esp_partition_t *partition) {
     const size_t at = sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t);
     char name[sizeof ((esp_app_desc_t *)0)->project_name];
@@ -32,7 +36,8 @@ static bool may_follow(const esp_partition_t *partition) {
     return esp_partition_read(partition, at + offsetof(esp_app_desc_t, project_name), name, sizeof name) == ESP_OK &&
            esp_partition_read(partition, at + sizeof(esp_app_desc_t), &next, sizeof next) == ESP_OK &&
            next.magic == RELEASE_MAGIC && next.security_version >= AIR_SECURITY_VERSION &&
-           !strncmp(name, esp_app_get_description()->project_name, sizeof name);
+           (!strncmp(name, esp_app_get_description()->project_name, sizeof name) ||
+            (expected[0] && !strncmp(name, expected, sizeof name)));
 }
 
 bool air_ota_begin(uint32_t size) {

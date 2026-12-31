@@ -14,10 +14,17 @@ mod service;
 #[cfg(all(feature = "tailscale", feature = "wireguard"))]
 compile_error!("an image contains one service");
 
+mod change;
 mod serve;
 mod slip;
 #[cfg(test)]
 mod tests;
+
+fn wipe(secret: &mut [u8]) {
+    for b in secret {
+        unsafe { core::ptr::write_volatile(b, 0) };
+    }
+}
 
 /// Frame types on the USB port. Lower case is host to device.
 #[cfg_attr(test, allow(dead_code))]
@@ -75,6 +82,9 @@ enum Request {
     Name,
     /// Receive a new application of this many bytes, reserved peer only.
     Update(u32),
+    /// Receive the settings of another service, reserved peer only. The board
+    /// then accepts an image of that service. See `change`.
+    Change(u32),
 }
 
 impl Request {
@@ -93,6 +103,7 @@ impl Request {
             b'M' => Some(Self::Memory),
             b'N' => Some(Self::Name),
             b'U' => Some(Self::Update(n)),
+            b'C' => Some(Self::Change(n)),
             _ => None,
         }
     }

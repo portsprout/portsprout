@@ -52,6 +52,11 @@ impl From<&Release> for Build {
     }
 }
 
+/// A build that is not a release says so with `-dev`, also after another suffix.
+pub fn is_local(version: &Version) -> bool {
+    version.pre.split(['.', '-']).any(|p| p == "dev")
+}
+
 /// The version if it is a semantic one, or nothing. ESP-IDF puts the state of the
 /// repository there if a project gives none.
 pub fn comparable(text: &str) -> String {
@@ -64,7 +69,7 @@ pub fn comparable(text: &str) -> String {
 /// How a person tells versions apart. Local builds share their number.
 pub fn name(version: &str, build: &str) -> String {
     match Version::parse(version) {
-        Ok(v) if v.pre.split('.').any(|p| p == "dev") => format!("Local build {version}, {build}"),
+        Ok(v) if is_local(&v) => format!("Local build {version}, {build}"),
         Ok(_) => format!("Version {version}"),
         Err(_) => format!("Build {build}"),
     }

@@ -1,0 +1,50 @@
+{
+  "format": 1,
+  "version": "0.2.0",
+  "date": "2027-02-20",
+  "notes": "https://github.com/portsprout/portsprout/releases/tag/v0.2.0",
+  "images": [
+    {
+      "service": "portsprout_air",
+      "build": "7fea2343",
+      "security": 1,
+      "options": 8,
+      "image": {
+        "file": "portsprout_air-0.2.0.bin",
+        "size": 1344,
+        "sha256": "3f979dd7f6553cbfc774a6792daa57625e2d588286096694ea8106633c450d4f"
+      },
+      "bootloader": {
+        "file": "bootloader-portsprout_air-0.2.0.bin",
+        "size": 1344,
+        "sha256": "e6dece76f850b5cf3f68b48af08e62e2d1d8d3b2d8f98c2682983ca6c453cfd0"
+      },
+      "table": {
+        "file": "partition-table-portsprout_air-0.2.0.bin",
+        "size": 3072,
+        "sha256": "333bcc522cc7c1f1d8576c67465f1a1cfe56c2b5cfb90b238815824755338773"
+      }
+    },
+    {
+      "service": "portsprout_air_wireguard",
+      "build": "7fea2343",
+      "security": 1,
+      "options": 0,
+      "image": {
+        "file": "portsprout_air_wireguard-0.2.0.bin",
+        "size": 1344,
+        "sha256": "834535f4e1f16198f7cadc3745ddc68639962a13fcd2ec3950b9b56c2dab682d"
+      },
+      "bootloader": {
+        "file": "bootloader-portsprout_air_wireguard-0.2.0.bin",
+        "size": 1344,
+        "sha256": "e6dece76f850b5cf3f68b48af08e62e2d1d8d3b2d8f98c2682983ca6c453cfd0"
+      },
+      "table": {
+        "file": "partition-table-portsprout_air_wireguard-0.2.0.bin",
+        "size": 3072,
+        "sha256": "333bcc522cc7c1f1d8576c67465f1a1cfe56c2b5cfb90b238815824755338773"
+      }
+    }
+  ]
+}

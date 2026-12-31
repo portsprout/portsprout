@@ -16,7 +16,7 @@ use sprout::link::Report;
 use sprout::remote::{Info, Trouble};
 use sprout::store::{self, Device, Store};
 use sprout::ui::{self, Palette, Theme};
-use sprout::version::{Agreed, Build};
+use sprout::version::{Agreed, Build, is_local, name};
 
 const HOME: &str = "100.64.0.15";
 const CABIN: &str = "192.0.2.17";
@@ -585,4 +585,25 @@ fn screens() {
         text.contains("may be busy.") && text.contains("Memory"),
         "{text}"
     );
+}
+
+/// The examples are shared with the tool that makes releases and the installer page.
+#[test]
+fn versions_are_read_like_elsewhere() {
+    let text = include_str!("../../release/examples/versions.json");
+    let list = |name: &str| -> Vec<String> {
+        let start = text.split_once(&format!("\"{name}\": [")).unwrap().1;
+        let list = start.split_once(']').unwrap().0;
+        let parts = list.split('"').skip(1).step_by(2);
+        parts.map(str::to_owned).collect()
+    };
+    let releases = list("releases");
+    let parsed: Vec<_> = releases.iter().map(|v| semver::Version::parse(v)).collect();
+    let parsed: Vec<_> = parsed.into_iter().map(Result::unwrap).collect();
+    assert!(parsed.len() > 10 && parsed.is_sorted_by(|a, b| a < b));
+    assert!(!parsed.iter().any(is_local));
+    for version in list("local") {
+        assert!(is_local(&semver::Version::parse(&version).unwrap()));
+        assert!(name(&version, "2c915f7d").starts_with("Local build"));
+    }
 }

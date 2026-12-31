@@ -32,6 +32,8 @@ pub enum Item {
     Waiting(String),
     Status(String),
     Problem(String),
+    /// What a person should read before the next step
+    Warning(String),
     Steps(Vec<String>),
     /// Text to copy
     Code(String),
@@ -67,6 +69,8 @@ pub enum Kind {
     #[default]
     Other,
     Danger,
+    /// Next to the others, less visible
+    Plain,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -77,6 +81,8 @@ pub enum Does {
     File(&'static str),
     Open(String),
     Copy(String),
+    /// Ends the guide and shows the board with this address.
+    Show(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -105,6 +111,7 @@ impl From<Item> for Json {
             Item::Note(t) => text("note", t),
             Item::Status(t) => text("status", t),
             Item::Problem(t) => text("problem", t),
+            Item::Warning(t) => text("warning", t),
             Item::Code(t) => text("code", t),
             Item::Waiting(t) => [text("status", t), vec![("waiting", true.into())]].concat(),
             Item::Steps(list) => vec![("kind", "steps".into()), ("list", list.into())],
@@ -173,6 +180,7 @@ impl From<Page> for Json {
             let kind = match kind {
                 Kind::Main => Some("main"),
                 Kind::Danger => Some("danger"),
+                Kind::Plain => Some("plain"),
                 Kind::Other => None,
             };
             let mut all = vec![("label", label.into()), ("kind", kind.into())];
@@ -181,6 +189,7 @@ impl From<Page> for Json {
                 Does::File(a) => vec![("answer", a.into()), ("file", true.into())],
                 Does::Open(link) => vec![("link", link.into())],
                 Does::Copy(text) => vec![("copy", text.into())],
+                Does::Show(address) => vec![("board", address.into())],
             });
             Self::Object(all)
         };

@@ -39,3 +39,6 @@ CONFIG_ESP_NETIF_BRIDGE_EN=y
 # The hardware random generator needs a radio that is awake, also while no
 # network is connected.
 CONFIG_ESP_WIFI_STA_DISCONNECTED_PM_ENABLE=n
+# With aggregated reception the tested board lost about a fifth of the packets
+# that were sent to it.
+CONFIG_ESP_WIFI_AMPDU_RX_ENABLED=n

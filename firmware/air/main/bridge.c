@@ -146,9 +146,9 @@ bool air_wifi_start(const uint8_t *ssid, size_t ssid_len, const uint8_t *pass, s
     OK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL));
     OK(esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, on_event, NULL));
     OK(esp_wifi_set_mode(WIFI_MODE_STA));
-    // Without 802.11n. With it the tested board lost up to half of the packets
-    // sent to it, on a link that is otherwise nearly free of loss.
-    OK(esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G));
+    // With 802.11n, but without aggregated reception (sdkconfig.defaults).
+    // Limited to 802.11b/g, the access point fell back to 1 Mbit/s.
+    OK(esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N));
     if (have_network) {
         memcpy(sta.sta.ssid, ssid, ssid_len);
         memcpy(sta.sta.password, pass, pass_len);

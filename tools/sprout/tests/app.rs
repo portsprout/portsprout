@@ -12,9 +12,10 @@ use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
 use ratatui::style::{Color, Modifier};
-use sprout::app::{App, Block, Effect, Key, Stage, View};
+use sprout::app::{App, Block, Effect, Key, Listed, Stage, View};
 use sprout::device::{Fault, Port};
 use sprout::link::{Link, Report};
+use sprout::page::{Does, Kind};
 use sprout::secret::Secret;
 use sprout::ui::{self, Palette, Theme};
 use sprout::wireguard::base64;
@@ -829,11 +830,22 @@ fn a_wrong_passphrase_can_be_corrected() {
 
 /// The last page of the guide in the browser, as text
 fn end(s: &Session, reached: Option<bool>) -> String {
-    let page = s.app.page(reached);
-    format!(
-        "{:?} {:?} {:?} {}",
-        page.title, page.text, page.body, page.way
-    )
+    let listed = Listed {
+        name: "Living room".into(),
+        address: "192.0.2.17".into(),
+        reached,
+    };
+    let page = s.app.page(Some(&listed));
+    // The board can be managed only if it answers, and nothing claims more than that.
+    let manage = Does::Show(listed.address.clone());
+    let has = |does: &Does| page.actions.iter().any(|(_, _, d)| d == does);
+    assert_eq!(has(&manage), reached == Some(true));
+    assert!(has(&Does::Copy(listed.address.clone())));
+    let main = page.actions.iter().filter(|(_, k, _)| *k == Kind::Main);
+    assert_eq!(main.count(), 1);
+    let (title, text, body, way) = (page.title, page.text, page.body, page.way);
+    assert!(format!("{body:?}").contains("Living room"));
+    format!("{title:?} {text:?} {body:?} {way}")
 }
 
 #[test]
@@ -880,6 +892,62 @@ fn the_page_claims_only_what_is_known() {
         let text = end(s, Some(true));
         assert!(text.contains("You’re connected.") && !text.contains("dBm"));
     }
+}
+
+/// The review in the browser, as text
+fn review_page(s: &Session) -> String {
+    let page = s.app.page(None);
+    assert_eq!(page.id, "review");
+    format!("{page:?}")
+}
+
+#[test]
+fn the_page_says_what_is_lost_before_it_is_replaced() {
+    let new = Session::review();
+    let text = review_page(&new);
+    for part in [
+        "Ready to install.",
+        "Install Portsprout",
+        "From this computer, or",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert!(!text.contains("Warning") && !text.contains("Danger"));
+
+    let mut other = Session::with(foreign_flash());
+    other.enter().wifi("example-wifi");
+    while other.app.page(None).id != "backup" {
+        other.enter();
+    }
+    other.down().enter();
+    let text = review_page(&other);
+    for part in [
+        "Replace what is on the board?",
+        "This removes",
+        "cannot undo it",
+        "Danger",
+    ] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+
+    let mut flash = installed_flash(0, [1; 4]);
+    put(&mut flash, NVS, &tailscale_settings());
+    let mut same = Session::with(flash.clone());
+    same.enter().enter().enter();
+    let text = review_page(&same);
+    assert!(text.contains("all settings stay as they are") && !text.contains("Warning"));
+
+    let mut change = Session::with(flash);
+    change
+        .down()
+        .enter()
+        .down()
+        .enter()
+        .tunnel()
+        .wifi("example-wifi");
+    change.down().enter();
+    let text = review_page(&change);
+    assert!(text.contains("This erases the board’s Tailscale identity") && text.contains("Danger"));
 }
 
 #[test]

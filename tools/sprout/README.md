@@ -91,6 +91,10 @@ a board pauses while it is looked at. The installation goes on if the page is cl
 loaded again. A WireGuard file is chosen in the browser. For an installation over USB,
 images and backups are paths on this computer. The page has no private mode.
 
+Before a board is written, the page says what is lost and whether a backup exists. It also
+offers a name for the list on this computer. The name of the board in its VPN is another one
+and does not change.
+
 The last page says that the board is connected only after this computer has an answer from
 it through the tunnel. Until then it shows what the board reported over USB, and what to
 check if the answer does not come.

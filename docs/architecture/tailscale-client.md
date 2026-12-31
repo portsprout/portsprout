@@ -68,8 +68,9 @@ and [wireguard-go](https://github.com/tailscale/wireguard-go).
 
 ## Open limitations
 
-- Four peers have a slot at the same time, in network map order. One can be
-  reserved.
+- Four peers have a slot at the same time. One can be reserved. The other known peers
+  get a slot when they make contact, once a slot has been idle for 45 seconds. A fifth
+  peer is refused while four are active. This has not been tested on hardware.
 - The nearest relay region is a build option.
 - A port denied by the tailnet policy has not been tested from a real peer.
 - Handshake time and stack use have not been measured on the board.

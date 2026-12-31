@@ -21,13 +21,14 @@ to other devices yet.
 
 ## Measured results
 
-One ESP32-C3 at −63 dBm, 160 MHz, through Tailscale over Wi-Fi:
+One ESP32-C3 at −58 to −64 dBm, 160 MHz, through Tailscale over Wi-Fi with the radio
+setting of the firmware:
 
 | Metric | Result |
 | --- | --- |
-| Round-trip time, 1,200-byte ICMP | 14 ms average, 0 of 200 lost |
-| TCP from the board | 1.4–1.7 Mbit/s |
-| TCP to the board | 0.25–1.8 Mbit/s |
+| TCP from the board | 0.6–1.2 Mbit/s |
+| TCP to the board | 0.3–1.1 Mbit/s |
+| UDP to the board at 1 Mbit/s | 0% lost in four runs |
 
 The method, the variation and the limitations are in
 [Tailscale on the ESP32-C3](docs/benchmarks/air-tailscale.md).

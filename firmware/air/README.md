@@ -88,6 +88,8 @@ one that is silent for 30 seconds.
 
 ## Limitations
 
-- Four peers at a time. `-peer` reserves one slot.
-- Transmit power is 11 dBm and 802.11n is disabled, based on one board.
+- Four peers at a time. A peer that makes contact gets the slot of one that has been idle
+  for 45 seconds. `-peer` reserves one slot.
+- Transmit power is 11 dBm and aggregated reception is off, based on one board and one
+  access point.
 - Log output on the USB port can name peers. Do not publish it.

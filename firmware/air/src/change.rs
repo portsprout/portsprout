@@ -35,7 +35,7 @@ pub trait Store {
     fn get(&self, area: &CStr, name: &CStr, buf: &mut [u8]) -> Option<usize>;
     fn put(&mut self, area: &CStr, name: &CStr, value: &[u8]) -> bool;
     fn erase(&mut self, area: &CStr) -> bool;
-    /// Stores the tunnel address that may update the board.
+    /// Stores the first manager by itself, for versions that know only one.
     fn reserve(&mut self, peer: u32) -> bool;
     fn random(&mut self, out: &mut [u8]);
 }
@@ -189,7 +189,7 @@ pub fn settle(own: &Name, store: &mut impl Store) -> bool {
         return false;
     };
     let others = SERVICES.iter().filter(|s| s.image != current.image);
-    store.reserve(peer)
+    super::managers::store(&[peer, 0, 0, 0], store)
         && erase(others, store)
         // The key has served its purpose. The node has an identity now.
         && (current.areas[0] != TAILSCALE || store.erase(TAILSCALE))

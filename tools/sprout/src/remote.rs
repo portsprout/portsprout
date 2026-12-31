@@ -151,6 +151,25 @@ impl Remote {
         Ok(printable(b.split(|&b| b == 0).next().unwrap_or_default()))
     }
 
+    /// The project name of the image and the state.
+    pub fn look(&self) -> Result<(String, Info), Trouble> {
+        let info = self.info()?;
+        match self.project() {
+            Ok(p) => Ok((p, info)),
+            // Early versions do not know the question.
+            Err(Trouble::NotAllowed) => Ok(("portsprout_air".into(), info)),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// Without the port if it is the usual one.
+    pub fn address(&self) -> String {
+        match self.address.port() {
+            PORT => self.address.ip().to_string(),
+            _ => self.address.to_string(),
+        }
+    }
+
     /// Stores one more Wi-Fi network. The board uses it from its next start on.
     pub fn add_network(&self, name: &str, passphrase: &Secret) -> Result<(), Trouble> {
         match self.request(b'W', network_body(name, passphrase).bytes())? {
@@ -206,6 +225,38 @@ impl Remote {
             }
         }
         Err(Trouble::Silent)
+    }
+}
+
+pub fn explain(t: Trouble) -> String {
+    match t {
+        Trouble::UnknownName => {
+            "No board of this name was found. Give its tunnel address instead.".into()
+        }
+        Trouble::NoAnswer(ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            "The board does not answer in time. Is it powered, and is the VPN of this computer \
+             on? It serves one computer at a time and may be busy."
+                .into()
+        }
+        Trouble::NoAnswer(kind) => format!(
+            "The board does not answer ({kind}). Is it powered, and is the VPN of this computer on?"
+        ),
+        Trouble::NotAllowed => "The board closed the connection. This computer may not be one of \
+             its managers, or the version on the board does not know the request."
+            .into(),
+        Trouble::Strange => "The answer is not one of a Portsprout board.".into(),
+        Trouble::Stopped(sent) => format!(
+            "The transfer stopped after {} KB. The board keeps its version.",
+            sent / 1024
+        ),
+        Trouble::Refused => "The board refused the image and keeps its version. It may be older, \
+             or the board may require a signature."
+            .into(),
+        Trouble::Returned => "The board has restarted with its previous version.".into(),
+        Trouble::Silent => {
+            "The new version does not answer. The board returns to the previous one by itself."
+                .into()
+        }
     }
 }
 

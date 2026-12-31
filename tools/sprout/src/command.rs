@@ -1,21 +1,25 @@
 //! The commands for a board that is reached over the network.
-use std::io::{self, ErrorKind, IsTerminal, Read, Write, stdin, stdout};
+use std::io::{self, IsTerminal, Read, Write, stdin, stdout};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
-use std::time::Duration;
 
 use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use sprout::files;
 use sprout::flash::Release;
+use sprout::fleet::span;
 use sprout::link::Report;
-use sprout::remote::{self, Info, Remote, Trouble};
+use sprout::remote::{self, Info, Remote, Trouble, explain};
 use sprout::secret::Secret;
 use sprout::service;
+use sprout::store::{self, Store};
 
 /// The name that a board has in a tailnet
 const BOARD: &str = "portsprout-air";
 const LONGEST_PASSPHRASE: usize = 63;
+const COMMANDS: [&str; 6] = [
+    "status", "update", "add-wifi", "managers", "rename", "forget",
+];
 
 #[derive(Debug, PartialEq)]
 pub enum Action {
@@ -24,6 +28,8 @@ pub enum Action {
     AddWiFi,
     /// Shows the list if this one is empty.
     Managers(Vec<Ipv4Addr>),
+    Rename(String),
+    Forget,
 }
 
 #[derive(Debug, PartialEq)]
@@ -38,10 +44,16 @@ impl Command {
         name: &str,
         mut args: impl Iterator<Item = String>,
     ) -> Option<Result<Self, String>> {
-        if !["status", "update", "add-wifi", "managers"].contains(&name) {
+        if !COMMANDS.contains(&name) {
             return None;
         }
-        let board = args.next().unwrap_or_else(|| BOARD.into());
+        let board = match args.next() {
+            Some(b) => b,
+            None if matches!(name, "rename" | "forget") => {
+                return Some(Err("Which board? See sprout devices.".into()));
+            }
+            None => BOARD.into(),
+        };
         if board.starts_with('-') {
             return Some(Err(format!("Unknown option {board}. See sprout --help.")));
         }
@@ -49,6 +61,11 @@ impl Command {
             "status" => Action::Status,
             "update" => Action::Update(args.next().map(|p| files::expand(&p))),
             "add-wifi" => Action::AddWiFi,
+            "rename" => match args.next() {
+                Some(new) => Action::Rename(new),
+                None => return Some(Err("Give the new name after the board.".into())),
+            },
+            "forget" => Action::Forget,
             _ => {
                 let text = args.by_ref().collect::<Vec<_>>().join(" ");
                 match remote::addresses(&text) {
@@ -65,25 +82,59 @@ impl Command {
 
     /// `starts`: where to look for built images.
     pub fn run(self, starts: &[PathBuf]) -> Result<(), String> {
-        let board = Remote::new(&self.board).map_err(explain)?;
+        let store = Store::of_user().map_err(unusable)?;
+        let known = store.list().map_err(unusable)?;
+        let known = store::find(&known, &self.board).map(|d| d.address.clone());
+        let missing = || format!("No board in the list is called {}.", self.board);
         match self.action {
-            Action::Status => status(&board),
-            Action::Update(path) => update(&board, path, starts),
-            Action::AddWiFi => add_wifi(&board),
-            Action::Managers(list) => managers(&board, &list),
+            Action::Rename(new) => {
+                let address = known.ok_or_else(missing)?;
+                let change = store.change(|all| store::rename(all, &address, &new));
+                return change.map_err(unusable)?;
+            }
+            Action::Forget => {
+                let address = known.ok_or_else(missing)?;
+                let change = store.change(|all| all.retain(|d| d.address != address));
+                return change.map_err(unusable);
+            }
+            _ => {}
         }
+        let board = Remote::new(known.as_ref().unwrap_or(&self.board)).map_err(explain)?;
+        let network = match self.action {
+            Action::Update(path) => update(&board, path, starts).map(|()| None),
+            Action::AddWiFi => add_wifi(&board).map(Some),
+            Action::Managers(list) => managers(&board, &list).map(|()| None),
+            _ => return status(&board, &store),
+        }?;
+        // The command has done its work, whether or not this succeeds.
+        if let Ok((project, info)) = board.look() {
+            note(&store, &board, &project, &info, network.as_deref());
+        }
+        Ok(())
     }
 }
 
-fn status(board: &Remote) -> Result<(), String> {
-    let info = board.info().map_err(explain)?;
-    // Early versions do not know the question.
-    let name = match board.project() {
-        Ok(p) => service::by_project(&p).map_or(p, |s| s.name.to_owned()),
-        Err(Trouble::NotAllowed) => "Tailscale".to_owned(),
-        Err(e) => return Err(explain(e)),
-    };
-    println!("{}", describe(&name, &info));
+fn unusable(e: io::Error) -> String {
+    format!("The list of boards cannot be used: {e}.")
+}
+
+/// Keeps what a board has answered in the list of boards.
+fn note(store: &Store, board: &Remote, project: &str, info: &Info, network: Option<&str>) {
+    let address = board.address();
+    let change = store.change(|all| {
+        store::remember(all, &address, project, &info.build);
+        store::add_network(all, &address, network.unwrap_or_default());
+    });
+    if let Err(e) = change {
+        eprintln!("{}", unusable(e));
+    }
+}
+
+fn status(board: &Remote, store: &Store) -> Result<(), String> {
+    let (project, info) = board.look().map_err(explain)?;
+    let name = service::by_project(&project).map_or(&project[..], |s| s.name);
+    println!("{}", describe(name, &info));
+    note(store, board, &project, &info, None);
     Ok(())
 }
 
@@ -105,21 +156,8 @@ fn describe(service: &str, i: &Info) -> String {
     )
 }
 
-fn span(d: Duration) -> String {
-    let minutes = d.as_secs() / 60;
-    match (minutes / (24 * 60), minutes / 60 % 24, minutes % 60) {
-        (0, 0, 0) => format!("{} s", d.as_secs()),
-        (0, 0, m) => format!("{m} min"),
-        (0, h, m) => format!("{h} h {m} min"),
-        (d, h, _) => format!("{d} d {h} h"),
-    }
-}
-
 fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(), String> {
-    let project = match board.project() {
-        Err(Trouble::NotAllowed) => "portsprout_air".to_owned(),
-        other => other.map_err(explain)?,
-    };
+    let (project, info) = board.look().map_err(explain)?;
     let running = service::by_project(&project)
         .ok_or_else(|| format!("The board runs {project}, which sprout does not know."))?;
     let release: Release = match path {
@@ -140,7 +178,6 @@ fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(
             running.name, release.service.name
         ));
     }
-    let info = board.info().map_err(explain)?;
     if info.build == release.build {
         println!("The board already runs build {}.", info.build);
         return Ok(());
@@ -175,7 +212,8 @@ fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(
     Ok(())
 }
 
-fn add_wifi(board: &Remote) -> Result<(), String> {
+/// Returns the name of the network.
+fn add_wifi(board: &Remote) -> Result<String, String> {
     let (name, passphrase) = network().map_err(|e| format!("No network was read: {e}."))?;
     if name.is_empty() || name.len() > 32 {
         return Err("The name of a network has 1 to 32 bytes.".into());
@@ -190,7 +228,7 @@ fn add_wifi(board: &Remote) -> Result<(), String> {
         other => other.map_err(explain),
     }?;
     println!("Stored. The board also looks for this network from its next start on.");
-    Ok(())
+    Ok(name)
 }
 
 /// Name and passphrase, from the user or from two lines of a file.
@@ -278,38 +316,6 @@ fn managers(board: &Remote, list: &[Ipv4Addr]) -> Result<(), String> {
     }
 }
 
-fn explain(t: Trouble) -> String {
-    match t {
-        Trouble::UnknownName => {
-            "No board of this name was found. Give its tunnel address instead.".into()
-        }
-        Trouble::NoAnswer(ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
-            "The board does not answer in time. Is it powered, and is the VPN of this computer \
-             on? It serves one computer at a time and may be busy."
-                .into()
-        }
-        Trouble::NoAnswer(kind) => format!(
-            "The board does not answer ({kind}). Is it powered, and is the VPN of this computer on?"
-        ),
-        Trouble::NotAllowed => "The board closed the connection. This computer may not be one of \
-             its managers, or the version on the board does not know the request."
-            .into(),
-        Trouble::Strange => "The answer is not one of a Portsprout board.".into(),
-        Trouble::Stopped(sent) => format!(
-            "The transfer stopped after {} KB. The board keeps its version.",
-            sent / 1024
-        ),
-        Trouble::Refused => "The board refused the image and keeps its version. It may be older, \
-             or the board may require a signature."
-            .into(),
-        Trouble::Returned => "The board has restarted with its previous version.".into(),
-        Trouble::Silent => {
-            "The new version does not answer. The board returns to the previous one by itself."
-                .into()
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,6 +348,9 @@ mod tests {
         ] {
             is(text, "cabin", Action::Managers(list.to_vec()));
         }
+        let new = Action::Rename("Cabin".into());
+        is("rename 192.0.2.17 Cabin", "192.0.2.17", new);
+        is("forget cabin", "cabin", Action::Forget);
         assert_eq!(parse("--port"), None);
         for bad in [
             "status --all",
@@ -349,20 +358,11 @@ mod tests {
             "update a b c",
             "managers a b",
             "managers a 0.0.0.0",
+            "rename",
+            "rename a",
+            "forget",
         ] {
             assert!(parse(bad).unwrap().is_err(), "{bad}");
-        }
-    }
-
-    #[test]
-    fn durations() {
-        for (seconds, text) in [
-            (59, "59 s"),
-            (60, "1 min"),
-            (3 * 3600 + 120, "3 h 2 min"),
-            (90_000, "1 d 1 h"),
-        ] {
-            assert_eq!(span(Duration::from_secs(seconds)), text);
         }
     }
 }

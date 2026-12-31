@@ -50,6 +50,29 @@ manage the board. Up to four can be given. Without any, the board is updated ove
 `p` hides the names of networks, addresses, serial numbers, public keys and login links
 on the screen. It does not hide the paths of files. In a field it is a letter.
 
+## The list of boards
+
+```sh
+sprout devices
+```
+
+shows the boards that this computer knows: state, signal, version, the networks it gave
+them and whether an update is ready. A board gets into the list when its installation
+over USB ends online, when a command of the next section reaches it, or with `+`. The
+screen asks every board again each 30 seconds.
+
+`u` updates the selected board, and `a` all boards with an update, one after the other.
+The first failure ends the series. An update is ready if the newest image that was built
+on this computer differs from the one on the board. The board does not report the age of
+its image, so `sprout` cannot tell whether another computer has installed a newer one.
+
+If the output is not a terminal, `sprout devices` prints one line per board: name,
+address, service, build, and `answers` or `silent`, with tabs between them.
+
+The list is in `$XDG_CONFIG_HOME/portsprout/devices` or `~/.config/portsprout/devices`,
+readable only by its user. It holds names, tunnel addresses and names of networks, but no
+passphrase and no key. Every computer has its own list.
+
 ## Manage a board over the network
 
 ```sh
@@ -59,9 +82,9 @@ sprout add-wifi
 sprout managers portsprout-air "$THIS_COMPUTER" "$OTHER_COMPUTER"
 ```
 
-The first argument is the name of the board in the tailnet or its tunnel address, by
-default `portsprout-air`. A second board of a tailnet has another name, which the admin
-console of the tailnet shows.
+The first argument is the name of the board in the list, its name in the tailnet or its
+tunnel address, by default `portsprout-air`. A second board of a tailnet has another
+name, which the admin console of the tailnet shows.
 
 | Command | Effect |
 | --- | --- |
@@ -69,6 +92,8 @@ console of the tailnet shows.
 | `update` | Installs the newest image that was built for the service on the board, or the file after the name. It waits until the board has restarted. If the new version cannot be reached, the board returns to the previous one after ten minutes |
 | `add-wifi` | Adds a network, or changes the passphrase of a known one. The board uses it from its next start on. `sprout add-wifi < file` reads the name and the passphrase from two lines |
 | `managers` | Shows the list of managers, or replaces it. The new list has to contain this computer |
+| `rename` | Gives a board in the list of this computer another name |
+| `forget` | Removes a board from the list of this computer. The board keeps running |
 
 `add-wifi` and `managers` need firmware that knows them. An older version closes the
 connection, and takes a list of several managers over USB for none.
@@ -152,6 +177,9 @@ cargo run -- --port "$SIMULATED_PORT" --no-reset
 The example prints the port of a simulated board: `blank`, `tailscale`, `wireguard` or
 `other`. `tests/qemu.rs` describes the tests with QEMU. `BLESS=1` rewrites the expected
 screens in `tests/screens.txt`.
+
+`sprout devices` updated a series of one real and one simulated board, with a third one
+that did not answer.
 
 `tests/hardware.rs` erases and writes a real board. Results of two runs with revision
 0.4, macOS, and images of 1,095,104 and 814,080 bytes. The signal was about −83 dBm

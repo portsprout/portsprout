@@ -5,7 +5,7 @@ edition = "2024"
 rust-version = "1.101"
 license = "MIT"
 publish = false
-description = "Flashes and sets up Portsprout boards over USB"
+description = "Sets up Portsprout boards over USB and manages them over the network"
 
 [lib]
 path = "src/lib.rs"

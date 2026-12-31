@@ -311,6 +311,21 @@ impl App {
         }
     }
 
+    /// Tunnel address, project name, build and network of a board that is online.
+    pub fn installed(&self) -> Option<(Ipv4Addr, &'static str, &str, String)> {
+        let Screen::Online { address, .. } = self.screen else {
+            return None;
+        };
+        let release = self.release.as_ref()?;
+        let network = self.network_name();
+        Some((
+            address.into(),
+            release.service.project,
+            &release.build,
+            network,
+        ))
+    }
+
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
     }

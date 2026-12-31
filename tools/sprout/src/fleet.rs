@@ -1,0 +1,571 @@
+//! The list of known boards, their state and their updates.
+use std::collections::VecDeque;
+use std::time::Duration;
+
+use crate::app::{Block, Key, Sign, WEAK, shorten};
+use crate::flash::Release;
+use crate::link::Report;
+use crate::remote::{Info, Trouble, explain};
+use crate::service;
+use crate::store::{self, Device};
+
+/// Between two questions to a board
+const EVERY: Duration = Duration::from_secs(30);
+
+pub enum Effect {
+    Ask(String),
+    Update(String, Release),
+    /// Looks for a board of this name or address, and notes it.
+    Add(String),
+    Rename(String, String),
+    Forget(String),
+    Quit,
+}
+
+pub enum News {
+    /// What a board answered. It is in the list already.
+    Answer(String, Result<(String, Info), Trouble>),
+    /// The address of the new board, which is in the stored list, or why there is none
+    Added(Result<String, String>),
+    Sent {
+        address: String,
+        sent: usize,
+        total: usize,
+    },
+    Updated(String, Result<(), Trouble>),
+}
+
+enum State {
+    Asking,
+    Known(Info),
+    Silent,
+    Waiting,
+    Sending(usize),
+    Restarting,
+    Failed,
+}
+
+struct Row {
+    device: Device,
+    state: State,
+    asked: Duration,
+}
+
+impl Row {
+    fn new(device: Device) -> Self {
+        Self {
+            device,
+            state: State::Asking,
+            asked: Duration::ZERO,
+        }
+    }
+
+    fn updating(&self) -> bool {
+        matches!(
+            self.state,
+            State::Waiting | State::Sending(_) | State::Restarting
+        )
+    }
+}
+
+enum Screen {
+    List,
+    Update(Vec<String>),
+    Rename(String),
+    Add(String),
+    Forget,
+}
+
+/// What a row of the list shows. The sign is not the only difference.
+pub struct Line {
+    pub name: String,
+    pub service: String,
+    pub signal: Option<(usize, String)>,
+    pub sign: Mark,
+    pub state: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    Quiet,
+    Ready,
+    Of(Sign),
+}
+
+pub struct View {
+    pub title: String,
+    pub lines: Vec<Line>,
+    pub at: usize,
+    /// About the selected board, or a question
+    pub heading: String,
+    pub body: Vec<Block>,
+    pub keys: Vec<(&'static str, &'static str)>,
+    pub private: bool,
+}
+
+pub struct Fleet {
+    rows: Vec<Row>,
+    at: usize,
+    built: Vec<Release>,
+    screen: Screen,
+    /// Boards that are updated one after the other
+    queue: VecDeque<String>,
+    notice: Option<String>,
+    private: bool,
+    now: Duration,
+}
+
+impl Fleet {
+    pub fn new(devices: Vec<Device>, built: Vec<Release>, private: bool) -> (Self, Vec<Effect>) {
+        let fleet = Self {
+            rows: devices.into_iter().map(Row::new).collect(),
+            at: 0,
+            built,
+            screen: Screen::List,
+            queue: VecDeque::new(),
+            notice: None,
+            private,
+            now: Duration::ZERO,
+        };
+        let ask = |r: &Row| Effect::Ask(r.device.address.clone());
+        let effects = fleet.rows.iter().map(ask).collect();
+        (fleet, effects)
+    }
+
+    /// The list as it is stored now.
+    pub fn stored(&mut self, devices: Vec<Device>) {
+        let chosen = self.selected().map(|r| r.device.address.clone());
+        let mut old = std::mem::take(&mut self.rows);
+        for device in devices {
+            let known = old
+                .iter()
+                .position(|r| r.device.address == device.address)
+                .map(|i| old.swap_remove(i));
+            self.rows.push(match known {
+                Some(row) => Row { device, ..row },
+                None => Row {
+                    asked: self.now,
+                    ..Row::new(device)
+                },
+            });
+        }
+        let at = |r: &Row| Some(&r.device.address) == chosen.as_ref();
+        let last = self.rows.len().saturating_sub(1);
+        self.at = self.rows.iter().position(at).unwrap_or(self.at.min(last));
+    }
+
+    pub fn tick(&mut self, now: Duration) -> Vec<Effect> {
+        self.now = now;
+        let mut effects = Vec::new();
+        for r in &mut self.rows {
+            if !r.updating() && now.saturating_sub(r.asked) >= EVERY {
+                r.asked = now;
+                effects.push(Effect::Ask(r.device.address.clone()));
+            }
+        }
+        effects
+    }
+
+    pub fn say(&mut self, text: String) {
+        self.notice = Some(text);
+    }
+
+    fn selected(&self) -> Option<&Row> {
+        self.rows.get(self.at)
+    }
+
+    fn row(&mut self, address: &str) -> Option<&mut Row> {
+        self.rows.iter_mut().find(|r| r.device.address == address)
+    }
+
+    fn name(&self, address: &str) -> String {
+        let at = self.rows.iter().position(|r| r.device.address == address);
+        at.map_or_else(String::new, |i| self.shown_name(i))
+    }
+
+    fn shown_name(&self, at: usize) -> String {
+        if self.private {
+            format!("Board {}", at + 1)
+        } else {
+            self.rows[at].device.name.clone()
+        }
+    }
+
+    fn busy(&self) -> bool {
+        self.rows.iter().any(Row::updating)
+    }
+
+    /// The image on this computer if the board runs another one.
+    fn ready(&self, row: &Row) -> Option<&Release> {
+        let State::Known(info) = &row.state else {
+            return None;
+        };
+        let service = service::by_project(&row.device.project)?;
+        let image = self.built.iter().find(|r| r.service == service)?;
+        (image.build != info.build).then_some(image)
+    }
+
+    fn all_ready(&self) -> Vec<String> {
+        let ready = self.rows.iter().filter(|r| self.ready(r).is_some());
+        ready.map(|r| r.device.address.clone()).collect()
+    }
+
+    pub fn key(&mut self, key: Key) -> Vec<Effect> {
+        if matches!(key, Key::Interrupt) {
+            return vec![Effect::Quit];
+        }
+        self.notice = None;
+        match &mut self.screen {
+            Screen::Rename(text) | Screen::Add(text) => match key {
+                Key::Char(c) if text.chars().count() < 64 => text.push(c),
+                Key::Paste(p) => {
+                    let pasted = String::from_utf8_lossy(p.bytes());
+                    let line = pasted.lines().next().unwrap_or_default();
+                    text.extend(line.chars().filter(|c| !c.is_control()).take(64));
+                }
+                Key::Backspace => {
+                    text.pop();
+                }
+                Key::Clear => text.clear(),
+                Key::Esc => self.screen = Screen::List,
+                Key::Enter => return self.entered(),
+                _ => {}
+            },
+            Screen::Update(_) | Screen::Forget => match key {
+                Key::Esc => self.screen = Screen::List,
+                Key::Enter => return self.entered(),
+                Key::Char('p') => self.private = !self.private,
+                _ => {}
+            },
+            Screen::List => match key {
+                Key::Up => self.at = self.at.saturating_sub(1),
+                Key::Down => self.at = (self.at + 1).min(self.rows.len().saturating_sub(1)),
+                Key::Char('p') => self.private = !self.private,
+                Key::Char('q') if self.busy() => {
+                    self.say("Wait until the update has ended.".into());
+                }
+                Key::Char('q') => return vec![Effect::Quit],
+                Key::Char('+') => self.screen = Screen::Add(String::new()),
+                Key::Char('u') if !self.busy() => {
+                    if let Some(r) = self.selected().filter(|r| self.ready(r).is_some()) {
+                        self.screen = Screen::Update(vec![r.device.address.clone()]);
+                    }
+                }
+                Key::Char('a') if !self.busy() && self.all_ready().len() > 1 => {
+                    self.screen = Screen::Update(self.all_ready());
+                }
+                Key::Char('n') => {
+                    if let Some(r) = self.selected() {
+                        self.screen = Screen::Rename(r.device.name.clone());
+                    }
+                }
+                Key::Char('f') if self.selected().is_some_and(|r| !r.updating()) => {
+                    self.screen = Screen::Forget;
+                }
+                _ => {}
+            },
+        }
+        Vec::new()
+    }
+
+    fn entered(&mut self) -> Vec<Effect> {
+        let address = self.selected().map(|r| r.device.address.clone());
+        match std::mem::replace(&mut self.screen, Screen::List) {
+            Screen::Add(text) if text.trim().is_empty() => self.screen = Screen::Add(text),
+            Screen::Add(text) => {
+                let text = text.trim().to_owned();
+                self.say("Looking for the board.".into());
+                return vec![Effect::Add(text)];
+            }
+            Screen::Rename(text) => {
+                let Some(address) = address else {
+                    return Vec::new();
+                };
+                let mut copy: Vec<_> = self.rows.iter().map(|r| r.device.clone()).collect();
+                if let Err(why) = store::rename(&mut copy, &address, &text) {
+                    self.screen = Screen::Rename(text);
+                    self.say(why);
+                    return Vec::new();
+                }
+                return vec![Effect::Rename(address, text)];
+            }
+            Screen::Forget => return address.map(Effect::Forget).into_iter().collect(),
+            Screen::Update(list) => {
+                self.queue = list.into();
+                return self.next();
+            }
+            Screen::List => {}
+        }
+        Vec::new()
+    }
+
+    /// Starts the next update of the queue.
+    fn next(&mut self) -> Vec<Effect> {
+        while let Some(address) = self.queue.pop_front() {
+            let row = self.rows.iter().find(|r| r.device.address == address);
+            let Some(image) = row.and_then(|r| self.ready(r)).cloned() else {
+                continue;
+            };
+            if let Some(r) = self.row(&address) {
+                r.state = State::Waiting;
+            }
+            return vec![Effect::Update(address, image)];
+        }
+        Vec::new()
+    }
+
+    pub fn news(&mut self, news: News) -> Vec<Effect> {
+        let now = self.now;
+        match news {
+            News::Answer(address, answer) => {
+                if let Some(r) = self.row(&address).filter(|r| !r.updating()) {
+                    r.asked = now;
+                    r.state = match answer {
+                        Ok((project, info)) => {
+                            r.device.project = project;
+                            r.device.build = info.build.clone();
+                            r.device.seen = store::now();
+                            State::Known(info)
+                        }
+                        // The reason of a failed update stays until the board answers.
+                        Err(_) if matches!(r.state, State::Failed) => State::Failed,
+                        Err(_) => State::Silent,
+                    };
+                }
+            }
+            News::Added(Ok(address)) => {
+                self.notice = None;
+                let at = self.rows.iter().position(|r| r.device.address == address);
+                self.at = at.unwrap_or(self.at);
+                return vec![Effect::Ask(address)];
+            }
+            News::Added(Err(why)) => self.say(why),
+            News::Sent {
+                address,
+                sent,
+                total,
+            } => {
+                if let Some(r) = self.row(&address) {
+                    r.state = match sent {
+                        n if n >= total => State::Restarting,
+                        n => State::Sending(n * 100 / total),
+                    };
+                }
+            }
+            News::Updated(address, result) => {
+                let failed = result.is_err();
+                if let Some(r) = self.row(&address) {
+                    r.asked = now;
+                    r.state = if failed { State::Failed } else { State::Asking };
+                }
+                if let Err(why) = result {
+                    let mut text = format!("{}: {}", self.name(&address), explain(why));
+                    if !self.queue.is_empty() {
+                        text += " The other boards were not updated.";
+                    }
+                    self.queue.clear();
+                    self.say(text);
+                    return vec![Effect::Ask(address)];
+                }
+                let mut effects = vec![Effect::Ask(address)];
+                effects.extend(self.next());
+                return effects;
+            }
+        }
+        Vec::new()
+    }
+
+    pub fn view(&self) -> View {
+        let ready = self.all_ready().len();
+        let title = match (self.rows.len(), ready) {
+            (0, _) => "No boards yet.".to_owned(),
+            (1, 0) => "1 board".to_owned(),
+            (n, 0) => format!("{n} boards"),
+            (1, _) => "1 board, an update is ready".to_owned(),
+            (n, 1) => format!("{n} boards, 1 update is ready"),
+            (n, r) => format!("{n} boards, {r} updates are ready"),
+        };
+        let mut v = View {
+            title,
+            lines: (0..self.rows.len()).map(|i| self.line(i)).collect(),
+            at: self.at,
+            heading: String::new(),
+            body: Vec::new(),
+            keys: Vec::new(),
+            private: self.private,
+        };
+        self.describe(&mut v);
+        if let Some(notice) = &self.notice {
+            v.body.push(Block::Gap);
+            v.body.push(Block::Text(notice.clone()));
+        }
+        v
+    }
+
+    fn line(&self, at: usize) -> Line {
+        let r = &self.rows[at];
+        let service = service::by_project(&r.device.project).map_or("", |s| s.name);
+        let signal = match &r.state {
+            State::Known(i) => Some(signal(i.signal)),
+            _ => None,
+        };
+        let (sign, state) = match &r.state {
+            State::Asking => (Mark::Quiet, "Asking".to_owned()),
+            State::Known(_) if self.ready(r).is_some() => (Mark::Ready, "Update ready".to_owned()),
+            State::Known(i) if matches!(i.report, Report::Online { .. }) => {
+                (Mark::Of(Sign::Works), "Online".to_owned())
+            }
+            State::Known(_) => (Mark::Of(Sign::Attention), "Not connected".to_owned()),
+            State::Silent => (Mark::Of(Sign::Failed), "No answer".to_owned()),
+            State::Waiting => (Mark::Quiet, "Starting".to_owned()),
+            State::Sending(percent) => (Mark::Ready, format!("Sending {percent} %")),
+            State::Restarting => (Mark::Quiet, "Restarting".to_owned()),
+            State::Failed => (Mark::Of(Sign::Failed), "Update failed".to_owned()),
+        };
+        Line {
+            name: self.shown_name(at),
+            service: service.to_owned(),
+            signal,
+            sign,
+            state,
+        }
+    }
+
+    fn shown(&self, text: &str) -> String {
+        if self.private && !text.is_empty() {
+            "•".repeat(8)
+        } else {
+            text.to_owned()
+        }
+    }
+
+    fn describe(&self, v: &mut View) {
+        let name = match self.rows.is_empty() {
+            true => String::new(),
+            false => self.shown_name(self.at),
+        };
+        match &self.screen {
+            Screen::List => {
+                v.keys = vec![("+", "add"), ("p", "privacy"), ("q", "quit")];
+                let Some(r) = self.selected() else {
+                    v.body = vec![Block::Text(
+                        "A board that you set up over USB appears here by itself. Press + to add \
+                         one that already runs."
+                            .into(),
+                    )];
+                    return;
+                };
+                let mut keys = vec![("↑↓", "move")];
+                if !self.busy() && self.ready(r).is_some() {
+                    keys.push(("u", "update"));
+                }
+                if !self.busy() && self.all_ready().len() > 1 {
+                    keys.push(("a", "all"));
+                }
+                keys.extend([("n", "name"), ("+", "add"), ("f", "forget")]);
+                keys.extend([("p", "privacy"), ("q", "quit")]);
+                v.keys = keys;
+                v.heading = name;
+                v.body = self.details(r);
+            }
+            Screen::Update(list) => {
+                v.keys = vec![("Enter", "update"), ("Esc", "back"), ("p", "privacy")];
+                if let [address] = &list[..] {
+                    v.heading = format!("Update {}?", self.name(address));
+                    let row = self.rows.iter().find(|r| r.device.address == *address);
+                    let text = match row.and_then(|r| Some((r, self.ready(r)?))) {
+                        Some((r, image)) => format!(
+                            "Build {} on this computer replaces {}.",
+                            image.build, r.device.build
+                        ),
+                        None => "It does not answer any more.".into(),
+                    };
+                    v.body = vec![Block::Text(text)];
+                } else {
+                    v.heading = format!("Update {} boards?", list.len());
+                    v.body = vec![Block::Text(
+                        "One after the other. If one fails, the rest keep their version.".into(),
+                    )];
+                }
+                v.body.push(Block::Muted(
+                    "A board is offline for about half a minute. If its new version cannot be \
+                     reached, it returns to the previous one after ten minutes."
+                        .into(),
+                ));
+            }
+            Screen::Rename(text) => {
+                v.keys = vec![("Enter", "save"), ("Esc", "back")];
+                v.heading = format!("A name for {name}");
+                let list = vec![("Name", text.clone())];
+                v.body = vec![Block::Fields { list, at: 0 }];
+            }
+            Screen::Add(text) => {
+                v.keys = vec![("Enter", "add"), ("Esc", "back")];
+                v.heading = "Which board?".into();
+                let list = vec![("Address", text.clone())];
+                v.body = vec![
+                    Block::Fields { list, at: 0 },
+                    Block::Gap,
+                    Block::Muted("Its tunnel address, or its name in the tailnet.".into()),
+                ];
+            }
+            Screen::Forget => {
+                v.keys = vec![("Enter", "forget"), ("Esc", "back"), ("p", "privacy")];
+                v.heading = format!("Forget {name}?");
+                v.body = vec![Block::Text(
+                    "Only this list changes. The board keeps running with its settings.".into(),
+                )];
+            }
+        }
+    }
+
+    fn details(&self, r: &Row) -> Vec<Block> {
+        let mut body = vec![Block::Fact("Address", self.shown(&r.device.address))];
+        if !r.device.networks.is_empty() {
+            let all = shorten(&r.device.networks.join(", "), 60);
+            body.push(Block::Fact("Networks", self.shown(&all)));
+        }
+        let build = &r.device.build;
+        let software = match self.ready(r) {
+            Some(image) => format!("Build {build}. This computer has {}.", image.build),
+            None if build.is_empty() => String::new(),
+            None => format!("Build {build}"),
+        };
+        if !software.is_empty() {
+            body.push(Block::Fact("Software", software));
+        }
+        match &r.state {
+            State::Known(i) => {
+                body.push(Block::Fact("Running for", span(i.uptime)));
+                let (free, lowest) = (i.free / 1024, i.lowest / 1024);
+                body.push(Block::Fact(
+                    "Memory",
+                    format!("{free} KB free, {lowest} KB at the lowest"),
+                ));
+            }
+            State::Silent if r.device.seen > 0 => {
+                let ago = store::now().saturating_sub(r.device.seen);
+                let ago = span(Duration::from_secs(ago));
+                body.push(Block::Fact("Last answer", format!("{ago} ago")));
+            }
+            _ => {}
+        }
+        body
+    }
+}
+
+/// Bars and words for a signal strength.
+fn signal(dbm: i8) -> (usize, String) {
+    let bars = 1 + [-80, WEAK, -60].iter().filter(|&&l| dbm >= l).count();
+    (bars, format!("−{} dBm", dbm.unsigned_abs()))
+}
+
+pub fn span(d: Duration) -> String {
+    let minutes = d.as_secs() / 60;
+    match (minutes / (24 * 60), minutes / 60 % 24, minutes % 60) {
+        (0, 0, 0) => format!("{} s", d.as_secs()),
+        (0, 0, m) => format!("{m} min"),
+        (0, h, m) => format!("{h} h {m} min"),
+        (d, h, _) => format!("{d} d {h} h"),
+    }
+}

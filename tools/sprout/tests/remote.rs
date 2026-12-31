@@ -229,3 +229,39 @@ fn lists_of_addresses() {
     assert!(in_tailnet(a) && in_tailnet([100, 127, 255, 254].into()));
     assert!(!in_tailnet([100, 128, 0, 1].into()) && !in_tailnet(b));
 }
+
+/// The program itself: what a board answers is in the list afterwards.
+#[test]
+fn commands_note_the_board() {
+    let folder = std::env::temp_dir().join(format!("sprout-list-{}", std::process::id()));
+    let (_, board) = play(Board::new());
+    let port = {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            for c in listener.incoming() {
+                let _ = board.lock().unwrap().serve(&mut c.unwrap());
+            }
+        });
+        port
+    };
+    let address = format!("127.0.0.1:{port}");
+    let run = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_sprout"))
+            .args(args)
+            .env("XDG_CONFIG_HOME", &folder)
+            .output()
+            .unwrap();
+        (out.status.success(), String::from_utf8(out.stdout).unwrap())
+    };
+    assert_eq!(run(&["devices"]), (true, String::new()));
+    assert!(run(&["status", &address]).0);
+    assert!(run(&["rename", &address, "Cabin"]).0);
+    assert!(run(&["status", "cabin"]).1.contains("build 01010101"));
+    let line = format!("Cabin\t{address}\tTailscale\t01010101\tanswers\n");
+    assert_eq!(run(&["devices"]), (true, line));
+    assert!(run(&["forget", "Cabin"]).0);
+    assert!(!run(&["forget", "Cabin"]).0);
+    assert_eq!(run(&["devices"]), (true, String::new()));
+    std::fs::remove_dir_all(folder).unwrap();
+}

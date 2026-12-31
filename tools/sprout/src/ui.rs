@@ -6,6 +6,8 @@ use ratatui::style::{Color, Modifier, Style};
 
 use crate::app::{Block, Choice, Sign, Stage, Step, View};
 use crate::flash::{Cell, Row};
+use crate::fleet::{self, Mark};
+use crate::store::LONGEST_NAME;
 
 type Rgb = (u8, u8, u8);
 
@@ -181,10 +183,11 @@ struct Canvas<'a> {
     places: Places,
 }
 
-pub fn draw(frame: &mut Frame, view: &View, theme: Theme) {
+/// Says so and returns false if the window is too small.
+fn has_room(frame: &mut Frame) -> bool {
     let area = frame.area();
-    let fits = |(w, h): (u16, u16)| area.width >= w && area.height >= h;
-    if !fits(SMALLEST) {
+    let fits = area.width >= SMALLEST.0 && area.height >= SMALLEST.1;
+    if !fits {
         let text = format!(
             "This window has {} x {} characters. sprout needs {} x {}.",
             area.width, area.height, SMALLEST.0, SMALLEST.1
@@ -194,8 +197,41 @@ pub fn draw(frame: &mut Frame, view: &View, theme: Theme) {
             let buf = frame.buffer_mut();
             buf.set_stringn(area.x, y, line, width, Style::new());
         }
+    }
+    fits
+}
+
+/// Draws the list of boards.
+pub fn draw_fleet(frame: &mut Frame, view: &fleet::View, theme: Theme) {
+    if !has_room(frame) {
         return;
     }
+    let area = frame.area();
+    let keys = area.height - 2;
+    let mut canvas = Canvas {
+        buf: frame.buffer_mut(),
+        area,
+        theme,
+        places: Places {
+            wide: false,
+            text: 4,
+            width: 74,
+            title: 3,
+            map: keys,
+            keys,
+        },
+    };
+    if let Some(at) = canvas.fleet(view) {
+        frame.set_cursor_position(at);
+    }
+}
+
+pub fn draw(frame: &mut Frame, view: &View, theme: Theme) {
+    if !has_room(frame) {
+        return;
+    }
+    let area = frame.area();
+    let fits = |(w, h): (u16, u16)| area.width >= w && area.height >= h;
     let places = if fits(WIDE) {
         Places {
             wide: true,
@@ -242,7 +278,7 @@ impl Canvas<'_> {
 
     fn view(&mut self, view: &View) -> Option<Position> {
         let t = self.theme;
-        self.header(view.private);
+        self.header("over USB", view.private);
         if self.places.wide {
             self.rail(&view.steps);
         } else if let Some(i) = view.steps.iter().position(|s| s.stage == Stage::Now) {
@@ -252,11 +288,7 @@ impl Canvas<'_> {
         }
         let (mut x, y) = (self.places.text, self.places.title);
         if let Some(sign) = view.sign {
-            let (glyph, token) = match sign {
-                Sign::Works => ("●", Token::Works),
-                Sign::Attention => ("!", Token::Attention),
-                Sign::Failed => ("×", Token::Failed),
-            };
+            let (glyph, token) = glyph(sign);
             x = self.put(x, y, glyph, t.bold(token)) + 1;
         }
         self.put(x, y, &view.title, t.bold(Token::Text));
@@ -268,7 +300,66 @@ impl Canvas<'_> {
         cursor
     }
 
-    fn header(&mut self, private: bool) {
+    fn fleet(&mut self, view: &fleet::View) -> Option<Position> {
+        let t = self.theme;
+        self.header("on your network", view.private);
+        let (x, y) = (self.places.text, self.places.title);
+        self.put(x, y, &view.title, t.bold(Token::Text));
+        // The heading, the longest text about a board and a message stay below the list.
+        let room = usize::from(self.area.height - 19);
+        let first = (view.at + 1).saturating_sub(room);
+        let service = x + LONGEST_NAME as u16 + 2;
+        let (bars, state) = (service + 11, service + 27);
+        let mut y = y + 2;
+        for (i, line) in view.lines.iter().enumerate().skip(first).take(room) {
+            let (mut name, mut text) = (t.bold(Token::Text), t.fg(Token::Muted));
+            if i == view.at {
+                let row = t.selected();
+                self.fill(x - 2, y, self.places.width + 2, 1, row);
+                self.put(x - 2, y, "›", t.bold(Token::Signal));
+                (name, text) = (row.add_modifier(Modifier::BOLD), row);
+            }
+            self.put(x, y, &line.name, name);
+            self.put(service, y, &line.service, text);
+            if let Some((count, words)) = &line.signal {
+                self.bars(bars, y, *count);
+                self.put(bars + 5, y, words, text);
+            }
+            let (glyph, token) = match line.sign {
+                Mark::Quiet => ("·", Token::Muted),
+                Mark::Ready => ("↑", Token::Signal),
+                Mark::Of(sign) => glyph(sign),
+            };
+            self.put(state, y, glyph, t.bold(token));
+            self.put(state + 2, y, &line.state, text);
+            y += 1;
+        }
+        if view.lines.len() > room {
+            let text = format!("{} to {} of {}", first + 1, first + room, view.lines.len());
+            self.put(x, y, &text, t.fg(Token::Muted));
+        }
+        if !view.lines.is_empty() {
+            y += 1;
+        }
+        self.put(x, y, &view.heading, t.bold(Token::Text));
+        let cursor = self.body(&view.body, y + u16::from(!view.heading.is_empty()));
+        self.keys(&view.keys);
+        cursor
+    }
+
+    fn bars(&mut self, x: u16, y: u16, count: usize) {
+        let t = self.theme;
+        for (i, bar) in ["▂", "▄", "▆", "█"].into_iter().enumerate() {
+            let at = x + i as u16;
+            if i < count {
+                self.put(at, y, bar, t.fg(Token::Signal));
+            } else if t.palette != Palette::None {
+                self.put(at, y, bar, t.fg(Token::Empty));
+            }
+        }
+    }
+
+    fn header(&mut self, what: &str, private: bool) {
         let t = self.theme;
         let mark = match t.palette {
             Palette::None => t.bold(Token::Text).add_modifier(Modifier::REVERSED),
@@ -276,7 +367,7 @@ impl Canvas<'_> {
         };
         let x = self.put(2, 1, " P ", mark);
         let x = self.put(x + 2, 1, "Portsprout", t.bold(Token::Text));
-        self.put(x + 3, 1, "over USB", t.fg(Token::Muted));
+        self.put(x + 3, 1, what, t.fg(Token::Muted));
         let (text, style) = if private {
             ("Privacy on", t.bold(Token::Attention))
         } else {
@@ -361,14 +452,7 @@ impl Canvas<'_> {
                 }
                 Block::Signal { bars, text } => {
                     self.put(x, y, "Signal", t.fg(Token::Muted));
-                    for (i, bar) in ["▂", "▄", "▆", "█"].into_iter().enumerate() {
-                        let at = x + VALUE + i as u16;
-                        if i < *bars {
-                            self.put(at, y, bar, t.fg(Token::Signal));
-                        } else if t.palette != Palette::None {
-                            self.put(at, y, bar, t.fg(Token::Empty));
-                        }
-                    }
+                    self.bars(x + VALUE, y, *bars);
                     self.put(x + VALUE + 5, y, text, t.fg(Token::Text));
                     y += 1;
                 }
@@ -478,6 +562,14 @@ impl Canvas<'_> {
                 x += 2;
             }
         }
+    }
+}
+
+fn glyph(sign: Sign) -> (&'static str, Token) {
+    match sign {
+        Sign::Works => ("●", Token::Works),
+        Sign::Attention => ("!", Token::Attention),
+        Sign::Failed => ("×", Token::Failed),
     }
 }
 

@@ -1,5 +1,6 @@
 mod background;
 mod command;
+mod devices;
 
 use std::io::{self, IsTerminal, Write, stdout};
 use std::path::PathBuf;
@@ -21,6 +22,7 @@ use sprout::app::{App, Effect, Key};
 use sprout::files;
 use sprout::remote;
 use sprout::secret::Secret;
+use sprout::store::{self, Store};
 use sprout::ui::{self, Palette, Theme};
 use sprout::usb::Usb;
 use sprout::wireguard::base64;
@@ -30,6 +32,7 @@ const HELP: &str = "\
 Sets up Portsprout boards over USB and manages them over the network.
 
 Usage: sprout [--port PATH [--no-reset]] [--private] [--light | --dark]
+       sprout devices [--private] [--light | --dark]
        sprout COMMAND [BOARD] ...
 
 Without a command sprout guides through the installation over USB:
@@ -43,22 +46,28 @@ Without a command sprout guides through the installation over USB:
   --help       Show this text
   --version    Show the version
 
-Commands for a board that runs. BOARD is its tunnel address or its name in the
-tailnet, by default portsprout-air. All but status need a computer that may
-manage the board:
+sprout devices shows the boards that this computer knows, their state and whether an
+update is ready, and updates them. If the output is not a terminal it prints them.
+
+Commands for a board that runs. BOARD is its name in this list, its tunnel address or
+its name in the tailnet, by default portsprout-air. update, add-wifi and managers need
+a computer that may manage the board:
 
   status [BOARD]                   Show state, signal, version and memory
   update [BOARD [IMAGE]]           Install the newest image that was built, or IMAGE
   add-wifi [BOARD]                 Store one more Wi-Fi network. Asks for its name and
                                    passphrase, or reads them as two lines from a file
   managers [BOARD [ADDRESS...]]    Show or replace the list of computers that may
-                                   manage the board";
+                                   manage the board
+  rename BOARD NAME                Give a board in the list another name
+  forget BOARD                     Remove a board from the list";
 
 struct Options {
     port: Option<String>,
     no_reset: bool,
     private: bool,
     light: Option<bool>,
+    devices: bool,
     command: Option<Remote>,
 }
 
@@ -70,9 +79,12 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)
         no_reset: false,
         private: false,
         light: None,
+        devices: false,
         command: None,
     };
-    if let Some(name) = args.next_if(|a| !a.starts_with('-')) {
+    if args.next_if(|a| a == "devices").is_some() {
+        o.devices = true;
+    } else if let Some(name) = args.next_if(|a| !a.starts_with('-')) {
         let unknown = || (format!("Unknown command {name}. See sprout --help."), true);
         let command = Remote::parse(&name, args).ok_or_else(unknown)?;
         o.command = Some(command.map_err(|text| (text, true))?);
@@ -80,11 +92,11 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)
     }
     while let Some(arg) = args.next() {
         match &arg[..] {
-            "--port" => {
+            "--port" if !o.devices => {
                 let missing = || ("--port needs a path.".to_owned(), true);
                 o.port = Some(args.next().ok_or_else(missing)?);
             }
-            "--no-reset" => o.no_reset = true,
+            "--no-reset" if !o.devices => o.no_reset = true,
             "--private" => o.private = true,
             "--light" => o.light = Some(true),
             "--dark" => o.light = Some(false),
@@ -124,6 +136,22 @@ fn main() -> ExitCode {
             }
         };
     }
+    let store = match Store::of_user() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("sprout cannot keep a list of boards: {e}.");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !stdout().is_terminal() && options.devices {
+        return match devices::print(&store) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("The list of boards cannot be used: {e}.");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if !stdout().is_terminal() {
         eprintln!("sprout needs a terminal.");
         return ExitCode::FAILURE;
@@ -149,7 +177,19 @@ fn main() -> ExitCode {
         hook(info);
     }));
     let _ = execute!(stdout(), EnableBracketedPaste);
-    let result = run(&mut terminal, options, &starts, &ended);
+    let theme = theme(options.light);
+    let result = if options.devices {
+        devices::run(
+            &mut terminal,
+            theme,
+            options.private,
+            &store,
+            &starts,
+            &ended,
+        )
+    } else {
+        run(&mut terminal, options, theme, &store, &starts, &ended)
+    };
     let _ = execute!(stdout(), DisableBracketedPaste);
     ratatui::restore();
     match result {
@@ -161,18 +201,23 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(
-    terminal: &mut DefaultTerminal,
-    options: Options,
-    starts: &[PathBuf],
-    ended: &AtomicBool,
-) -> io::Result<()> {
+fn theme(light: Option<bool>) -> Theme {
     let palette = Palette::detect(|name| std::env::var(name).ok());
-    let light = match options.light {
+    let light = match light {
         Some(light) => light,
         None => palette != Palette::None && background::is_light().unwrap_or(false),
     };
-    let theme = Theme { palette, light };
+    Theme { palette, light }
+}
+
+fn run(
+    terminal: &mut DefaultTerminal,
+    options: Options,
+    theme: Theme,
+    store: &Store,
+    starts: &[PathBuf],
+    ended: &AtomicBool,
+) -> io::Result<()> {
     let (tasks, task_list) = channel();
     let (news_sender, news) = channel();
     let stop = Arc::new(AtomicBool::new(false));
@@ -191,6 +236,7 @@ fn run(
     }
     let mut quit = carry_out(effects, &mut app, &tasks, &stop);
     let mut drawn = None;
+    let mut noted = None;
     while !quit {
         let now = clock.elapsed();
         app.tick(now);
@@ -204,6 +250,20 @@ fn run(
             };
             drawn = None;
             quit |= carry_out(effects, &mut app, &tasks, &stop);
+        }
+        let installed = app.installed();
+        if let Some((address, project, build, network)) = &installed
+            && noted.as_ref() != Some(address)
+        {
+            noted = Some(*address);
+            let address = address.to_string();
+            let change = store.change(|all| {
+                store::remember(all, &address, project, build);
+                store::add_network(all, &address, network);
+            });
+            if change.is_err() {
+                app.outcome("The list of boards on this computer was not changed.");
+            }
         }
         if ended.load(Ordering::Relaxed) {
             stop.store(true, Ordering::Relaxed);

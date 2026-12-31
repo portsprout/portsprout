@@ -216,21 +216,39 @@ fn valid_host(host: &str) -> bool {
 
 const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
-/// A key of 32 bytes that is not zero, in the only valid notation (RFC 4648).
+/// A key of 32 bytes that is not zero.
 fn key(text: &str) -> Option<Secret> {
-    let digits = text.strip_suffix('=').filter(|d| d.len() == 43)?;
-    let mut key = Secret::with_capacity(32);
+    let key = unbase64(text.as_bytes())?;
+    (key.len() == 32 && key.bytes().iter().any(|&b| b != 0)).then_some(key)
+}
+
+/// The bytes of a text in the only valid notation (RFC 4648).
+pub fn unbase64(text: &[u8]) -> Option<Secret> {
+    let digits = text.strip_suffix(b"=").unwrap_or(text);
+    let digits = digits.strip_suffix(b"=").unwrap_or(digits);
+    if text.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Secret::with_capacity(digits.len() * 3 / 4);
     let (mut bits, mut count) = (0u32, 0);
-    for d in digits.bytes() {
-        bits = bits << 6 | DIGITS.iter().position(|&x| x == d)? as u32;
+    for d in digits {
+        let value = match d {
+            b'A'..=b'Z' => d - b'A',
+            b'a'..=b'z' => d - b'a' + 26,
+            b'0'..=b'9' => d - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            _ => return None,
+        };
+        bits = bits << 6 | u32::from(value);
         count += 6;
         if count >= 8 {
             count -= 8;
-            key.extend(&[(bits >> count) as u8]);
+            out.extend(&[(bits >> count) as u8]);
             bits &= (1 << count) - 1;
         }
     }
-    (bits == 0 && key.bytes().iter().any(|&b| b != 0)).then_some(key)
+    (bits == 0).then_some(out)
 }
 
 pub fn base64(bytes: &[u8]) -> String {
@@ -262,6 +280,10 @@ mod tests {
             ("foobar", "Zm9vYmFy"),
         ] {
             assert_eq!(base64(text.as_bytes()), want);
+            assert_eq!(unbase64(want.as_bytes()).unwrap().bytes(), text.as_bytes());
+        }
+        for wrong in ["Zg", "Zg=", "Zh==", "Z===", "====", "Zm9v\n", "Zm-v"] {
+            assert!(unbase64(wrong.as_bytes()).is_none(), "{wrong}");
         }
     }
 

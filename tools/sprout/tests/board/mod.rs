@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
+use std::os::fd::{AsRawFd, BorrowedFd};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use flate2::write::ZlibDecoder;
 use md5::Md5;
+use rustix::io::{FdFlags, fcntl_setfd};
 use serialport::{SerialPort, TTYPort};
 use sha2::{Digest, Sha256};
 use sprout::device::{Fault, Port};
@@ -340,6 +342,8 @@ pub struct Behaviour {
     pub passphrase: &'static [u8],
     pub signal: i8,
     pub chip: u32,
+    /// Instead of the address in the tunnel
+    pub address: Option<[u8; 4]>,
 }
 
 impl Default for Behaviour {
@@ -353,9 +357,13 @@ impl Default for Behaviour {
             passphrase: b"not a secret",
             signal: -63,
             chip: 5,
+            address: None,
         }
     }
 }
+
+/// A program that starts between the two steps below keeps a port open.
+pub static SPAWN: Mutex<()> = Mutex::new(());
 
 pub struct SimulatedBoard {
     pub path: String,
@@ -365,7 +373,12 @@ pub struct SimulatedBoard {
 
 impl SimulatedBoard {
     pub fn start(flash: Vec<u8>, behaviour: Behaviour) -> Self {
+        let _alone = SPAWN.lock().unwrap();
         let (mut port, other) = TTYPort::pair().unwrap();
+        for p in [&port, &other] {
+            let fd = unsafe { BorrowedFd::borrow_raw(p.as_raw_fd()) };
+            fcntl_setfd(fd, FdFlags::CLOEXEC).unwrap();
+        }
         port.set_timeout(Duration::from_millis(5)).unwrap();
         let path = other.name().unwrap();
         let flash = Arc::new(Mutex::new(flash));
@@ -384,6 +397,50 @@ impl SimulatedBoard {
             flash,
             behaviour,
         }
+    }
+}
+
+/// A board to try the tool with: `blank`, `tailscale`, `wireguard` or `other`. With
+/// `fails` it falls silent once while it is written.
+pub fn example(args: &[String]) -> SimulatedBoard {
+    let has = |name: &str| args.iter().any(|a| a == name);
+    let build = [0x01, 0x23, 0x45, 0x67];
+    let flash = if has("tailscale") {
+        let mut flash = installed_flash(0, build);
+        put(&mut flash, NVS, &tailscale_settings());
+        flash
+    } else if has("wireguard") {
+        wireguard_flash(build)
+    } else if has("other") {
+        foreign_flash()
+    } else {
+        blank_flash()
+    };
+    let behaviour = Behaviour {
+        block: Duration::from_millis(600),
+        dies_after: has("fails").then_some(10),
+        pace: Duration::from_millis(500),
+        login: Duration::from_secs(8),
+        ..Behaviour::default()
+    };
+    SimulatedBoard::start(flash, behaviour)
+}
+
+/// Writes images of both services to the build folders of `folder/firmware`.
+pub fn build_images(folder: &std::path::Path, build: [u8; 4]) {
+    for (name, size) in [("portsprout_air", IMAGE), (WIREGUARD, WIREGUARD_IMAGE)] {
+        let at = folder.join("firmware/air").join(format!("build-{name}"));
+        let write = |path: &str, data: &[u8]| {
+            let path = at.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, data).unwrap();
+        };
+        write(&format!("{name}.bin"), &image(name, build, size));
+        write(
+            "bootloader/bootloader.bin",
+            &image("bootloader", [0; 4], 20832),
+        );
+        write("partition_table/partition-table.bin", &table(&PARTITIONS));
     }
 }
 
@@ -683,7 +740,8 @@ impl Machine {
                 let address = config.map(|c| c[1..5].try_into().unwrap());
                 (key(&flash), address.unwrap_or([192, 0, 2, 17]))
             };
-            self.status(state, signal, address);
+            let other = self.behaviour.lock().unwrap().address;
+            self.status(state, signal, other.unwrap_or(address));
             if let Some(key) = key {
                 self.send(&[&b"K"[..], &public_key(&key)].concat());
             }

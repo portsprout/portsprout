@@ -2,7 +2,7 @@
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -55,12 +55,7 @@ pub fn run(
     let mut quit = carry_out(effects, &mut fleet, store, &sender);
     while !quit && !ended.load(Ordering::Relaxed) {
         let mut effects = fleet.tick(clock.elapsed());
-        while let Ok(n) = news.try_recv() {
-            if matches!(n, News::Added(Ok(_))) {
-                fleet.stored(store.list()?);
-            }
-            effects.extend(fleet.news(n));
-        }
+        effects.extend(receive(&news, &mut fleet, store)?);
         terminal.draw(|f| ui::draw_fleet(f, &fleet.view(), theme))?;
         if event::poll(Duration::from_millis(50))?
             && let Some(key) = crate::key(event::read()?)
@@ -72,8 +67,24 @@ pub fn run(
     Ok(())
 }
 
+pub fn receive(news: &Receiver<News>, fleet: &mut Fleet, store: &Store) -> io::Result<Vec<Effect>> {
+    let mut effects = Vec::new();
+    while let Ok(n) = news.try_recv() {
+        if matches!(n, News::Added(Ok(_))) {
+            fleet.stored(store.list()?);
+        }
+        effects.extend(fleet.news(n));
+    }
+    Ok(effects)
+}
+
 /// Returns whether the program ends.
-fn carry_out(effects: Vec<Effect>, fleet: &mut Fleet, store: &Store, news: &Sender<News>) -> bool {
+pub fn carry_out(
+    effects: Vec<Effect>,
+    fleet: &mut Fleet,
+    store: &Store,
+    news: &Sender<News>,
+) -> bool {
     for effect in effects {
         let news = news.clone();
         let changed = match effect {

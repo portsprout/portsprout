@@ -54,3 +54,8 @@ pub static SERVICES: [Service; 2] = [
 pub fn by_project(name: &str) -> Option<&'static Service> {
     SERVICES.iter().find(|s| s.project == name)
 }
+
+pub fn known(project: &str) -> Result<&'static Service, String> {
+    by_project(project)
+        .ok_or_else(|| format!("The board runs {project}, which sprout does not know."))
+}

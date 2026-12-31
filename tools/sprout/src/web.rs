@@ -1,0 +1,430 @@
+//! The page in the browser. This computer serves it to itself: the list of boards,
+//! their updates and settings, and the guide through an installation.
+mod http;
+
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::net::{Ipv4Addr, TcpListener};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use http::{Guard, Request, Response, refusal};
+use sprout::app::{Sign, WEAK, image_error};
+use sprout::files;
+use sprout::flash::Release;
+use sprout::fleet::{Card, Effect, Fleet, Mark, News, span};
+use sprout::json::{Fields, Json};
+use sprout::remote::{self, Remote, explain};
+use sprout::secret::Secret;
+use sprout::store::{self, Store};
+use sprout::wireguard::unbase64;
+
+use crate::command::{STORED, manage, store_network};
+use crate::guide::Guide;
+use crate::{Options, devices};
+
+/// Without a page that asks, the boards are not asked either.
+const VISITED: Duration = Duration::from_secs(60);
+
+const HTML: &str = "text/html; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+const SCRIPT: &str = "text/javascript; charset=utf-8";
+const SVG: &str = "image/svg+xml";
+const FONT: &str = "font/ttf";
+const TEXT: &str = "text/plain; charset=utf-8";
+
+macro_rules! design {
+    ($name:literal) => {
+        include_bytes!(concat!("../../../design/", $name))
+    };
+}
+const FILES: [(&str, &str, &[u8]); 17] = [
+    ("/", HTML, include_bytes!("../web/index.html")),
+    ("/style.css", CSS, include_bytes!("../web/style.css")),
+    ("/app.js", SCRIPT, include_bytes!("../web/app.js")),
+    ("/advanced.js", SCRIPT, include_bytes!("../web/advanced.js")),
+    ("/api.js", SCRIPT, include_bytes!("../web/api.js")),
+    ("/boards.js", SCRIPT, include_bytes!("../web/boards.js")),
+    ("/setup.js", SCRIPT, include_bytes!("../web/setup.js")),
+    ("/view.js", SCRIPT, include_bytes!("../web/view.js")),
+    ("/way.js", SCRIPT, include_bytes!("../web/way.js")),
+    ("/mark.svg", SVG, design!("mark.svg")),
+    ("/logo.svg", SVG, design!("logo.svg")),
+    ("/logo-inverse.svg", SVG, design!("logo-inverse.svg")),
+    ("/sans.ttf", FONT, design!("SpaceGrotesk_400Regular.ttf")),
+    ("/sans-bold.ttf", FONT, design!("SpaceGrotesk_700Bold.ttf")),
+    ("/mono.ttf", FONT, design!("DMMono_400Regular.ttf")),
+    (
+        "/OFL-SpaceGrotesk.txt",
+        TEXT,
+        design!("OFL-SpaceGrotesk.txt"),
+    ),
+    ("/OFL-DMMono.txt", TEXT, design!("OFL-DMMono.txt")),
+];
+
+type Answer = Vec<(&'static str, Json)>;
+
+struct State {
+    fleet: Fleet,
+    store: Store,
+    sender: Sender<News>,
+    news: Receiver<News>,
+    clock: Instant,
+    visited: Instant,
+    options: Options,
+    starts: Vec<PathBuf>,
+    guide: Option<Guide>,
+    /// The last guide still has the port open.
+    leaving: bool,
+}
+
+pub fn run(
+    options: Options,
+    store: &Store,
+    starts: &[PathBuf],
+    ended: &AtomicBool,
+) -> io::Result<()> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+    let guard = Guard {
+        host: listener.local_addr()?.to_string(),
+        key: random(32)?,
+    };
+    let entry = Entry::new(&format!("http://{}/#{}", guard.host, guard.key))?;
+    let path = entry.0.display();
+    println!("Portsprout runs until you press Control-C.");
+    if !options.no_browser && crate::browse(&entry.0).is_ok() {
+        println!("If no page appears, open this file in a browser:\n{path}");
+    } else {
+        println!("Open this file in a browser:\n{path}");
+    }
+
+    let (sender, news) = channel();
+    let (fleet, effects) = Fleet::new(store.list()?, files::built(starts), false);
+    let mut state = State {
+        fleet,
+        store: store.clone(),
+        sender,
+        news,
+        clock: Instant::now(),
+        visited: Instant::now(),
+        options,
+        starts: starts.to_vec(),
+        guide: None,
+        leaving: false,
+    };
+    state.carry_out(effects);
+    let state = Arc::new(Mutex::new(state));
+    thread::spawn({
+        let state = state.clone();
+        move || http::serve(&listener, guard, move |r| answer(&state, r))
+    });
+    let result = loop {
+        let Ok(mut state) = state.lock() else {
+            break Err(io::Error::other("the part that answers the page failed"));
+        };
+        if ended.load(Ordering::Relaxed) {
+            break Ok(());
+        }
+        if let Err(e) = state.turn() {
+            break Err(e);
+        }
+        drop(state);
+        thread::sleep(Duration::from_millis(50));
+    };
+    // The board gets its program back, whatever has happened here.
+    let lock = || state.lock().unwrap_or_else(PoisonError::into_inner);
+    let guide = lock().guide.take();
+    if let Some(guide) = guide {
+        guide.end();
+    }
+    while lock().leaving {
+        thread::sleep(Duration::from_millis(20));
+    }
+    result
+}
+
+/// Bytes from the system as hexadecimal digits
+fn random(bytes: usize) -> io::Result<String> {
+    let mut b = vec![0; bytes];
+    File::open("/dev/urandom")?.read_exact(&mut b)?;
+    Ok(b.iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// A file that leads the browser to the page. The arguments of a program are visible to
+/// the other users of a computer, and only this user can read the file.
+struct Entry(PathBuf);
+
+impl Entry {
+    fn new(url: &str) -> io::Result<Self> {
+        let name = format!("portsprout-{}.html", random(8)?);
+        let entry = Self(std::env::temp_dir().join(name));
+        let text = format!(
+            "<!doctype html>\n<meta charset=\"utf-8\">\n<title>Portsprout</title>\n\
+             <meta name=\"referrer\" content=\"no-referrer\">\n\
+             <meta http-equiv=\"refresh\" content=\"0;url={url}\">\n\
+             <a href=\"{url}\">Open Portsprout</a>\n"
+        );
+        files::create_private(&entry.0)?.write_all(text.as_bytes())?;
+        Ok(entry)
+    }
+}
+
+impl Drop for Entry {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn answer(state: &Mutex<State>, request: Request) -> Response {
+    let json = |status, json: Json| Response {
+        status,
+        kind: "application/json",
+        body: json.to_string().into_bytes().into(),
+    };
+    match (request.path.strip_prefix("/api/"), request.body) {
+        (Some("state"), None) => {
+            let mut state = state.lock().unwrap();
+            state.visited = Instant::now();
+            json(200, state.json())
+        }
+        (Some(action), Some(body)) => {
+            let Some(fields) = Fields::parse(body.bytes()) else {
+                return refusal(400);
+            };
+            match act(state, action, &fields) {
+                Ok(answer) => json(200, Json::Object(answer)),
+                Err(why) => json(400, Json::Object(vec![("error", why.into())])),
+            }
+        }
+        (None, None) => match FILES.iter().find(|f| f.0 == request.path) {
+            Some((_, kind, body)) => Response {
+                status: 200,
+                kind,
+                body: (*body).into(),
+            },
+            None => refusal(404),
+        },
+        _ => refusal(405),
+    }
+}
+
+/// Does what the page asks for, or says why not.
+fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<Answer, String> {
+    let field = |name| {
+        let missing = || format!("The field {name} is missing.");
+        fields.text(name).ok_or_else(missing)
+    };
+    if !matches!(action, "setup" | "answer" | "leave") {
+        state.lock().unwrap().fleet.seen();
+    }
+    match action {
+        "leave" => return leave(state),
+        "add-wifi" | "managers" => return ask_board(state, action, field("address")?, fields),
+        _ => {}
+    }
+    let mut state = state.lock().unwrap();
+    let state = &mut *state;
+    let fleet = &mut state.fleet;
+    let effects = match action {
+        "setup" => {
+            if state.leaving {
+                return Err("The last setup has not ended yet. Try again.".into());
+            }
+            if state.guide.is_none() {
+                let port = state.options.port.clone();
+                let guide = Guide::start(port, state.options.no_reset, &state.starts);
+                state.guide = Some(guide);
+            }
+            return Ok(Vec::new());
+        }
+        "answer" => {
+            let guide = state.guide.as_mut().ok_or("The setup has ended.")?;
+            let effects = guide.app.answer(field("page")?, field("answer")?, fields);
+            guide.carry_out(effects);
+            return Ok(Vec::new());
+        }
+        "add" => match field("name")?.trim() {
+            "" => return Err("Enter an address or a name.".into()),
+            name => {
+                fleet.say("Looking for the board.".into());
+                vec![Effect::Add(name.into())]
+            }
+        },
+        "rename" => vec![fleet.rename(field("address")?, field("name")?)?],
+        "install" => {
+            let file = fields.secret("file").and_then(|f| unbase64(f.bytes()));
+            let file = file.ok_or("The file did not arrive.")?;
+            let image = Release::new(file.bytes(), None).map_err(image_error)?;
+            fleet.install(field("address")?, image)?
+        }
+        "forget" => {
+            let address = field("address")?;
+            let updating = |c: Card| c.device.address == address && c.updating;
+            if fleet.cards().any(updating) {
+                return Err("Wait until the update has ended.".into());
+            }
+            vec![Effect::Forget(address.into())]
+        }
+        "update" => {
+            let list = match fields.text("address") {
+                Some(one) => vec![one.to_owned()],
+                None => fleet.all_ready(),
+            };
+            fleet.update(list)
+        }
+        _ => return Err("The page and sprout do not fit together.".into()),
+    };
+    state.carry_out(effects);
+    Ok(Vec::new())
+}
+
+/// The requests that wait for the answer of a board. Meanwhile the page goes on.
+fn ask_board(
+    state: &Mutex<State>,
+    action: &str,
+    address: &str,
+    fields: &Fields,
+) -> Result<Answer, String> {
+    let known = |c: &Card| c.device.address == address;
+    let name = {
+        let state = state.lock().unwrap();
+        let card = state.fleet.cards().find(known);
+        card.ok_or("The board is not in the list.")?.line.name
+    };
+    let board = Remote::new(address).map_err(explain)?;
+    if action == "managers" {
+        let list = remote::addresses(fields.text("list").unwrap_or_default());
+        let list = list.ok_or("Enter up to four IPv4 addresses with commas between them.")?;
+        if list.is_empty() && fields.text("list").is_some() {
+            return Err("The list must contain this computer.".into());
+        }
+        let all = manage(&board, &list)?;
+        if !list.is_empty() {
+            let text = format!("{name}: The board has its new list of computers.");
+            state.lock().unwrap().fleet.say(text);
+        }
+        let all: Vec<_> = all.iter().map(ToString::to_string).collect();
+        return Ok(vec![("managers", all.into())]);
+    }
+    let network = fields.text("name").unwrap_or_default();
+    let none = Secret::with_capacity(0);
+    let passphrase = fields.secret("passphrase").unwrap_or(&none);
+    // The page and the box of the router call it a password.
+    let plain = |why: String| why.replace("passphrase", "password");
+    store_network(&board, network, passphrase).map_err(plain)?;
+    let mut state = state.lock().unwrap();
+    let change = state
+        .store
+        .change(|all| store::add_network(all, address, network));
+    match change.and_then(|()| state.store.list()) {
+        Ok(list) => state.fleet.stored(list),
+        // The board has it, and the list only helps to remember.
+        Err(e) => eprintln!("The list was not changed: {e}."),
+    }
+    state.fleet.say(format!("{name}: {STORED}"));
+    Ok(Vec::new())
+}
+
+/// Ends the guide. The answer comes when the port is free again.
+fn leave(state: &Mutex<State>) -> Result<Answer, String> {
+    let mut locked = state.lock().unwrap();
+    if locked.guide.as_ref().is_some_and(|g| g.app.is_busy()) {
+        return Err("Wait until the board has everything, or stop first.".into());
+    }
+    if let Some(guide) = locked.guide.take() {
+        locked.leaving = true;
+        drop(locked);
+        guide.end();
+        state.lock().unwrap().leaving = false;
+    }
+    Ok(Vec::new())
+}
+
+impl State {
+    fn turn(&mut self) -> io::Result<()> {
+        let mut effects = devices::receive(&self.news, &mut self.fleet, &self.store)?;
+        if let Some(guide) = &mut self.guide {
+            let before = guide.noted.clone();
+            guide.turn(&self.store)?;
+            if guide.noted != before {
+                self.fleet.stored(self.store.list()?);
+                effects.extend(guide.noted.clone().map(Effect::Ask));
+            }
+        }
+        if self.visited.elapsed() < VISITED {
+            effects.extend(self.fleet.tick(self.clock.elapsed()));
+        }
+        self.carry_out(effects);
+        Ok(())
+    }
+
+    fn carry_out(&mut self, effects: Vec<Effect>) {
+        devices::carry_out(effects, &mut self.fleet, &self.store, &self.sender);
+    }
+
+    /// Whether this computer reaches the board that the guide has set up.
+    fn reached(&self) -> Option<bool> {
+        let address = self.guide.as_ref()?.noted.as_ref()?;
+        let card = self.fleet.cards().find(|c| c.device.address == *address)?;
+        match card.line.sign {
+            Mark::Quiet => None,
+            Mark::Of(Sign::Failed) => Some(false),
+            _ => Some(true),
+        }
+    }
+
+    fn json(&self) -> Json {
+        let setup = self.guide.as_ref().map(|guide| {
+            Json::Object(vec![
+                ("page", guide.app.page(self.reached()).into()),
+                ("busy", guide.app.is_busy().into()),
+            ])
+        });
+        Json::Object(vec![
+            (
+                "boards",
+                self.fleet.cards().map(card).collect::<Vec<_>>().into(),
+            ),
+            ("notice", self.fleet.notice().into()),
+            ("busy", self.fleet.busy().into()),
+            ("setup", setup.into()),
+        ])
+    }
+}
+
+fn card(c: Card) -> Json {
+    let d = c.device;
+    let sign = match c.line.sign {
+        Mark::Quiet => "wait",
+        Mark::Ready if c.updating => "wait",
+        Mark::Ready => "ready",
+        Mark::Of(Sign::Works) => "ok",
+        Mark::Of(Sign::Attention) => "warn",
+        Mark::Of(Sign::Failed) => "bad",
+    };
+    let ago = store::now().saturating_sub(d.seen);
+    let answered = (d.seen > 0).then(|| span(Duration::from_secs(ago)));
+    let kilobytes = |n: u32| n / 1024;
+    Json::Object(vec![
+        ("address", d.address[..].into()),
+        ("name", c.line.name.into()),
+        ("service", c.line.service.into()),
+        ("build", d.build[..].into()),
+        ("ready", c.ready.into()),
+        ("networks", d.networks.clone().into()),
+        ("sign", sign.into()),
+        ("state", c.line.state.into()),
+        ("signal", c.line.signal.map(|s| s.1).into()),
+        ("weak", c.info.is_some_and(|i| i.signal < WEAK).into()),
+        ("uptime", c.info.map(|i| span(i.uptime)).into()),
+        ("free", c.info.map(|i| kilobytes(i.free)).into()),
+        ("lowest", c.info.map(|i| kilobytes(i.lowest)).into()),
+        ("answered", answered.into()),
+        ("sent", c.sent.into()),
+        ("updating", c.updating.into()),
+    ])
+}

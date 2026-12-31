@@ -1,116 +1,18 @@
 //! A board that is reached through its tunnel, played by a thread.
-use std::io::{ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
-use std::sync::{Arc, Mutex};
-use std::thread;
-use std::time::{Duration, Instant};
+mod network;
 
+use std::io::ErrorKind;
+use std::net::{Ipv4Addr, TcpListener};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use network::Board;
 use sprout::link::Report;
 use sprout::remote::{Remote, Trouble, addresses, in_tailnet};
 use sprout::secret::Secret;
 
-/// Answers one request per connection, in the format of `firmware/air/src/serve.rs`.
-struct Board {
-    build: [u8; 4],
-    /// The build after a restart, and how long the restart takes
-    next: [u8; 4],
-    restart: Duration,
-    /// `None`: nobody manages it.
-    managed: bool,
-    started: Instant,
-    image: Vec<u8>,
-    accepts: bool,
-    /// Closes the connection after so many bytes of an image.
-    breaks: Option<usize>,
-    network: Vec<u8>,
-    managers: Vec<u8>,
-}
-
-impl Board {
-    fn new() -> Self {
-        Self {
-            build: [1; 4],
-            next: [2; 4],
-            restart: Duration::ZERO,
-            managed: true,
-            started: Instant::now() - Duration::from_secs(300),
-            image: Vec::new(),
-            accepts: true,
-            breaks: None,
-            network: Vec::new(),
-            managers: vec![100, 64, 0, 1],
-        }
-    }
-
-    fn serve(&mut self, c: &mut TcpStream) -> std::io::Result<()> {
-        let mut head = [0; 5];
-        c.read_exact(&mut head)?;
-        let n = u32::from_be_bytes(head[1..].try_into().unwrap()) as usize;
-        let mut body = vec![0; if head[0] == b'U' { 0 } else { n }];
-        c.read_exact(&mut body)?;
-        match head[0] {
-            b'I' => {
-                let mut b = [0; 26];
-                b[0] = 4;
-                b[1..5].copy_from_slice(&[100, 64, 0, 2]);
-                b[5..9].copy_from_slice(&150_000u32.to_be_bytes());
-                b[9..13].copy_from_slice(&70_000u32.to_be_bytes());
-                b[17] = -74i8 as u8;
-                let up = self.started.elapsed().as_secs() as u32;
-                b[18..22].copy_from_slice(&up.to_be_bytes());
-                b[22..].copy_from_slice(&self.build);
-                c.write_all(&b)
-            }
-            b'N' => {
-                let mut b = [0; 32];
-                b[..14].copy_from_slice(b"portsprout_air");
-                c.write_all(&b)
-            }
-            _ if !self.managed => Ok(()),
-            b'W' => {
-                self.network = body;
-                c.write_all(&[self.accepts as u8])
-            }
-            b'P' => {
-                if self.accepts && !body.is_empty() {
-                    self.managers = body;
-                }
-                let mut b = [0; 17];
-                b[0] = self.accepts as u8;
-                b[1..1 + self.managers.len()].copy_from_slice(&self.managers);
-                c.write_all(&b)
-            }
-            b'U' => {
-                self.image = vec![0; self.breaks.unwrap_or(n)];
-                c.read_exact(&mut self.image)?;
-                if self.breaks.is_some() {
-                    return Ok(());
-                }
-                c.write_all(&[self.accepts as u8])?;
-                if self.accepts {
-                    thread::sleep(self.restart);
-                    self.build = self.next;
-                    self.started = Instant::now();
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        }
-    }
-}
-
 fn play(board: Board) -> (Remote, Arc<Mutex<Board>>) {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-    let address = listener.local_addr().unwrap().to_string();
-    let board = Arc::new(Mutex::new(board));
-    thread::spawn({
-        let board = board.clone();
-        move || {
-            for c in listener.incoming() {
-                let _ = board.lock().unwrap().serve(&mut c.unwrap());
-            }
-        }
-    });
+    let (address, board) = board.play();
     let mut remote = Remote::new(&address).unwrap();
     remote.pause = Duration::from_millis(20);
     (remote, board)
@@ -234,18 +136,7 @@ fn lists_of_addresses() {
 #[test]
 fn commands_note_the_board() {
     let folder = std::env::temp_dir().join(format!("sprout-list-{}", std::process::id()));
-    let (_, board) = play(Board::new());
-    let port = {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
-        let port = listener.local_addr().unwrap().port();
-        thread::spawn(move || {
-            for c in listener.incoming() {
-                let _ = board.lock().unwrap().serve(&mut c.unwrap());
-            }
-        });
-        port
-    };
-    let address = format!("127.0.0.1:{port}");
+    let (address, _) = Board::new().play();
     let run = |args: &[&str]| {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_sprout"))
             .args(args)

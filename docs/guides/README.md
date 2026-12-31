@@ -10,7 +10,7 @@ These guides give one remote computer access to one TCP service on a second mach
 | Other dedicated Debian machine | [Prepare the gateway](#prepare-the-gateway) |
 
 For the ESP32-C3, see [Portsprout Air](../../firmware/air/README.md) and its
-[route to one LAN host](air-lan-host.md).
+[route to one LAN host](air-lan-host.md) and [signed updates](signed-updates.md).
 
 ## Parts and assembly
 

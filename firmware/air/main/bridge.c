@@ -40,6 +40,11 @@
 #ifndef CONFIG_LWIP_NETIF_LOOPBACK
 #error "The tunnel is interface 0. Without loopback Wi-Fi could be 0 too and reach the service: turn on LWIP_NETIF_LOOPBACK"
 #endif
+// These options write eFuses at the first start, which cannot be undone.
+#if defined(CONFIG_SECURE_BOOT) || defined(CONFIG_SECURE_FLASH_ENC_ENABLED) || \
+    defined(CONFIG_NVS_ENCRYPTION) || defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
+#error "This build would permanently change the chip: turn off secure boot, flash and NVS encryption, and anti-rollback"
+#endif
 #ifdef CONFIG_ML_ENABLE_CONFIG_HTTPD
 #error "The configuration server stores and serves credentials: turn off ML_ENABLE_CONFIG_HTTPD"
 #endif
@@ -179,23 +184,6 @@ void air_forget(void) {
     esp_restart();
 }
 
-// Updates. Only the reserved peer may write.
-static esp_ota_handle_t ota;
-static const esp_partition_t *ota_slot;
-bool air_ota_begin(uint32_t size) {
-    ota_slot = esp_ota_get_next_update_partition(NULL);
-    CHECK(ota_slot && size && size <= ota_slot->size);
-    return esp_ota_begin(ota_slot, OTA_WITH_SEQUENTIAL_WRITES, &ota) == ESP_OK;
-}
-bool air_ota_write(const uint8_t *buf, size_t len) { return esp_ota_write(ota, buf, len) == ESP_OK; }
-// Checks the image, its chip type and its hash before it becomes the next to start.
-bool air_ota_finish(bool complete) {
-    if (!complete) {
-        esp_ota_abort(ota);
-        return false;
-    }
-    return esp_ota_end(ota) == ESP_OK && esp_ota_set_boot_partition(ota_slot) == ESP_OK;
-}
 void air_restart(void) { esp_restart(); }
 static bool unconfirmed(void) {
     esp_ota_img_states_t state;

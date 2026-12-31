@@ -96,6 +96,12 @@ func imageBuild(image []byte) (string, error) {
 	return hex.EncodeToString(image[descriptor+144 : descriptor+148]), nil
 }
 
+// signed reports whether an RSA signature block of ESP-IDF ends the image.
+func signed(image []byte) bool {
+	const sector = 4096
+	return len(image) > sector && len(image)%sector == 0 && bytes.HasPrefix(image[len(image)-sector:], []byte{0xe7, 2})
+}
+
 func ask(address string) (info, error) {
 	c, err := net.DialTimeout("tcp4", net.JoinHostPort(address, servicePort), 8*time.Second)
 	if err != nil {
@@ -139,6 +145,9 @@ func send(address string, image []byte) error {
 	var ok [1]byte
 	if _, err := io.ReadFull(c, ok[:]); err != nil {
 		return err
+	}
+	if ok[0] != 1 && !signed(image) {
+		return errors.New("the board refused the image, which has no signature; the board may require one")
 	}
 	if ok[0] != 1 {
 		return errors.New("the board refused the image")

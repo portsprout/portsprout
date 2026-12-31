@@ -80,6 +80,10 @@ the stack bytes that each task has never used.
 The previous version stays in flash. It returns if the reserved peer cannot reach
 the new one within ten minutes. The node identity is kept.
 
+The board refuses an image of another project, one with a lower security version than
+its own, and one built before the security version was introduced. A build can also
+require a [signature](../../docs/guides/signed-updates.md).
+
 The test service listens on TCP port 7777 of the tailnet address. A request is one
 byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
 answers with the count, `I` returns the state of the board, and `M` returns the memory

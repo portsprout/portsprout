@@ -20,15 +20,23 @@ use std::sync::mpsc::{Sender, channel};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use board::{blank_flash, examined, put, release, stored, tunnel_config, wireguard_release};
+use board::*;
 use sprout::device::{Device, Port};
 use sprout::files;
 use sprout::flash::{Plan, Program, Settings};
 use sprout::link::{Network, Report};
+use sprout::reset;
 use sprout::secret::Secret;
 use sprout::service::{Access, SERVICES, Service};
+use sprout::store::Store;
 use sprout::usb::Usb;
 use sprout::work::{News, Task, examine, install, run};
+
+/// The strapping pins select download mode.
+const DOWNLOAD: [&str; 2] = [
+    "-global",
+    "driver=esp32c3.gpio,property=strap_mode,value=0x02",
+];
 
 struct Emulator {
     process: Child,
@@ -110,9 +118,7 @@ fn installs_updates_and_saves_in_the_emulator() {
     let folder = Folder::new();
     let flash = folder.0.join("flash.img");
     std::fs::write(&flash, vec![0xff; 4 << 20]).unwrap();
-    // The strapping pins select download mode.
-    let straps = "driver=esp32c3.gpio,property=strap_mode,value=0x02";
-    let emulator = Emulator::start(&flash, &["-global", straps]);
+    let emulator = Emulator::start(&flash, &DOWNLOAD);
     let mut usb = Usb::new(Some(emulator.port.path.clone()), true);
     let (news, heard) = channel();
     let stop = AtomicBool::new(false);
@@ -291,5 +297,33 @@ fn gets_its_settings_in_the_emulator() {
     let report = board.until(|r| greets(r) || *r == Report::Connecting);
     assert_eq!(report, Report::Connecting);
     assert_eq!(peer.then(|| board.key()), key);
+    board.end();
+
+    // A factory reset by the ROM code. The board starts as a new one, with a new key.
+    let before = std::fs::read(&flash).unwrap();
+    let mut contents = before.clone();
+    // The name of the emulated image is not one that the tool knows.
+    put(
+        &mut contents,
+        0x20000,
+        &image(service.project, [0; 4], 4096),
+    );
+    std::fs::write(&flash, &contents).unwrap();
+    let emulator = Emulator::start(&flash, &DOWNLOAD);
+    let mut usb = Usb::new(Some(emulator.port.path.clone()), true);
+    let list = Store::at(folder.0.join("devices"));
+    let mut text = Vec::new();
+    reset::run(&mut usb, &list, None, &mut text).unwrap();
+    drop(emulator);
+    let mut contents = std::fs::read(&flash).unwrap();
+    assert!(contents[NVS..NVS + 0x6000].iter().all(|&b| b == 0xff));
+    put(&mut contents, 0x20000, &before[0x20000..0x21000]);
+    assert!(contents[..NVS] == before[..NVS]);
+    assert!(contents[NVS + 0x6000..] == before[NVS + 0x6000..]);
+    std::fs::write(&flash, &contents).unwrap();
+    let board = Conversation::start(&flash, service);
+    board.give(Some(network()));
+    board.joins();
+    assert!(!peer || Some(board.key()) != key);
     board.end();
 }

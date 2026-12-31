@@ -305,7 +305,7 @@ func main() {
 	showIP := flag.Bool("show-ip", false, "print the board's tunnel address")
 	every := flag.Duration("status", 30*time.Second, "how often to repeat an unchanged status")
 	save := flag.Bool("save", false, "store the -wifi credentials and -peer on the board, so that it starts without USB")
-	forget := flag.Bool("forget", false, "erase stored credentials from the board and restart it")
+	erase := flag.Bool("erase-settings", false, "erase the stored Wi-Fi networks and managers, and the keys of a WireGuard board, and restart it; a board on a tailnet keeps its node identity")
 	board := flag.String("board", "", "tunnel address of a running board: show its state, or see -update")
 	margins := flag.Bool("memory", false, "with -board: also show its heap and stack margins")
 	update := flag.String("update", "", "with -board: application image to install through the tunnel")
@@ -344,7 +344,7 @@ func main() {
 		log.Fatal(err)
 	}
 	r := &relay{port: f, dns: *dns, udp: map[uint16]*net.UDPConn{}}
-	if *forget {
+	if *erase {
 		r.send('f', nil)
 		return
 	}

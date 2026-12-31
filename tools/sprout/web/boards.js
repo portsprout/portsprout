@@ -7,7 +7,7 @@ import { el, sign } from './view.js';
 
 export const pathOf = (board, page = '') => `/board/${encodeURIComponent(board.address)}${page}`;
 /** The boards that get their update without a further question */
-const together = (boards) => boards.filter((b) => b.ready?.asks === '').length;
+const together = (boards) => boards.filter((b) => b.ready && !b.left_out).length;
 const VERSIONS = { corner: [{ label: 'Versions', go: '/versions' }] };
 const LIST = { label: 'Your boards', go: '/' };
 const plural = (n, one, many) => (n === 1 ? one : `${n} ${many}`);

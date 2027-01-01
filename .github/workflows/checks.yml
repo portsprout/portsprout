@@ -148,7 +148,7 @@ jobs:
           ctest --test-dir /tmp/microlink-test --timeout 300 --output-on-failure
           # The router is in the image, but not forwarding or NAPT of lwIP. The debug
           # information also names functions that the compiler has inlined.
-          names=$(riscv32-esp-elf-strings -a firmware/air/build/portsprout_air.elf)
+          names=$(riscv32-esp-elf-strings -a /tmp/air/tailscale/portsprout_air.elf)
           grep -q ml_router_from_tunnel <<< "$names"
           grep -q ip4_input_accept <<< "$names"
           if grep -E 'ip4_forward|ip_napt_' <<< "$names"; then exit 1; fi

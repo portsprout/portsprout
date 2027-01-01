@@ -1,6 +1,7 @@
 // The boards that this computer knows. Every page is a description that view.js draws.
 import { advanced } from './advanced.js';
 import { INTRO, setupPage } from './setup.js';
+import { servicesPage, shared } from './share.js';
 import { published, RETURNS, versionPage } from './versions.js';
 import { el, sign } from './view.js';
 
@@ -72,7 +73,7 @@ function title(board) {
   return board.sign === 'wait' ? `Asking ${board.name}.` : `${board.name} does not answer.`;
 }
 
-function one({ notice, busy }, board) {
+function one({ notice, busy }, board, extra) {
   const { uptime } = board;
   const silent = uptime === null && !board.updating && board.sign !== 'wait';
   const body = [];
@@ -97,12 +98,16 @@ function one({ notice, busy }, board) {
       body.push({ kind: 'fact', name: 'Software', sign: board.ready ? 'ready' : undefined, value: board.version, note });
     }
     if (board.answered) {
-      body.push({ kind: 'note', text: silent ? `Last answer ${board.answered} ago.` : `Read through the tunnel ${board.answered} ago.` });
+      body.push({ kind: 'note', text: silent ? `Last answer ${board.answered} ago.` : `Running for ${uptime}. Read through the tunnel ${board.answered} ago.` });
     }
   }
-  const actions = [];
+  const services = shared(board, pathOf(board), extra);
+  const at = body.findLastIndex((i) => i.kind === 'fact') + 1;
+  body.splice(at, 0, ...services.facts);
+  const actions = [...services.actions];
   if (board.ready && !busy) {
-    actions.push({ label: 'Update', kind: 'main', go: pathOf(board, `/versions/${board.ready.id}`) });
+    const first = !actions.some((a) => a.kind === 'main');
+    actions.push({ label: 'Update', kind: first ? 'main' : undefined, go: pathOf(board, `/versions/${board.ready.id}`) });
   }
   if (uptime !== null) {
     actions.push({ label: 'Versions', kind: 'plain', go: pathOf(board, '/versions') });
@@ -116,6 +121,7 @@ function one({ notice, busy }, board) {
   if (board.updating) text = 'It is offline for about half a minute when it restarts.';
   return {
     key: `board ${board.address} ${board.updating}`,
+    ask: services.ask,
     back: LIST,
     title: title(board),
     text,
@@ -189,7 +195,7 @@ function add() {
  * to the question of the page.
  */
 export function pageFor(path, state, extra) {
-  const [, place, address, page, tab] = path.split('/');
+  const [, place, address, page, tab, ...rest] = path.split('/');
   const ready = together(state.boards);
   if (place === 'setup') return setupPage(state);
   if (place === 'add') return add();
@@ -206,5 +212,8 @@ export function pageFor(path, state, extra) {
   if (page === 'advanced') {
     return { ...advanced(state, board, pathOf(board), tab, extra), back: LIST, way: wayOf(board) };
   }
-  return one(state, board);
+  if (page === 'services' && !board.updating) {
+    return { ...servicesPage(board, pathOf(board), [tab, ...rest], extra), way: wayOf(board) };
+  }
+  return one(state, board, extra);
 }

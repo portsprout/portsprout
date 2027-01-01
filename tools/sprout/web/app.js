@@ -9,8 +9,14 @@ const main = document.querySelector('main');
 let state = null;
 let shown = null;
 let problem = '';
-/** The answer to the question of the page that is shown */
+/** The answer to the question of a page, and where that page is */
 let extra = null;
+let extraAt = '';
+/** The page that asked last, when it had its answer, and the question that has none yet */
+let asked = '';
+let since = 0;
+let turns = 0;
+let open = 0;
 /** An action goes on, and what the page says meanwhile */
 let pending = false;
 let waiting = '';
@@ -44,7 +50,8 @@ const ENDED = {
 function page() {
   if (!hasKey()) return LOCKED;
   if (failures > 1) return ENDED;
-  return state && pageFor(location.hash.slice(1), state, extra);
+  const at = location.hash;
+  return state && pageFor(at.slice(1), state, extraAt === at ? extra : null);
 }
 
 function draw() {
@@ -57,7 +64,14 @@ function draw() {
       extra = null;
       now = page();
     }
-    if (now.ask) ask(now);
+    asked = '';
+  }
+  const due = asked !== now.key
+    || (now.ask?.every && !open && Date.now() - since > now.ask.every * 1000);
+  // A change can restart the board, which does not answer meanwhile.
+  if (now.ask && due && !pending) {
+    asked = now.key;
+    ask(now);
   }
   const body = [...(now.body ?? [])];
   if (problem) body.push({ kind: 'problem', text: problem });
@@ -78,14 +92,22 @@ function draw() {
 }
 
 async function ask({ key, ask: { call: name, with: fields } }) {
+  turns += 1;
+  const turn = turns;
+  open = turn;
+  const at = location.hash;
   let answer;
   try {
     answer = await call(name, fields);
   } catch (e) {
     answer = { error: e.message };
   }
-  if (key === shown) {
+  if (turn !== turns) return;
+  open = 0;
+  since = Date.now();
+  if (key === shown && !pending) {
     extra = answer;
+    extraAt = at;
     draw();
   }
 }
@@ -135,6 +157,7 @@ async function press(action) {
     await copy(action);
     return;
   }
+  const from = document.activeElement;
   const fields = { ...action.with };
   for (const input of main.querySelectorAll('input')) {
     if (input.type !== 'radio' || input.checked) fields[input.name] = input.value;
@@ -157,31 +180,53 @@ async function press(action) {
     return;
   }
   let done = false;
+  // A person can go to another page before the answer.
+  const at = location.hash;
+  const title = main.querySelector('h1').textContent;
+  // An answer from before the action would be out of date.
+  if (open) asked = '';
+  turns += 1;
+  open = 0;
   pending = true;
   waiting = action.wait ?? '';
   draw();
   try {
-    await call(action.call, fields);
-    done = true;
-    if (action.clear) shown = null;
-    if (action.then) location.hash = action.then;
+    const answer = await call(action.call, fields);
+    if (location.hash === at) {
+      done = true;
+      if (action.clear) shown = null;
+      const next = answer.asks ? action.asks : action.then;
+      if (next) {
+        location.hash = next;
+      } else if (action.again) {
+        extra = answer;
+        extraAt = at;
+        since = Date.now();
+      }
+    }
   } catch (e) {
-    fail(e);
+    fail(e, location.hash === at ? '' : `${title} `);
+    since = 0;
   }
   pending = false;
   waiting = '';
   await refresh();
+  // A button that cannot be used loses the focus, and one that is gone cannot get it back.
+  if (document.activeElement === document.body) {
+    (from.isConnected ? from : main.querySelector('h1')).focus();
+  }
   if (done) revealErrors(main);
 }
 
-function fail(error) {
+/** `where`: the page that the error belongs to, unless it is still there */
+function fail(error, where = '') {
   if (error instanceof Locked) {
     forgetKey();
   } else if (error instanceof TypeError) {
     // Nothing answers.
     failures += 1;
   } else {
-    problem = error.message;
+    problem = where + error.message;
   }
 }
 

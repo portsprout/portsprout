@@ -79,7 +79,7 @@ first and do the rewrite in an isolated clone.
 ## Code
 
 - Keep firmware in `firmware/`, reusable crates in `crates/`, host tools in
-  `tools/` and documentation in `docs/`.
+  `tools/`, web pages in `web/` and documentation in `docs/`.
 - Pin toolchains, dependencies and workflow actions. Prefer few dependencies.
 - Comments explain a constraint the code cannot show.
 - Do not weaken a security or privacy check to make a change pass.

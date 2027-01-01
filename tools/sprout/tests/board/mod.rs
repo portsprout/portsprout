@@ -27,6 +27,20 @@ pub const SLOTS: [usize; 2] = [0x20000, 0x200000];
 /// A size that takes 17 blocks of 64 KB.
 pub const IMAGE: usize = 1_091_296;
 
+/// The same image with a version, a security version and options of the build.
+pub fn versioned(mut b: Vec<u8>, version: &str, security: u32, options: u32) -> Vec<u8> {
+    b[48..80].fill(0);
+    b[48..48 + version.len()].copy_from_slice(version.as_bytes());
+    b[288..292].copy_from_slice(b"PSPR");
+    b[292..296].copy_from_slice(&security.to_le_bytes());
+    b[296..300].copy_from_slice(b"PSPO");
+    b[300..304].copy_from_slice(&options.to_le_bytes());
+    let end = b.len() - 32;
+    let hash = Sha256::digest(&b[..end]);
+    b[end..].copy_from_slice(&hash);
+    b
+}
+
 /// A sound image of `size` bytes with this project name and start of the hash.
 pub fn image(project: &str, build: [u8; 4], size: usize) -> Vec<u8> {
     let data = size - 24 - 8 - 32 - 16;
@@ -88,6 +102,12 @@ pub fn boot() -> Boot {
 
 pub fn release(build: [u8; 4]) -> Release {
     Release::new(&image("portsprout_air", build, IMAGE), Some(boot())).unwrap()
+}
+
+/// The image of a version, from a build folder.
+pub fn release_of(project: &str, version: &str, build: [u8; 4]) -> Release {
+    let image = versioned(image(project, build, 80_000), version, 1, 0);
+    Release::new(&image, None).unwrap()
 }
 
 pub const WIREGUARD: &str = "portsprout_air_wireguard";
@@ -348,6 +368,8 @@ pub struct Behaviour {
     pub chip: u32,
     /// Instead of the address in the tunnel
     pub address: Option<[u8; 4]>,
+    /// The flags of the security state. Bit 0 is secure boot.
+    pub security: u32,
 }
 
 impl Default for Behaviour {
@@ -364,6 +386,7 @@ impl Default for Behaviour {
             signal: -63,
             chip: 5,
             address: None,
+            security: 0,
         }
     }
 }
@@ -433,7 +456,8 @@ pub fn example(args: &[String]) -> SimulatedBoard {
 }
 
 /// Writes images of both services to the build folders of `folder/firmware`.
-pub fn build_images(folder: &std::path::Path, build: [u8; 4]) {
+/// `version`: empty for early images
+pub fn build_images(folder: &std::path::Path, build: [u8; 4], version: &str) {
     for (name, size) in [("portsprout_air", IMAGE), (WIREGUARD, WIREGUARD_IMAGE)] {
         let at = folder.join("firmware/air").join(format!("build-{name}"));
         let write = |path: &str, data: &[u8]| {
@@ -441,7 +465,11 @@ pub fn build_images(folder: &std::path::Path, build: [u8; 4]) {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, data).unwrap();
         };
-        write(&format!("{name}.bin"), &image(name, build, size));
+        let mut data = image(name, build, size);
+        if !version.is_empty() {
+            data = versioned(data, version, 1, 0);
+        }
+        write(&format!("{name}.bin"), &data);
         write(
             "bootloader/bootloader.bin",
             &image("bootloader", [0; 4], 20832),
@@ -558,10 +586,13 @@ impl Machine {
                 0x09 => {
                     registers.insert(u32_at(d, 0), u32_at(d, 4));
                 }
+                // Only the stub answers a synchronisation with zero.
+                0x08 => value = u32::from(!stub),
                 0x14 => {
+                    let b = self.behaviour.lock().unwrap();
                     data = vec![0; 20];
-                    let chip = self.behaviour.lock().unwrap().chip;
-                    data[12..16].copy_from_slice(&chip.to_le_bytes());
+                    data[..4].copy_from_slice(&b.security.to_le_bytes());
+                    data[12..16].copy_from_slice(&b.chip.to_le_bytes());
                 }
                 0x02 | 0x10 => {
                     writes += 1;

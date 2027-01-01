@@ -222,6 +222,19 @@ pub fn descriptor(image: &[u8]) -> Option<(String, String)> {
     Some((printable(name), build))
 }
 
+/// The version in the descriptor, and the security version and the options of the build
+/// after it. See `firmware/air/main/update.c`.
+fn release_data(image: &[u8]) -> (String, Option<u32>, Option<u32>) {
+    let version = image[48..80].split(|&b| b == 0).next().unwrap_or_default();
+    let after = |magic: &[u8], at: usize| {
+        let b = image.get(at..at + 8)?;
+        (b[..4] == *magic).then(|| u32_at(b, 4))
+    };
+    let security = after(b"PSPR", DESCRIPTOR_END);
+    let options = security.and(after(b"PSPO", DESCRIPTOR_END + 8));
+    (printable(version), security, options)
+}
+
 /// Text from a board or a file, without characters that control a terminal.
 pub fn printable(b: &[u8]) -> String {
     String::from_utf8_lossy(b)
@@ -304,6 +317,10 @@ impl Boot {
 pub struct Release {
     pub service: &'static Service,
     pub build: String,
+    pub version: String,
+    /// `None` in an early image
+    pub security: Option<u32>,
+    pub options: Option<u32>,
     file: Arc<[u8]>,
     /// Without a signature that may follow
     len: usize,
@@ -314,9 +331,13 @@ impl Release {
     pub fn new(image: &[u8], boot: Option<Boot>) -> Result<Self, ImageError> {
         let end = check_image(image)?;
         let (name, build) = descriptor(image).ok_or(ImageError::NotAnImage)?;
+        let (version, security, options) = release_data(image);
         Ok(Self {
             service: service::by_project(&name).ok_or(ImageError::UnknownProgram)?,
             build,
+            version,
+            security,
+            options,
             file: image.into(),
             len: end,
             boot,

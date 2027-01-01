@@ -42,6 +42,11 @@ idf.py build
 `CONFIG_ML_DERP_REGION` selects the relay region. The default is Dallas.
 `tailscale netcheck` lists the regions by latency.
 
+`version.txt` holds the version, which follows [Semantic Versioning](https://semver.org).
+Every image carries it. An ordinary build adds `-dev`, such as `0.1.0-dev`, because it is
+not the release. The [release workflow](../../tools/release/README.md) sets
+`-D AIR_RELEASE=ON`, which needs an unchanged tree at the tag of this version.
+
 ## Install
 
 [sprout](../../tools/sprout/README.md) guides through these steps for both images. The
@@ -104,10 +109,26 @@ require a [signature](../../docs/guides/signed-updates.md).
 
 The test service listens on TCP port 7777 of the tailnet address. A request is one
 byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
-answers with the count, `I` returns the state of the board and `N` the name of its image.
-Managers only: `M` returns the memory report, `U` receives an image, `W` a Wi-Fi network,
-`P` a list of managers and `C` the settings of [another service](#change-the-service). The
-service has one client at a time and disconnects one that is silent for 30 seconds.
+answers with the count, `I` returns the state of the board, `N` the name of its image and
+`V` its version. A version from before `V` closes the connection instead. Managers only: `M`
+returns the memory report, `U` receives an image, `W` a Wi-Fi network, `P` a list of
+managers and `C` the settings of [another service](#change-the-service). The service has
+one client at a time and disconnects one that is silent for 30 seconds.
+
+The answer to `V` starts with one byte, the number of bytes that follow: 32 bytes of text, a
+32-bit security version and 32 bits for the options of the build. Later versions may add
+fields at the end, which a client skips.
+
+| Option | Meaning |
+| --- | --- |
+| 1 | Has a [route to one LAN host](#route-to-one-lan-host) |
+| 2 | Is a subnet router of MicroLink |
+| 4 | Accepts [signed updates](../../docs/guides/signed-updates.md) only |
+| 8 | Reserved: can store a route. No image sets it |
+
+An image holds its own options after its security version. One that lacks an option of
+the running version takes it away. A client keeps bits that it does not know, and treats
+each as an option that it cannot name.
 
 ## Factory reset
 

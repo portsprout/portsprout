@@ -11,15 +11,48 @@
 #define AIR_SECURITY_VERSION 1
 #endif
 #define RELEASE_MAGIC 0x52505350 // "PSPR"
+#define OPTIONS_MAGIC 0x4f505350 // "PSPO"
+
+// What this build has and another one may lack. An update to such an image takes it away,
+// so both the board and the image say it. The meaning of a bit never changes. 8 is
+// reserved for an image that can store a route.
+#ifdef CONFIG_ML_HOST_ROUTER
+#define HOST_ROUTE (sizeof CONFIG_ML_HOST_ROUTE > 1 ? 1 : 0)
+#else
+#define HOST_ROUTE 0
+#endif
+#ifdef CONFIG_ML_SUBNET_ROUTER
+#define SUBNET_ROUTER 2
+#else
+#define SUBNET_ROUTER 0
+#endif
+#ifdef CONFIG_SECURE_SIGNED_ON_UPDATE
+#define SIGNED_UPDATES 4
+#else
+#define SIGNED_UPDATES 0
+#endif
 
 // ESP-IDF places it directly after the application descriptor. The image hash and
 // the signature cover it.
 typedef struct {
     uint32_t magic;
     uint32_t security_version;
+    uint32_t options_magic; // missing in earlier images
+    uint32_t options;
 } release_t;
 const __attribute__((used, retain, section(".rodata_custom_desc"))) release_t air_release = {
-    RELEASE_MAGIC, AIR_SECURITY_VERSION};
+    RELEASE_MAGIC, AIR_SECURITY_VERSION, OPTIONS_MAGIC, HOST_ROUTE | SUBNET_ROUTER | SIGNED_UPDATES};
+
+// How many bytes follow, the version as text, padded with zeros, the security version and
+// the options. New fields come last.
+void air_version(uint8_t out[41]) {
+    out[0] = 40;
+    memcpy(out + 1, esp_app_get_description()->version, 32);
+    for (int i = 0; i < 4; i++) {
+        out[33 + i] = air_release.security_version >> (24 - 8 * i);
+        out[37 + i] = air_release.options >> (24 - 8 * i);
+    }
+}
 
 static esp_ota_handle_t ota;
 static const esp_partition_t *slot;

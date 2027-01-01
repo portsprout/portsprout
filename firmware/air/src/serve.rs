@@ -31,8 +31,8 @@ pub trait Client {
     fn change(&mut self, settings: &[u8]) -> Option<[u8; 32]>;
     /// Stores one more Wi-Fi network.
     fn network(&mut self, credentials: &[u8]) -> bool;
-    /// Reads or replaces the record of the route, writes the answer and returns its
-    /// length.
+    /// Reads or replaces the record of the route, applies it, writes the answer and
+    /// returns its length.
     fn route(&mut self, request: &[u8], out: &mut [u8]) -> usize;
     fn ota_begin(&mut self, size: u32) -> bool;
     fn ota_write(&mut self, data: &[u8]) -> bool;
@@ -176,7 +176,13 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
                     return;
                 }
                 let n = client.route(request, out);
-                if client.send(&out[..n]) != n as isize {
+                let sent = client.send(&out[..n]) == n as isize;
+                // The record is stored, also if the client does not know it.
+                if route::restarts(&out[..n]) {
+                    client.restart();
+                    return;
+                }
+                if !sent {
                     return;
                 }
             }

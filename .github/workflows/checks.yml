@@ -146,13 +146,9 @@ jobs:
             -D CMAKE_C_FLAGS="-Wno-address -Wno-unused-value"
           cmake --build /tmp/microlink-test --parallel
           ctest --test-dir /tmp/microlink-test --timeout 300 --output-on-failure
-          printf '%s\n' CONFIG_ML_HOST_ROUTER=y 'CONFIG_ML_HOST_ROUTE="192.0.2.10/32"' \
-            'CONFIG_ML_HOST_ROUTE_PORTS="tcp:443, udp:53"' > /tmp/route.defaults
-          idf.py -C firmware/air -B /tmp/air-route -D SDKCONFIG=/tmp/air-route/sdkconfig \
-            -D IDF_TARGET=esp32c3 -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;/tmp/route.defaults" app
           # The router is in the image, but not forwarding or NAPT of lwIP. The debug
           # information also names functions that the compiler has inlined.
-          names=$(riscv32-esp-elf-strings -a /tmp/air-route/portsprout_air.elf)
+          names=$(riscv32-esp-elf-strings -a /tmp/air/tailscale/portsprout_air.elf)
           grep -q ml_router_from_tunnel <<< "$names"
           grep -q ip4_input_accept <<< "$names"
           if grep -E 'ip4_forward|ip_napt_' <<< "$names"; then exit 1; fi

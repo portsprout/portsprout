@@ -17,7 +17,7 @@ Never send credentials, keys or unredacted captures.
 | Tunnel data | ChaCha20-Poly1305 |
 | Control connection, relay, path discovery and node identity | Classical cryptography |
 | Access control | The packet filter of the tailnet. A filter that cannot be read denies new inbound traffic. |
-| Routes and exit node | Neither is advertised by default. A build option routes one LAN address, limited to listed ports. |
+| Routes and exit node | Neither is advertised by default. A manager can [store a route](firmware/air/README.md#route-to-one-lan-host) to one LAN address, limited to eight listed ports and to one Wi-Fi network. The tailnet has to approve it. |
 | Test service | Accepts connections from the tunnel only, one at a time |
 | Updates | Accepted from at most four managers, which are listed on the board. The image hash, the project and a security version are checked. A [build option](docs/guides/signed-updates.md) also requires a signature. |
 | Failed update | The previous version returns if no manager reaches the new one within ten minutes |
@@ -49,16 +49,20 @@ This image has not run on hardware.
 - A factory reset erases the settings area of the flash and checks that it reads as
   empty. It is not known to resist an examination of the chip in a laboratory. It does
   not change backups on a computer.
-- Whoever controls a manager can replace the firmware, add Wi-Fi networks and change the
-  list of managers. A manager is known by its tailnet address, which an administrator of
+- Whoever controls a manager can replace the firmware, add Wi-Fi networks, change the
+  route and change the list of managers. A manager is known by its tailnet address, which an administrator of
   the tailnet can give to another node.
 - Without that option a changed image can state any version. With it the signature is
   RSA-3072, which a large quantum computer could forge. The option has been tested in an
   emulator, not on hardware.
 - The refusal of updates from other peers and of connections from the local network
   is tested on a computer, not on hardware.
-- The option that routes one LAN address has had a short test on one board. The effect of
-  withdrawn access and connection attempts from the LAN were tested on a computer only.
+- The route to one LAN address has had a short test on one board, in an earlier version
+  that had the address built in. The stored route, the effect of withdrawn access and
+  connection attempts from the LAN were tested on a computer only.
+- The route recognizes its Wi-Fi network by the name and the hardware address of the
+  gateway. Both can be copied, so this prevents accidents and not attacks. On the network
+  itself, a device that takes over the address of the host receives its traffic.
 - The ML-KEM implementation and the changes to MicroLink are not audited.
 - wg-proto and wg-node, which implement WireGuard, are new and not audited.
 

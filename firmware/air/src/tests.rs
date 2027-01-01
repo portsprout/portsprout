@@ -5,7 +5,9 @@ use super::route::{self, Rule};
 use super::serve::{Client, serve};
 use super::{Request, parse_wifi, slip, usb_buffers};
 use core::ffi::CStr;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 fn decode<const N: usize>(bytes: &[u8]) -> Vec<Vec<u8>> {
     let mut d = slip::Decoder::<N>::new();
@@ -129,6 +131,8 @@ struct Script {
     slot: usize,
     write_fails: bool,
     bad_image: bool,
+    /// It is gone when the answer is sent.
+    gone: bool,
     output: Vec<u8>,
     image: Vec<u8>,
     settings: Vec<u8>,
@@ -146,7 +150,7 @@ impl Client for Script {
     }
     fn send(&mut self, buf: &[u8]) -> isize {
         self.output.extend(buf);
-        buf.len() as isize
+        if self.gone { -1 } else { buf.len() as isize }
     }
     fn address(&self) -> u32 {
         self.address
@@ -188,7 +192,8 @@ impl Client for Script {
     fn route(&mut self, request: &[u8], out: &mut [u8]) -> usize {
         self.log.push("route");
         self.settings = request.to_vec();
-        out[..3].fill(4);
+        // The third byte is the result. 1: the board restarts
+        out[..3].fill(if request == b"new!" { 1 } else { 4 });
         3
     }
     fn ota_begin(&mut self, size: u32) -> bool {
@@ -914,6 +919,16 @@ fn only_managers_ask_about_the_route() {
     const { assert!(route::MAX_LEN + route::MAX_ANSWER <= 1400) }; // BUF in device.rs
 }
 
+#[test]
+fn a_new_route_restarts_the_board_after_the_answer() {
+    for gone in [false, true] {
+        let client = Script { gone, ..reserved() };
+        let c = run(client, b"R\0\0\0\x04new!R\0\0\0\0");
+        assert_eq!((c.output, c.log), (vec![1; 3], vec!["route", "restart"]));
+        assert_eq!(c.input.len(), 5, "nothing else is read");
+    }
+}
+
 // The LAN of the board, from private addresses that no text has to name
 const LAN: u32 = 10 << 24 | 7 << 8;
 const HOST: u32 = LAN + 20;
@@ -971,6 +986,7 @@ fn web(generation: u32) -> Vec<u8> {
 struct Answer([u8; 4], Vec<u8>);
 
 const DONE: u8 = 0;
+const RESTARTS: u8 = 1;
 const REFUSED: u8 = 2;
 const CHANGED: u8 = 3;
 const UNCONFIRMED: u8 = 4;
@@ -981,15 +997,96 @@ const UNREADABLE: u8 = 2;
 const OTHER_NETWORK: u8 = 3;
 const NEEDS_CONFIRMATION: u8 = 4;
 const UNSUITABLE: u8 = 5;
-/// All that this version can check is right, but it cannot open a route.
-const CLOSED: u8 = 6;
+const NEEDS_RESTART: u8 = 7;
+const CONTROL_SILENT: u8 = 8;
+const NEEDS_APPROVAL: u8 = 9;
+const OPEN: u8 = 10;
 
+/// What MicroLink keeps, and does with a packet. `route::Router` says the same.
+#[derive(Clone)]
+struct Sim {
+    host: u32,
+    ports: Ports,
+    gateway: [u8; 6],
+    paused: bool,
+    alive: bool,
+    approved: bool,
+    log: Vec<&'static str>,
+}
+type Shared = Rc<RefCell<Sim>>;
+
+impl Sim {
+    /// After a start of the board with this storage
+    fn started(m: &impl Store) -> Shared {
+        Rc::new(RefCell::new(Sim {
+            host: route::host(m),
+            ports: vec![],
+            gateway: [0; 6],
+            paused: true,
+            alive: true,
+            approved: true,
+            log: vec![],
+        }))
+    }
+    /// The services that a peer reaches on the host while the board is on this network
+    fn passes(&self, board: &route::Board) -> Ports {
+        match &board.network {
+            Some(n) if self.host != 0 && !self.paused && n.router == self.gateway => {
+                self.ports.clone()
+            }
+            _ => vec![],
+        }
+    }
+}
+impl route::Router for Shared {
+    fn host(&self) -> u32 {
+        self.borrow().host
+    }
+    fn allow(&mut self, ports: &[route::Port], gateway: &[u8; 6]) {
+        let mut sim = self.borrow_mut();
+        assert!((1..=8).contains(&ports.len()) && *gateway != [0; 6]);
+        sim.ports = ports.iter().map(|p| (p.protocol, p.number)).collect();
+        sim.gateway = *gateway;
+        sim.paused = false;
+        sim.log.push("allow");
+    }
+    fn pause(&mut self) {
+        self.borrow_mut().paused = true;
+        self.borrow_mut().log.push("pause");
+    }
+    fn close(&mut self) {
+        self.borrow_mut().host = 0;
+        self.borrow_mut().log.push("close");
+    }
+    fn report(&self) -> route::Report {
+        route::Report {
+            approved: self.borrow().approved,
+            control_alive: self.borrow().alive,
+            control_age: 0x0102_0304,
+            host_age: 0x0506_0708,
+            connections: 0x090a,
+            counters: core::array::from_fn(|i| 1000 + i as u32),
+        }
+    }
+}
+
+/// Asks a board that has just started.
 fn ask(request: &[u8], board: &route::Board, m: &mut impl Store) -> Answer {
+    let mut router = Sim::started(m);
+    ask_running(request, board, m, &mut router)
+}
+fn ask_running(
+    request: &[u8],
+    board: &route::Board,
+    m: &mut impl Store,
+    router: &mut Shared,
+) -> Answer {
     let mut out = [0x5a; route::MAX_ANSWER];
-    let n = route::answer(request, board, m, &mut out);
+    let n = route::answer(request, board, m, router, &mut out);
+    assert_eq!(route::restarts(&out[..n]), out[2] == RESTARTS);
     // Lengths, and the network that the board is on
     let number = |at: usize| usize::from(out[at]) << 8 | usize::from(out[at + 1]);
-    assert_eq!((number(0), number(56)), (n - 2, n - 58));
+    assert_eq!((number(0), number(112)), (n - 2, n - 114));
     let (name, router) = match &board.network {
         Some(n) => (&n.name[..n.name_len], n.router),
         None => (&[][..], [0; 6]),
@@ -999,8 +1096,10 @@ fn ask(request: &[u8], board: &route::Board, m: &mut impl Store) -> Answer {
         (&out[7..39], &out[39..45]),
         (&padded(name, 32)[..], &router[..])
     );
-    assert_eq!((&out[45..53], &out[53..56]), (&[0xff; 8][..], &[0; 3][..]));
-    Answer(out[2..6].try_into().unwrap(), out[58..n].to_vec())
+    assert_eq!(out[45..56], [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 14]);
+    let counters: Vec<_> = (1000u32..1014).flat_map(u32::to_be_bytes).collect();
+    assert_eq!(out[56..112], counters);
+    Answer(out[2..6].try_into().unwrap(), out[114..n].to_vec())
 }
 fn with_route(record: &[u8]) -> Memory {
     let mut m = Memory::default().powered();
@@ -1009,20 +1108,25 @@ fn with_route(record: &[u8]) -> Memory {
 }
 
 #[test]
-fn a_route_is_stored_and_never_opened() {
+fn a_route_is_stored_and_opens_after_a_restart() {
     let board = place();
     let mut m = Memory::default().powered();
     let nothing = Answer([DONE, 0, EMPTY, 0], vec![0; 4]);
     assert_eq!(ask(b"", &board, &mut m), nothing);
     assert!(m.values.is_empty());
 
-    let stored = Answer([DONE, 0, CLOSED, 0], web(1));
-    assert_eq!(ask(&web(0), &board, &mut m), stored);
-    assert_eq!(ask(b"", &board, &mut m), stored);
+    let mut router = Sim::started(&m);
+    let stored = Answer([RESTARTS, 0, NEEDS_RESTART, 0], web(1));
+    assert_eq!(ask_running(&web(0), &board, &mut m, &mut router), stored);
+    let waits = Answer([DONE, 0, NEEDS_RESTART, 0], web(1));
+    assert_eq!(ask_running(b"", &board, &mut m, &mut router), waits);
+    assert_eq!(router.borrow().passes(&board), []);
+    let open = Answer([DONE, 0, OPEN, 0], web(1));
+    assert_eq!(ask(b"", &board, &mut m), open);
     assert_eq!(m.value("tailscale", "route"), web(1));
 
     // An answer that was lost: the same request does not fit any more
-    let changed = Answer([CHANGED, 0, CLOSED, 0], web(1));
+    let changed = Answer([CHANGED, 0, OPEN, 0], web(1));
     for old in [0, 2, u32::MAX] {
         assert_eq!(ask(&web(old), &board, &mut m), changed);
         assert_eq!(ask(&old.to_be_bytes(), &board, &mut m), changed);
@@ -1126,7 +1230,8 @@ fn each_rule_of_the_record_is_checked() {
     let r = record(0, HOST, &eight);
     assert_eq!(r.len(), route::MAX_LEN);
     let Answer(result, now) = ask(&r, &place(), &mut with_route(b""));
-    assert_eq!((result, &now[4..]), ([DONE, 0, CLOSED, 0], &r[4..]));
+    assert_eq!(result, [RESTARTS, 0, NEEDS_RESTART, 0]);
+    assert_eq!(now[4..], r[4..]);
 }
 
 fn off(mut record: Vec<u8>) -> Vec<u8> {
@@ -1164,7 +1269,9 @@ fn the_host_has_to_suit_the_network() {
     let mut intended = on(LAN_GATEWAY);
     intended[5] = 3;
     let mut m = Memory::default().powered();
-    assert_eq!(ask(&intended, &place(), &mut m).0, [DONE, 0, CLOSED, 0]);
+    let stored = [RESTARTS, 0, NEEDS_RESTART, 0];
+    assert_eq!(ask(&intended, &place(), &mut m).0, stored);
+    assert_eq!(ask(b"", &place(), &mut m).0, [DONE, 0, OPEN, 0]);
 }
 
 #[test]
@@ -1200,16 +1307,16 @@ fn a_route_belongs_to_one_network() {
     // range that has grown
     let mut m = with_route(&on);
     let mut state = |board: route::Board| ask(b"", &board, &mut m).0[2..].to_vec();
-    assert_eq!(state(place()), [CLOSED, 0]);
+    assert_eq!(state(place()), [OPEN, 0]);
     assert_eq!(
         state(joined("example", OTHER_ROUTER, LAN_ADDRESS)),
         [NEEDS_CONFIRMATION, 0]
     );
-    assert_eq!(state(place()), [CLOSED, 0]);
-    assert_eq!(state(joined("example", ROUTER, LAN + 9)), [CLOSED, 0]);
+    assert_eq!(state(place()), [OPEN, 0]);
+    assert_eq!(state(joined("example", ROUTER, LAN + 9)), [OPEN, 0]);
     let mut wide = joined("example", ROUTER, LAN + 0x105);
     wide.network.as_mut().unwrap().mask = !0xffff;
-    assert_eq!(state(wide), [CLOSED, 0]);
+    assert_eq!(state(wide), [OPEN, 0]);
     // The address of the host is the board's now, or the range is another one.
     let own = [UNSUITABLE, Rule::Own as u8];
     assert_eq!(state(joined("example", ROUTER, HOST)), own);
@@ -1221,7 +1328,7 @@ fn a_route_belongs_to_one_network() {
     let mut again = on.clone();
     again[43..49].copy_from_slice(&OTHER_ROUTER);
     let Answer(result, now) = ask(&again, &board, &mut m);
-    assert_eq!((result, &now[4..]), ([DONE, 0, CLOSED, 0], &again[4..]));
+    assert_eq!((result, &now[4..]), ([DONE, 0, OPEN, 0], &again[4..]));
     assert_eq!(ask(b"", &place(), &mut m).0[2], NEEDS_CONFIRMATION);
 }
 
@@ -1247,7 +1354,7 @@ fn an_image_without_routes_says_so() {
     let mut out = [0x5a; route::MAX_ANSWER];
     for (request, outcome) in [(&b""[..], DONE), (&web(0), 6), (&[0; 4], 6), (b"x", 6)] {
         assert_eq!(route::unsupported(request, &mut out), 62);
-        assert_eq!(out[..6], [0, 60, outcome, 0, CLOSED, 0]);
+        assert_eq!(out[..6], [0, 60, outcome, 0, 6, 0]);
         assert_eq!((&out[6..45], &out[45..53]), (&[0; 39][..], &[0xff; 8][..]));
         assert_eq!(out[53..62], [0, 0, 0, 0, 4, 0, 0, 0, 0]);
     }
@@ -1259,12 +1366,9 @@ fn an_unconfirmed_image_reads_the_route_and_does_not_write_it() {
     board.confirmed = false;
     let mut m = with_route(&web(7));
     let before = m.clone();
-    assert_eq!(
-        ask(b"", &board, &mut m),
-        Answer([DONE, 0, CLOSED, 0], web(7))
-    );
+    assert_eq!(ask(b"", &board, &mut m), Answer([DONE, 0, OPEN, 0], web(7)));
     for request in [web(7), vec![0, 0, 0, 7], b"damaged".to_vec()] {
-        let refused = Answer([UNCONFIRMED, 0, CLOSED, 0], web(7));
+        let refused = Answer([UNCONFIRMED, 0, OPEN, 0], web(7));
         assert_eq!(ask(&request, &board, &mut m), refused);
     }
     assert_eq!(m.contents(), before.contents());
@@ -1276,7 +1380,8 @@ fn a_failed_write_is_reported() {
     m.power = 0;
     let mut other = web(7);
     other[53] = 80;
-    let failed = Answer([NOT_STORED, 0, CLOSED, 0], web(7));
+    // The request replaces a port, and the old one stays closed.
+    let failed = Answer([NOT_STORED, 0, NEEDS_RESTART, 0], web(7));
     assert_eq!(ask(&other, &place(), &mut m), failed);
 
     // A write that only seems to work
@@ -1308,8 +1413,370 @@ fn a_failed_write_is_reported() {
 
     let mut m = with_route(&web(7));
     m.power = 0;
-    let still = Answer([NOT_STORED, 0, CLOSED, 0], web(7));
+    let still = Answer([NOT_STORED, 0, NEEDS_RESTART, 0], web(7));
     assert_eq!(ask(&off(web(7)), &place(), &mut m), still);
+}
+
+/// Protocols and ports
+type Ports = Vec<(u8, u16)>;
+
+/// Notes what peers reach while a record is written.
+struct Watched {
+    memory: Memory,
+    router: Shared,
+    during: Option<Ports>,
+}
+impl Store for Watched {
+    fn get(&self, area: &CStr, name: &CStr, buf: &mut [u8]) -> Option<usize> {
+        self.memory.get(area, name, buf)
+    }
+    fn put(&mut self, area: &CStr, name: &CStr, value: &[u8]) -> bool {
+        self.during = Some(self.router.borrow().passes(&place()));
+        self.memory.put(area, name, value)
+    }
+    fn erase(&mut self, _: &CStr) -> bool {
+        unreachable!()
+    }
+    fn reserve(&mut self, _: u32) -> bool {
+        unreachable!()
+    }
+    fn random(&mut self, _: &mut [u8]) {
+        unreachable!()
+    }
+}
+
+const WEB: (u8, u16) = (6, 443);
+const DNS: (u8, u16) = (17, 53);
+const SSH: (u8, u16) = (6, 22);
+
+/// The answer of a board that has this record open, and what peers reach during the write
+/// and after it
+fn replaced(old: &[u8], new: &[u8], works: bool) -> ([u8; 4], Ports, Ports) {
+    let mut memory = with_route(old);
+    let mut router = Sim::started(&memory);
+    ask_running(b"", &place(), &mut memory, &mut router);
+    memory.power = if works { 1 } else { 0 };
+    let mut m = Watched {
+        memory,
+        router: router.clone(),
+        during: None,
+    };
+    let Answer(result, _) = ask_running(new, &place(), &mut m, &mut router);
+    let after = router.borrow().passes(&place());
+    (result, m.during.expect("a write"), after)
+}
+
+#[test]
+fn what_a_record_takes_away_ends_before_the_write() {
+    let with = |ports: &[(u8, u16)]| {
+        let services: Vec<_> = ports.iter().map(|p| service(p.0, p.1, "x")).collect();
+        record(3, HOST, &services)
+    };
+    let both = with(&[WEB, DNS]);
+    let open = [DONE, 0, OPEN, 0];
+    let failed = [NOT_STORED, 0, OPEN, 0];
+    let waits = [NOT_STORED, 0, NEEDS_RESTART, 0];
+    let was = vec![WEB, DNS];
+
+    // More, or only other names: the others are not interrupted
+    let more = with(&[SSH, DNS, WEB]);
+    let all = vec![SSH, DNS, WEB];
+    assert_eq!(replaced(&both, &more, true), (open, was.clone(), all));
+    assert_eq!(
+        replaced(&both, &more, false),
+        (failed, was.clone(), was.clone())
+    );
+    let mut renamed = both.clone();
+    renamed[54] = b'y';
+    assert_eq!(
+        replaced(&both, &renamed, true),
+        (open, was.clone(), was.clone())
+    );
+
+    // One less, or one that is off now
+    let mut dns_off = both.clone();
+    dns_off[71] = 0;
+    for less in [with(&[WEB]), dns_off] {
+        assert_eq!(replaced(&both, &less, true), (open, vec![], vec![WEB]));
+        // The record still has the port. It is closed as asked until a restart.
+        assert_eq!(replaced(&both, &less, false), (waits, vec![], vec![]));
+    }
+    // One for another
+    let other = with(&[WEB, SSH]);
+    assert_eq!(
+        replaced(&both, &other, true),
+        (open, vec![], vec![WEB, SSH])
+    );
+    assert_eq!(replaced(&both, &other, false), (waits, vec![], vec![]));
+
+    // Off, or empty
+    for (none, state) in [(off(both.clone()), OFF), (vec![0, 0, 0, 3], EMPTY)] {
+        let closed = [DONE, 0, state, 0];
+        assert_eq!(replaced(&both, &none, true), (closed, vec![], vec![]));
+        assert_eq!(replaced(&both, &none, false), (waits, vec![], vec![]));
+    }
+    // Another host
+    let mut moved = both.clone();
+    moved[9] += 1;
+    let restarts = [RESTARTS, 0, NEEDS_RESTART, 0];
+    assert_eq!(replaced(&both, &moved, true), (restarts, vec![], vec![]));
+    assert_eq!(replaced(&both, &moved, false), (waits, vec![], vec![]));
+}
+
+#[test]
+fn a_route_that_was_off_opens_after_a_restart() {
+    let mut m = with_route(&web(1));
+    let mut router = Sim::started(&m);
+    let board = place();
+    assert_eq!(
+        ask_running(&off(web(1)), &board, &mut m, &mut router).0,
+        [DONE, 0, OFF, 0]
+    );
+    // The host is the same, but it is not announced any more.
+    assert_eq!(
+        ask_running(&web(2), &board, &mut m, &mut router).0,
+        [RESTARTS, 0, NEEDS_RESTART, 0]
+    );
+    route::network_changed(board.network.as_ref(), &m, &mut router);
+    assert_eq!(router.borrow().passes(&board), []);
+    assert_eq!(ask(b"", &board, &mut m).0, [DONE, 0, OPEN, 0]);
+}
+
+#[test]
+fn a_refused_request_does_not_touch_an_open_route() {
+    let mut m = with_route(&web(1));
+    let mut router = Sim::started(&m);
+    let mut board = place();
+    ask_running(b"", &board, &mut m, &mut router);
+    router.borrow_mut().log.clear();
+    let mut bad = off(web(1));
+    bad[4] = 2;
+    for request in [bad, off(web(2)), vec![0; 4]] {
+        assert_eq!(
+            ask_running(&request, &board, &mut m, &mut router).0[2],
+            OPEN
+        );
+    }
+    board.confirmed = false;
+    assert_eq!(
+        ask_running(&off(web(1)), &board, &mut m, &mut router).0,
+        [UNCONFIRMED, 0, OPEN, 0]
+    );
+    assert_eq!(router.borrow().log, ["allow"; 4]);
+}
+
+#[test]
+fn a_board_starts_closed() {
+    let mut damaged = web(1);
+    damaged[49] = 3;
+    let mut other = web(1);
+    other[4] = 2;
+    for closed in [
+        vec![],
+        vec![0; 3],
+        vec![0; 4],
+        off(web(1)),
+        web(1)[..60].to_vec(),
+        damaged,
+        other,
+    ] {
+        let m = with_route(&closed);
+        let mut router = Sim::started(&m);
+        assert_eq!(router.borrow().host, 0);
+        route::network_changed(place().network.as_ref(), &m, &mut router);
+        assert_eq!(router.borrow().passes(&place()), []);
+    }
+    let mut m = with_route(&web(1));
+    assert_eq!(route::host(&m), HOST);
+    assert_eq!(Sim::started(&m).borrow().passes(&place()), []);
+    m.unreadable = true;
+    assert_eq!(route::host(&m), 0);
+}
+
+#[test]
+fn the_route_follows_the_network() {
+    let m = with_route(&web(1));
+    let mut router = Sim::started(&m);
+    let mut join = |board: &route::Board| {
+        route::network_changed(board.network.as_ref(), &m, &mut router);
+        router.borrow().passes(board)
+    };
+    let nowhere = route::Board {
+        confirmed: true,
+        network: None,
+    };
+    let services = [WEB, DNS];
+    assert_eq!(join(&place()), services);
+    for other in [
+        nowhere,
+        joined("other", ROUTER, LAN_ADDRESS),
+        joined("example", OTHER_ROUTER, LAN_ADDRESS),
+        joined("example", ROUTER, HOST),
+        joined("example", ROUTER, LAN + 0x105),
+    ] {
+        assert_eq!(join(&other), []);
+        // Back, without a question, also with another address
+        assert_eq!(join(&joined("example", ROUTER, LAN + 9)), services);
+    }
+
+    // The gateway often answers after the board has its address. The router notices it.
+    let unknown = joined("example", [0; 6], LAN_ADDRESS);
+    assert_eq!(join(&unknown), []);
+    assert_eq!(router.borrow().passes(&place()), services);
+    let other = joined("example", OTHER_ROUTER, LAN_ADDRESS);
+    assert_eq!(router.borrow().passes(&other), []);
+    // It must not wait where the address is not possible.
+    let own = |router| joined("example", router, HOST);
+    route::network_changed(own([0; 6]).network.as_ref(), &m, &mut router);
+    assert_eq!(router.borrow().passes(&own(ROUTER)), []);
+
+    // Never confirmed
+    let mut never = web(1);
+    never[43..49].fill(0);
+    let m = with_route(&never);
+    let mut router = Sim::started(&m);
+    for board in [&unknown, &place()] {
+        route::network_changed(board.network.as_ref(), &m, &mut router);
+        assert_eq!(router.borrow().passes(board), []);
+    }
+}
+
+/// One failed read, for example without memory, does not cost the route.
+#[test]
+fn a_record_that_cannot_be_read_for_a_moment() {
+    let mut m = with_route(&web(1));
+    let mut router = Sim::started(&m);
+    let board = place();
+    let check = |m: &Memory| {
+        let read = route::network_changed(board.network.as_ref(), m, &mut router.clone());
+        (read, router.borrow().passes(&board))
+    };
+    let open = (true, vec![WEB, DNS]);
+    assert_eq!(check(&m), open);
+    m.unreadable = true;
+    assert_eq!(check(&m), (false, vec![]));
+    m.unreadable = false;
+    assert_eq!(check(&m), open);
+
+    // The same when a manager asks. A change is refused, because it cannot be compared.
+    m.unreadable = true;
+    for request in [&b""[..], &off(web(1))] {
+        let outcome = if request.is_empty() { DONE } else { CHANGED };
+        let answer = ask_running(request, &board, &mut m, &mut router);
+        assert_eq!(
+            answer,
+            Answer([outcome, 0, UNREADABLE, Rule::Length as u8], vec![0; 4])
+        );
+        assert_eq!(router.borrow().passes(&board), []);
+    }
+    m.unreadable = false;
+    assert_eq!(ask_running(b"", &board, &mut m, &mut router).0[2], OPEN);
+}
+
+#[test]
+fn the_state_says_what_the_vpn_still_needs() {
+    let mut m = with_route(&web(1));
+    let mut router = Sim::started(&m);
+    let elsewhere = joined("other", ROUTER, LAN_ADDRESS);
+    for (alive, approved, state) in [
+        (false, false, CONTROL_SILENT),
+        (false, true, CONTROL_SILENT),
+        (true, false, NEEDS_APPROVAL),
+        (true, true, OPEN),
+    ] {
+        router.borrow_mut().alive = alive;
+        router.borrow_mut().approved = approved;
+        let mut state_at = |board: &route::Board| ask_running(b"", board, &mut m, &mut router).0[2];
+        assert_eq!(state_at(&place()), state);
+        assert_eq!(state_at(&elsewhere), OTHER_NETWORK);
+    }
+}
+
+#[test]
+fn no_order_of_requests_opens_more_than_the_record() {
+    // Every record after every other one, on every network, with writes that work or fail
+    let mut moved = record(0, HOST + 1, &[service(6, 443, "")]);
+    let new_router = record(0, HOST, &[service(6, 22, "")]);
+    let mut requests = vec![vec![0; 4], web(0), off(web(0)), new_router.clone()];
+    let mut other = new_router;
+    other[43..49].copy_from_slice(&OTHER_ROUTER);
+    requests.push(other);
+    moved[5] = 3;
+    requests.push(moved);
+    let boards = [
+        place(),
+        joined("example", OTHER_ROUTER, LAN_ADDRESS),
+        joined("other", ROUTER, LAN_ADDRESS),
+        joined("example", [0; 6], LAN_ADDRESS),
+        joined("example", ROUTER, HOST),
+    ];
+    let mut seed = 1u32;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 16) as usize % n
+    };
+    let mut m = Memory::default();
+    let mut router = Sim::started(&m);
+    let mut seen = [0; 11];
+    for _ in 0..50_000 {
+        let board = &boards[random(boards.len())];
+        route::network_changed(board.network.as_ref(), &m, &mut router);
+        let mut stored = [0; 256];
+        let len = m.get(c"tailscale", c"route", &mut stored).unwrap();
+        let mut request = requests[random(requests.len())].clone();
+        request[..4].copy_from_slice(&stored[..4]);
+        m.power = random(4).min(1);
+        let Answer([outcome, _, state, _], now) = ask_running(&request, board, &mut m, &mut router);
+        seen[usize::from(state)] += 1;
+
+        let passes = router.borrow().passes(board);
+        let asked = request.get(50..).unwrap_or_default().chunks(20);
+        let wanted: Vec<_> = asked
+            .filter(|s| request[5] & 1 != 0 && s[1] == 1)
+            .map(|s| (s[0], u16::from_be_bytes([s[2], s[3]])))
+            .collect();
+        assert_eq!(state == OPEN, !passes.is_empty());
+        if !passes.is_empty() {
+            let named = board.network.as_ref().unwrap();
+            assert_eq!(named.router[..], now[43..49]);
+            assert_eq!(router.borrow().host.to_be_bytes(), now[6..10]);
+            for (protocol, port) in &passes {
+                let [high, low] = port.to_be_bytes();
+                let entry = [*protocol, 1, high, low];
+                assert!(now[50..].chunks(20).any(|s| s[..4] == entry));
+            }
+        }
+        match outcome {
+            DONE if len > 4 || request.len() > 4 => {
+                assert_eq!(now[4..], request[4..]);
+                assert!(passes.iter().all(|p| wanted.contains(p)));
+            }
+            // What was to be taken away is not left open. Additions change nothing.
+            NOT_STORED if !passes.is_empty() => {
+                assert!(passes.iter().all(|p| wanted.contains(p)));
+                assert_eq!(request[6..49], now[6..49]);
+            }
+            RESTARTS => {
+                assert!(passes.is_empty());
+                router = Sim::started(&m);
+            }
+            _ => {}
+        }
+        if random(8) == 0 {
+            router = Sim::started(&m); // a loss of power
+        }
+    }
+    for state in [
+        EMPTY,
+        OFF,
+        OTHER_NETWORK,
+        NEEDS_CONFIRMATION,
+        UNSUITABLE,
+        NEEDS_RESTART,
+        OPEN,
+    ] {
+        assert!(seen[usize::from(state)] > 500, "{seen:?}");
+    }
 }
 
 /// Checks a record of any origin, without the rules of route.rs.
@@ -1339,7 +1806,7 @@ fn survives(bytes: &[u8]) -> bool {
     let mut m = with_route(bytes);
     let Answer([outcome, _, state, rule], now) = ask(b"", &place(), &mut m);
     assert_eq!(outcome, DONE);
-    assert!(state <= CLOSED);
+    assert!(state <= OPEN && state != 6);
     if bytes.len() < 4 || state == UNREADABLE {
         assert!(!valid(bytes));
         assert!(now.len() == 4 && (bytes.is_empty() || rule != 0));
@@ -1350,15 +1817,14 @@ fn survives(bytes: &[u8]) -> bool {
     // As a request it is stored under the same condition.
     let mut m = with_route(bytes.get(..4).unwrap_or_default());
     let [outcome, _, stored, _] = ask(bytes, &place(), &mut m).0;
-    assert!(matches!(outcome, DONE | REFUSED));
-    if outcome == DONE && bytes.len() > 4 {
-        assert!(valid(bytes) && stored == state);
-        assert!(
-            matches!(state, OFF | CLOSED),
-            "on is only stored where it fits"
-        );
+    assert!(matches!(outcome, DONE | RESTARTS | REFUSED));
+    if outcome != REFUSED && bytes.len() > 4 {
+        // On is only stored where it fits.
+        let now = [outcome, stored, state];
+        assert!(valid(bytes));
+        assert!(now == [DONE, OFF, OFF] || now == [RESTARTS, NEEDS_RESTART, OPEN]);
     }
-    state == CLOSED
+    state == OPEN
 }
 
 #[test]
@@ -1391,7 +1857,7 @@ fn damaged_and_random_records_are_checked() {
         seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         seed >> 16
     };
-    let mut closed = 0;
+    let mut open = 0;
     for _ in 0..100_000 {
         let bytes: Vec<u8> = (0..random() % 230).map(|_| random() as u8).collect();
         survives(&bytes);
@@ -1405,9 +1871,9 @@ fn damaged_and_random_records_are_checked() {
                 r[random() as usize % r.len()]
             };
         }
-        closed += u32::from(survives(&r));
+        open += u32::from(survives(&r));
     }
-    assert!((20_000..80_000).contains(&closed), "{closed}");
+    assert!((20_000..80_000).contains(&open), "{open}");
 }
 
 #[test]

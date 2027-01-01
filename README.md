@@ -6,8 +6,9 @@ Portsprout is an independent open-source project that investigates how small and
 inexpensive a self-hosted VPN gateway can be. It gives access to selected devices
 that cannot run a VPN client themselves.
 
-**Status:** experimental. There is no release. A build option of the Tailscale image
-gives access to listed ports of one LAN host. It has had one short test on hardware.
+**Status:** experimental. There is no release. The Tailscale image can give access to
+listed ports of one LAN host, but no tool here can set that up yet. An earlier version of
+the route has had one short test on hardware.
 
 ## Components
 

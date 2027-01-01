@@ -119,6 +119,7 @@ fn join(credentials: &[u8], stored: bool) -> Phase {
 /// Called after a connection to Wi-Fi has ended or was not possible.
 #[unsafe(no_mangle)]
 extern "C" fn air_wifi_failed(worked: bool) {
+    service::network_left();
     let networks = unsafe { &mut *core::ptr::addr_of_mut!(NETWORKS) };
     if networks.failed(worked)
         && let Some((s, p)) = networks.current()
@@ -221,9 +222,12 @@ extern "C" fn air_main() -> ! {
                         join(body, save)
                     };
                 }
+                // After a failure the board does not restart, which tells that it has not
+                // erased everything.
                 kind::FORGET => {
-                    service::forget();
-                    unsafe { air_forget() }
+                    if service::forget() {
+                        unsafe { air_forget() }
+                    }
                 }
                 kind::USB_UPLINK if phase == Phase::Unprovisioned => {
                     // The radio also runs without a network: it feeds the
@@ -252,6 +256,10 @@ extern "C" fn air_main() -> ! {
             } else {
                 Phase::Failed
             };
+        }
+
+        if phase == Phase::Online {
+            service::check_network();
         }
 
         // About once a second when idle, and at once when the state changes.

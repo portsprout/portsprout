@@ -357,6 +357,7 @@ pre {
   line-height: 24px; overflow-x: auto;
 }
 .list { display: grid; gap: 10px; padding-left: 20px; list-style: disc }
+.counted { list-style: decimal }
 .phases { display: grid; gap: 14px }
 .phase { display: flex; gap: 12px }
 .phase > .icon { margin-top: 2px }

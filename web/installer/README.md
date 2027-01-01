@@ -181,8 +181,8 @@ of the browser that lists the ports, its window for saving a file, and other bro
 | `page/pages.js` | The words for each state |
 | `vendor/esptool-js/` | The [flashing library](vendor/esptool-js/README.md) of Espressif |
 
-Layout, style and drawing are `view.js`, `way.js`, `style.css` and a part of `index.html` in
-`tools/sprout/web`. `build.py` copies them, so that a change there also changes this page.
+Layout, style, logo and drawing are `view.js`, `way.js`, `style.css` and parts of `index.html`
+in `tools/sprout/web`. `build.py` copies them, so that a change there also changes this page.
 
 The code is under the [MIT license](../../LICENSE), esptool-js under Apache-2.0, and the
 crates in the rules under MIT or Apache-2.0. The [fonts](../../design/README.md#fonts) are

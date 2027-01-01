@@ -173,7 +173,8 @@ class Page:
 
     @property
     def title(self):
-        return self.run("document.querySelector('h1')?.textContent")
+        # The page keeps some words together with a mark that nobody sees.
+        return self.run(r"document.querySelector('h1')?.textContent.replaceAll('\u2060', '')")
 
     @property
     def text(self):

@@ -3,32 +3,40 @@ import { Flow } from './flow.js';
 import { list, load } from './images.js';
 import { broken, pageFor, unsupported } from './pages.js';
 import { Rules } from './rules.js';
-import { corner, el, morph, render, revealErrors } from './view.js';
+import { corner, el, morph, picture, render, revealErrors } from './view.js';
 import { show } from './way.js';
 
 const container = document.querySelector('main');
 let flow = null;
 let instead = null;
 let shown = null;
-let message = '';
+/** Whether a text was copied, and what did not work */
+let copied = false;
+let problem = '';
 
 function draw() {
-  const page = instead ?? pageFor(flow);
-  if (page.key !== shown) message = '';
-  const body = [...(page.body ?? [])];
-  if (message) body.push({ kind: 'status', text: message });
-  const made = render({ ...page, body }, press, false);
+  const page = { layout: 'task', bare: true, ...(instead ?? pageFor(flow)) };
+  if (page.key !== shown) {
+    copied = false;
+    problem = '';
+  }
+  const how = { press, problem, said: copied && 'Copied.' };
+  const made = render(page, how);
+  const old = document.getElementById('page');
+  document.body.className = 'is-task';
+  document.getElementById('picture').hidden = false;
   if (page.key === shown) {
-    morph(container.firstElementChild, made);
+    morph(old, made);
   } else {
-    container.replaceChildren(made);
+    old.replaceWith(made);
     if (shown !== null) scrollTo(0, 0);
     // Screen readers read the new page. The first one starts at the top.
     if (shown !== null) container.querySelector('h1').focus({ preventScroll: true });
     shown = page.key;
   }
-  morph(document.getElementById('corner'), corner(page, press, false));
-  document.title = `${page.title.replace(/\.$/, '')} – Portsprout`;
+  morph(document.getElementById('stops'), picture(page, how));
+  morph(document.getElementById('corner'), corner(page, how));
+  document.title = `${page.title.replace(/[.?]$/, '')} – Portsprout`;
   show(page.way);
 }
 
@@ -42,11 +50,13 @@ function chooseFile() {
 }
 
 async function copy(words) {
+  problem = '';
   try {
     await navigator.clipboard.writeText(words);
-    message = 'Copied.';
+    copied = true;
   } catch {
-    message = 'The browser did not copy it. Select the text instead.';
+    copied = false;
+    problem = 'The browser did not copy it. Select the text instead.';
   }
   draw();
 }

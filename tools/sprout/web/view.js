@@ -188,7 +188,7 @@ const KINDS = {
   warning: (i) => el('p.message', null, i.text),
   problem: (i) => el('p.problem', { role: 'alert' }, icon('warn'), el('span', null, i.text)),
   status: (i) => el('p', { role: 'status' }, i.waiting ? sign('wait', i.text) : i.text),
-  steps: (i) => el('ol.list', null, i.list.map((t) => el('li', null, t))),
+  steps: (i) => el(named('ol', 'list', i.counted && 'counted'), null, i.list.map((t) => el('li', null, t))),
   code: (i) => el('pre', { tabindex: 0 }, i.text),
   meter: (i) => el('progress', { max: i.total, value: i.done, 'aria-label': i.label }),
   phases: (i) => phases(i.list),
@@ -382,7 +382,7 @@ const PAGES = [['Boards', '/'], ['Versions', '/versions']];
 export function corner(page, how) {
   if (page.bare) return el('div', { id: 'corner' });
   if (page.close) {
-    const inside = [icon('bad'), el('span', null, 'Close')];
+    const inside = [icon('bad'), el('span', null, page.close.word ?? 'Close')];
     const { go } = page.close;
     return el('div', { id: 'corner' }, go
       ? el('a', { href: `#${go}` }, inside)

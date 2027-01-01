@@ -120,7 +120,7 @@ fn drawn(port: &mut TTYPort) {
 
 #[test]
 fn it_ends_when_the_terminal_is_gone() {
-    for arguments in [&GUIDE[..], &["devices"]] {
+    for arguments in [&GUIDE[..], &["devices", "--offline"]] {
         let (child, mut port) = start(arguments);
         drawn(&mut port);
         drop(port);
@@ -135,7 +135,7 @@ fn it_ends_when_the_terminal_is_gone() {
 
 #[test]
 fn many_keys_at_once_are_all_read_without_a_wait() {
-    let (child, mut port) = start(&["devices"]);
+    let (child, mut port) = start(&["devices", "--offline"]);
     drawn(&mut port);
     let mut keys = b"\x1b[B".repeat(200);
     keys.push(3); // Ctrl-C

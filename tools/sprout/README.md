@@ -15,14 +15,15 @@ are in [airctl](../airctl) only.
 
 ## Use
 
-Build [the firmware](../../firmware/air/README.md#build) first. Then, from this
-directory:
+The guide installs images that were built on this computer. Build
+[the firmware](../../firmware/air/README.md#build) first. Then, from this directory:
 
 ```sh
 cargo run --release
 ```
 
-It runs on macOS and Linux. On Linux the user needs access to the serial port, often
+It runs on macOS and Linux. The build needs a C compiler for the TLS library, unless it is
+[without network access](#without-network-access). On Linux the user needs access to the serial port, often
 through the group `dialout` or `uucp`.
 
 | Option | Effect |
@@ -31,6 +32,7 @@ through the group `dialout` or `uucp`.
 | `--no-reset` | For a port without reset lines, such as an emulator in download mode |
 | `--private` | Starts with names, addresses and links hidden |
 | `--light`, `--dark` | The background of the terminal. By default `sprout` asks the terminal |
+| `--offline` | Sends no request to GitHub, with any command. See [Published versions](#published-versions) |
 
 Without `--port` it looks for the USB serial port that is built into the chip. The
 firmware list offers the newest image of each service in the `firmware/*/build*`
@@ -62,16 +64,93 @@ over USB ends online, when a command of the next section reaches it, or with `+`
 screen asks every board again each 30 seconds.
 
 `u` updates the selected board, and `a` all boards with an update, one after the other.
-The first failure ends the series. An update is ready if the newest image that was built
-on this computer differs from the one on the board. The board does not report the age of
-its image, so `sprout` cannot tell whether another computer has installed a newer one.
+The first failure ends the series. `v` shows the published versions with their dates and
+the local build, and what each of them is to the version on the selected board.
 
 If the output is not a terminal, `sprout devices` prints one line per board: name,
-address, service, build, and `answers` or `silent`, with tabs between them.
+address, service, build, `answers` or `silent`, version and newest published version, with
+tabs between them.
 
 The list is in `$XDG_CONFIG_HOME/portsprout/devices` or `~/.config/portsprout/devices`,
 readable only by its user. It holds names, tunnel addresses and names of networks, but no
 passphrase and no key. Every computer has its own list.
+
+## What counts as an update
+
+A build identifier tells two images apart, but not which one is newer. `sprout` compares
+[semantic versions](https://semver.org), which boards and images carry since version 0.1.0:
+
+| The image is | When | Offered as an update |
+| --- | --- | --- |
+| Newer | Its version is higher | Yes, unless it is a pre-release or a build from a working tree, such as `0.2.0-dev` |
+| Another build | It has the same version | No |
+| Of unknown age | The board or the image has no version | No |
+| Older | Its version is lower | No, and it has to be confirmed as older |
+| Withdrawn | Its security version is lower | Never. The board refuses it too |
+| For another service | Its project name differs | Never over the network |
+
+Everything but the last two can be installed deliberately: on the page of versions, with
+`v`, or with `sprout update BOARD VERSION`. The local build is the image that was built last
+on this computer. It is in the same list and is never offered as an update if its version
+ends with `-dev`. An image that carries the number of a release, but is not among the
+published ones, is shown as an update only in the list. The update of all boards and
+`sprout update BOARD` leave it out. Without a network, write `local` or a path after the
+board.
+
+An older version lacks later corrections, also of security problems, and may not know every
+setting of the board.
+
+A board can also lose or gain an option that was built into an image, such as the
+[route to a LAN host](../../docs/guides/air-lan-host.md). `sprout` installs the image only
+after a confirmation, and leaves the board out when all are updated, if
+
+- the image lacks an option of the board,
+- the board does not report its options, as before version 0.1.0,
+- one of the two has an option that this `sprout` does not know, or
+- the image has a route built in. The option does not say to which host, so two images with
+  the same option can open different ones.
+
+The question before an update of all boards names those that are left out, with the reason.
+
+An update keeps the Wi-Fi networks, the managers and the identity of the board, which are
+stored apart from the program.
+
+## Published versions
+
+`sprout` reads the [releases](../release/README.md) of this repository on GitHub. It offers
+the newest stable one, lists pre-releases as such, and loads an image when it is installed.
+
+GitHub sees the internet address of the computer, the time and the name `sprout`. The
+request contains no token, no version of `sprout` and nothing about the computer or its
+boards. `sprout` asks only
+
+- while the list of boards is open and for `sprout devices`, at most once an hour, and not
+  sooner than ten minutes after a failure,
+- if a person wants it, with "Check again", `versions` or `update` without `local` or a
+  path, at most once a minute.
+
+With `--offline` it uses what is on the computer. Without a connection the list of boards
+works as before, with the versions that are known already.
+
+It accepts HTTPS and hosts of GitHub only, also after a redirect. An image is installed if
+its size and SHA-256 are those of `release.json`, and if service, version, security version
+and build inside the image are the same. This finds damage and mistakes. The releases are not
+signed, so it does not protect against somebody who can publish in this repository.
+
+The files are in `$XDG_CACHE_HOME/portsprout` or `~/.cache/portsprout`, readable only by the
+user, and are checked again when they are used. The folder can be deleted at any time.
+
+### Without network access
+
+```sh
+cargo build --release --no-default-features
+```
+
+This `sprout` has no TLS library and cannot ask GitHub. It uses versions that another one has
+left in the folder above, builds in the `firmware` directories and files, and does everything
+else as before. `sprout --version` says which kind it is.
+
+Measured with Rust 1.101 for macOS on arm64: 4.4 MB with network access, 2.8 MB without.
 
 ## The page in the browser
 
@@ -84,7 +163,9 @@ computer. It runs until Control-C is pressed. `--no-browser` only prints the fil
 leads to the page, and `--port` and `--no-reset` work as in the terminal.
 
 "Advanced" on the page of a board shows its details, adds a Wi-Fi network, shows and
-replaces the list of computers that may manage it, and installs an image from a file.
+replaces the list of computers that may manage it, and takes an image from a file. The
+page then says what the image is to the version on the board, and asks before it installs it.
+"Versions" shows what is published, and on the page of a board what can be installed on it.
 
 The page looks for a board on USB after "Connect device" is pressed, since the program on
 a board pauses while it is looked at. The installation goes on if the page is closed or
@@ -113,7 +194,8 @@ The page can replace firmware, so it is closed to everyone else:
 - The server never returns a passphrase or a preshared key, and the page does not store
   what is typed.
 - The page is part of the program. It loads nothing from another host, and its policy
-  forbids inline scripts and styles.
+  forbids inline scripts and styles. The program itself asks GitHub, not the browser. Links
+  to a release open GitHub in a new tab.
 
 It does not protect against other programs of the same user, or against extensions of
 the browser. If the default program for HTML files is not a browser, open the file in
@@ -124,6 +206,7 @@ address in the file instead.
 
 ```sh
 sprout status
+sprout versions
 sprout update
 sprout add-wifi
 sprout managers portsprout-air "$THIS_COMPUTER" "$OTHER_COMPUTER"
@@ -136,7 +219,8 @@ name, which the admin console of the tailnet shows.
 | Command | Effect |
 | --- | --- |
 | `status` | Shows state, signal, version and free memory. Any peer that reaches the board can ask |
-| `update` | Installs the newest image that was built for the service on the board, or the file after the name. It waits until the board has restarted. If the new version cannot be reached, the board returns to the previous one after ten minutes |
+| `versions` | Shows the published versions, and with a board what each of them is to the version on it |
+| `update` | Installs [an update](#what-counts-as-an-update) if there is one. The number of a version after the board stands for that release, `local` for the image that was built last on this computer, and a path for that file. An older version needs `--downgrade`, and one that takes away an option of the board, or may do so, `--remove-options`. It waits until the board has restarted. If the new version cannot be reached, the board returns to the previous one after ten minutes |
 | `add-wifi` | Adds a network, or changes the passphrase of a known one. The board uses it from its next start on. `sprout add-wifi < file` reads the name and the passphrase from two lines |
 | `managers` | Shows the list of managers, or replaces it. The new list has to contain this computer |
 | `rename` | Gives a board in the list of this computer another name |
@@ -249,11 +333,11 @@ cargo run -- --port "$SIMULATED_PORT" --no-reset
 
 The example prints the port of a simulated board: `blank`, `tailscale`, `wireguard` or
 `other`. `cargo run --example web` prints a command that starts `sprout web` with
-simulated boards and a list of its own. `tests/qemu.rs` describes the tests with QEMU.
+simulated boards, a server that plays GitHub and a list of its own. `tests/qemu.rs` describes the tests with QEMU.
 `BLESS=1` rewrites the expected screens in `tests/screens.txt`.
 
 `python3 -m unittest discover tests/browser` opens the page in headless Chrome after
-`cargo build --examples`. Other browsers and real boards were not tried with it.
+`cargo build --bins --examples`. Other browsers and real boards were not tried with it.
 
 `sprout reset` was tried with simulated boards and, for both services, in the emulator, not
 on a real board.
@@ -288,3 +372,8 @@ DM Mono under the SIL Open Font License 1.1, with their licences, from the
 [design kit](../../design/README.md#fonts). Its server and its JSON are part of `sprout`:
 they accept only what the page sends, and values that can be secret are overwritten after
 use.
+
+`ureq` asks GitHub (MIT or Apache-2.0). Its connection is encrypted by `rustls` (Apache-2.0,
+ISC or MIT) with `aws-lc-rs` (ISC, Apache-2.0, MIT and BSD-3-Clause), and checked with the
+certificates of Mozilla in `webpki-roots` (CDLA-Permissive-2.0). `serde_json` and `semver` (MIT
+or Apache-2.0) read the releases.

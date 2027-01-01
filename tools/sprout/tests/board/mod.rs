@@ -366,6 +366,8 @@ pub struct Behaviour {
     pub chip: u32,
     /// Instead of the address in the tunnel
     pub address: Option<[u8; 4]>,
+    /// The flags of the security state. Bit 0 is secure boot.
+    pub security: u32,
 }
 
 impl Default for Behaviour {
@@ -381,6 +383,7 @@ impl Default for Behaviour {
             signal: -63,
             chip: 5,
             address: None,
+            security: 0,
         }
     }
 }
@@ -580,10 +583,13 @@ impl Machine {
                 0x09 => {
                     registers.insert(u32_at(d, 0), u32_at(d, 4));
                 }
+                // Only the stub answers a synchronisation with zero.
+                0x08 => value = u32::from(!stub),
                 0x14 => {
+                    let b = self.behaviour.lock().unwrap();
                     data = vec![0; 20];
-                    let chip = self.behaviour.lock().unwrap().chip;
-                    data[12..16].copy_from_slice(&chip.to_le_bytes());
+                    data[..4].copy_from_slice(&b.security.to_le_bytes());
+                    data[12..16].copy_from_slice(&b.chip.to_le_bytes());
                 }
                 0x02 | 0x10 => {
                     writes += 1;

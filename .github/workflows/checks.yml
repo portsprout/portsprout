@@ -90,6 +90,16 @@ jobs:
           cargo build --locked --bins --examples
           CHROME=google-chrome python3 -m unittest discover tests/browser
         working-directory: tools/sprout
+      - name: Rules of the installer page
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked
+        working-directory: web/installer/rules
+      - name: Installer page in Chrome
+        run: python3 -m unittest
+        working-directory: web/installer/test
 
   firmware:
     runs-on: ubuntu-latest

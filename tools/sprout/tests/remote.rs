@@ -259,6 +259,7 @@ fn the_command_updates_only_as_asked() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+#[cfg(feature = "online")]
 #[test]
 fn the_commands_know_the_published_versions() {
     let folder = std::env::temp_dir().join(format!("sprout-published-{}", std::process::id()));
@@ -354,4 +355,24 @@ fn the_commands_know_the_published_versions() {
     // The list was asked for once in a minute, and each file once.
     assert_eq!(github.count(), asked + 1 + 3 + 2);
     std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[cfg(not(feature = "online"))]
+#[test]
+fn a_build_without_network_access_asks_nobody() {
+    let folder = std::env::temp_dir().join(format!("sprout-offline-{}", std::process::id()));
+    let github = github::GitHub::start();
+    let run = |argument: &str| {
+        let out = Command::new(env!("CARGO_BIN_EXE_sprout"))
+            .arg(argument)
+            .env("XDG_CONFIG_HOME", &folder)
+            .env("XDG_CACHE_HOME", &folder)
+            .env("SPROUT_GITHUB", &github.url)
+            .output()
+            .unwrap();
+        String::from_utf8([out.stdout, out.stderr].concat()).unwrap()
+    };
+    assert!(run("--version").contains("without access to GitHub"));
+    assert_eq!(run("versions"), "No version is known.\n");
+    assert_eq!(github.count(), 0);
 }

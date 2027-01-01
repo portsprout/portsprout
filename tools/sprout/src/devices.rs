@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event;
-use sprout::fleet::{Effect, Fleet, News};
+use sprout::fleet::{Effect, Fleet, News, Source};
+use sprout::github::Releases;
 use sprout::remote::{Info, Remote, Trouble, explain};
 use sprout::store::{self, Store};
 use sprout::ui::{self, Theme};
@@ -20,7 +21,7 @@ fn ask(address: &str) -> Result<(String, Info), Trouble> {
 }
 
 /// One line per board, for other programs. A further column is always the last one.
-pub fn print(store: &Store) -> io::Result<()> {
+pub fn print(store: &Store, releases: &Releases) -> io::Result<()> {
     let asked = store.list()?.into_iter().map(|d| {
         thread::spawn(move || {
             let answer = ask(&d.address);
@@ -28,6 +29,10 @@ pub fn print(store: &Store) -> io::Result<()> {
         })
     });
     let asked: Vec<_> = asked.collect();
+    let catalog = match asked.is_empty() {
+        true => releases.known(),
+        false => releases.look(false),
+    };
     for thread in asked {
         let Ok((d, answer)) = thread.join() else {
             continue;
@@ -38,8 +43,9 @@ pub fn print(store: &Store) -> io::Result<()> {
         };
         let service = service::by_project(&runs.project).map_or(&runs.project[..], |s| s.name);
         let (build, version) = (&runs.id, &runs.version);
+        let newest = catalog.newest(&runs.project).unwrap_or_default();
         println!(
-            "{}\t{}\t{service}\t{build}\t{state}\t{version}",
+            "{}\t{}\t{service}\t{build}\t{state}\t{version}\t{newest}",
             d.name, d.address
         );
     }
@@ -51,13 +57,15 @@ pub fn run(
     theme: Theme,
     private: bool,
     store: &Store,
+    releases: &Releases,
     starts: &[PathBuf],
     ended: &AtomicBool,
 ) -> io::Result<()> {
     let (sender, news) = channel();
     let clock = Instant::now();
     let (mut fleet, effects) = Fleet::new(store.list()?, files::built(starts), private);
-    let mut quit = carry_out(effects, &mut fleet, store, &sender);
+    fleet.news(News::Releases(releases.known()));
+    let mut quit = carry_out(effects, &mut fleet, store, releases, &sender);
     while !quit && !ended.load(Ordering::Relaxed) {
         let mut effects = fleet.tick(clock.elapsed());
         effects.extend(receive(&news, &mut fleet, store)?);
@@ -67,7 +75,7 @@ pub fn run(
         {
             effects.extend(fleet.key(key));
         }
-        quit = carry_out(effects, &mut fleet, store, &sender);
+        quit = carry_out(effects, &mut fleet, store, releases, &sender);
     }
     Ok(())
 }
@@ -88,6 +96,7 @@ pub fn carry_out(
     effects: Vec<Effect>,
     fleet: &mut Fleet,
     store: &Store,
+    releases: &Releases,
     news: &Sender<News>,
 ) -> bool {
     for effect in effects {
@@ -110,8 +119,27 @@ pub fn carry_out(
                 });
                 continue;
             }
-            Effect::Update(address, image) => {
+            Effect::Look(now) => {
+                let releases = releases.clone();
                 thread::spawn(move || {
+                    let _ = news.send(News::Releases(releases.look(now)));
+                });
+                continue;
+            }
+            Effect::Update(address, source) => {
+                let releases = releases.clone();
+                thread::spawn(move || {
+                    let image = match source {
+                        Source::Here(image) => Ok(image),
+                        Source::Published(p) => releases.image(&p),
+                    };
+                    let image = match image {
+                        Ok(image) => image,
+                        Err(why) => {
+                            let _ = news.send(News::Updated(address, Err(why)));
+                            return;
+                        }
+                    };
                     let file = image.file();
                     let sent = |sent| {
                         let _ = news.send(News::Sent {
@@ -121,7 +149,8 @@ pub fn carry_out(
                         });
                     };
                     let result = Remote::new(&address)
-                        .and_then(|board| board.update(file, &image.build, sent));
+                        .and_then(|board| board.update(file, &image.build, sent))
+                        .map_err(explain);
                     let _ = news.send(News::Updated(address, result));
                 });
                 continue;

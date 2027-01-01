@@ -154,7 +154,7 @@ class Terminal(Board):
         with self.lock:
             if self.ended:
                 return  # The next board can have the same path.
-            self.port = os.open(path, os.O_RDWR | os.O_NOCTTY)
+            self.port = os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
             tty.setraw(self.port, termios.TCSANOW)
 
     def disconnect(self):
@@ -180,8 +180,17 @@ class Terminal(Board):
 
     def send(self, data):
         self.quiet = False
-        while data and self.port is not None:
-            data = data[os.write(self.port, data):]
+        while data:
+            # Another thread closes the port when the cable is pulled out.
+            with self.lock:
+                if self.port is None:
+                    return
+                try:
+                    data = data[os.write(self.port, data):]
+                    continue
+                except BlockingIOError:
+                    pass  # The board writes too and has to be read first.
+            time.sleep(0.002)
 
     def end(self):
         self.ended = True

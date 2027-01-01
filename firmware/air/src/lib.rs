@@ -41,6 +41,9 @@ mod kind {
     pub const WIFI_SAVE: u8 = b's';
     pub const FORGET: u8 = b'f';
     pub const USB_UPLINK: u8 = b'u';
+    /// The body of request `R` of the test service, and its answer.
+    pub const ROUTE: u8 = b'l';
+    pub const ROUTE_ANSWER: u8 = b'L';
     pub const PACKET_IN: u8 = b'p';
     pub const PACKET_OUT: u8 = b'P';
     pub const LOGIN_URL: u8 = b'A';

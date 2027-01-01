@@ -45,7 +45,7 @@ macro_rules! design {
         include_bytes!(concat!("../../../design/", $name))
     };
 }
-const FILES: [(&str, &str, &[u8]); 19] = [
+const FILES: [(&str, &str, &[u8]); 20] = [
     ("/", HTML, include_bytes!("../web/index.html")),
     ("/style.css", CSS, include_bytes!("../web/style.css")),
     ("/app.js", SCRIPT, include_bytes!("../web/app.js")),
@@ -53,6 +53,7 @@ const FILES: [(&str, &str, &[u8]); 19] = [
     ("/api.js", SCRIPT, include_bytes!("../web/api.js")),
     ("/boards.js", SCRIPT, include_bytes!("../web/boards.js")),
     ("/setup.js", SCRIPT, include_bytes!("../web/setup.js")),
+    ("/move.js", SCRIPT, include_bytes!("../web/move.js")),
     ("/share.js", SCRIPT, include_bytes!("../web/share.js")),
     ("/versions.js", SCRIPT, include_bytes!("../web/versions.js")),
     ("/view.js", SCRIPT, include_bytes!("../web/view.js")),

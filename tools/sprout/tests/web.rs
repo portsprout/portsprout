@@ -185,13 +185,19 @@ fn the_page_needs_no_other_host_and_holds_no_key() {
         "/setup.js",
         "/versions.js",
         "/advanced.js",
+        "/move.js",
+        "/share.js",
     ] {
         let (status, _, script) = get(name);
         let script = String::from_utf8(script).unwrap();
         assert_eq!(status, 200, "{name}");
         assert!(!script.contains("innerHTML"));
-        // The name of a format, and a check of links
-        let known = ["'http://www.w3.org/2000/svg'", "startsWith('https://')"];
+        // The name of a format, a check of links, and the one link
+        let known = [
+            "'http://www.w3.org/2000/svg'",
+            "startsWith('https://')",
+            "'https://login.tailscale.com/admin/machines'",
+        ];
         let others = known.iter().fold(script.clone(), |s, k| s.replace(k, ""));
         assert!(!others.contains("://"), "{name}");
         found += script.matches("fetch(").count();

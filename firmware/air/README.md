@@ -119,8 +119,8 @@ answers with the count, `I` returns the state of the board, `N` the name of its 
 `V` its version. A version from before `V` closes the connection instead. Managers only: `M`
 returns the memory report, `U` receives an image, `W` a Wi-Fi network, `P` a list of
 managers, `R` the [record of a route](#record-of-the-route) and `C` the settings of
-[another service](#change-the-service). The service has one client at a time and
-disconnects one that is silent for 30 seconds.
+[another service](#change-the-service). The service has one client at a time and disconnects
+one that is silent for 30 seconds.
 
 The answer to `V` starts with one byte, the number of bytes that follow: 32 bytes of text, a
 32-bit security version and 32 bits for the options of the build. Later versions may add
@@ -128,10 +128,10 @@ fields at the end, which a client skips.
 
 | Option | Meaning |
 | --- | --- |
-| 1 | Has a [route to one LAN host](#route-to-one-lan-host) |
+| 1 | Has a route to one LAN host built in. Only earlier images |
 | 2 | Is a subnet router of MicroLink |
 | 4 | Accepts [signed updates](../../docs/guides/signed-updates.md) only |
-| 8 | Reserved: can store a route. No image sets it |
+| 8 | Can store a [route to one LAN host](#route-to-one-lan-host) |
 
 An image holds its own options after its security version. One that lacks an option of
 the running version takes it away. A client keeps bits that it does not know, and treats

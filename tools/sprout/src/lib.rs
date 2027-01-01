@@ -14,5 +14,6 @@ pub mod service;
 pub mod store;
 pub mod ui;
 pub mod usb;
+pub mod version;
 pub mod wireguard;
 pub mod work;

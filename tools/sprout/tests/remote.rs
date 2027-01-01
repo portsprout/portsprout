@@ -1,4 +1,5 @@
 //! A board that is reached through its tunnel, played by a thread.
+mod board;
 mod network;
 
 use std::io::ErrorKind;
@@ -31,6 +32,22 @@ fn a_board_reports_its_state() {
     assert_eq!(i.build, "01010101");
     assert!(i.uptime >= Duration::from_secs(300));
     assert_eq!(r.project().unwrap(), "portsprout_air");
+    // An early board closes the connection at the question for its version.
+    let (project, i) = r.look().unwrap();
+    assert_eq!(
+        (&project[..], &i.version[..], i.security, i.options),
+        ("portsprout_air", "", None, None)
+    );
+
+    let (r, _) = play(Board {
+        version: Some(("0.2.0".into(), 3, 1 << 31)),
+        ..Board::new()
+    });
+    let (_, i) = r.look().unwrap();
+    assert_eq!(
+        (&i.version[..], i.security, i.options),
+        ("0.2.0", Some(3), Some(1 << 31))
+    );
 }
 
 #[test]
@@ -148,13 +165,87 @@ fn commands_note_the_board() {
     assert_eq!(run(&["devices"]), (true, String::new()));
     assert!(run(&["status", &address]).0);
     assert!(run(&["rename", &address, "Cabin"]).0);
-    assert!(run(&["status", "cabin"]).1.contains("build 01010101"));
-    let line = format!("Cabin\t{address}\tTailscale\t01010101\tanswers\n");
+    assert!(
+        run(&["status", "cabin"])
+            .1
+            .contains("build 01010101, without a version")
+    );
+    let line = format!("Cabin\t{address}\tTailscale\t01010101\tanswers\t\n");
     assert_eq!(run(&["devices"]), (true, line));
     let (forgotten, text) = run(&["forget", "Cabin"]);
     assert!(forgotten && text.contains("keeps its\naccess to the VPN"));
     assert!(text.contains("Tailscale: remove") && !text.contains("WireGuard"));
     assert!(!run(&["forget", "Cabin"]).0);
     assert_eq!(run(&["devices"]), (true, String::new()));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// `sprout update` with an image that was built on this computer, and with files
+#[test]
+fn the_command_updates_only_as_asked() {
+    let folder = std::env::temp_dir().join(format!("sprout-update-{}", std::process::id()));
+    let new = [0x2c, 0x91, 0x5f, 0x7d];
+    let run = |version: &str, address: &str, args: &[&str]| {
+        board::build_images(&folder, new, version);
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_sprout"))
+            .args(["update", address])
+            .args(args)
+            .current_dir(&folder)
+            .env("XDG_CONFIG_HOME", &folder)
+            .output()
+            .unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (out.status.success(), String::from_utf8(text).unwrap())
+    };
+    let play = |version: Option<(&str, u32, u32)>| {
+        let version = version.map(|(v, s, o)| (v.to_owned(), s, o));
+        Board {
+            version,
+            next: new,
+            ..Board::new()
+        }
+        .play()
+    };
+    // The board, the image, what is written after the board, and what the program says
+    #[rustfmt::skip]
+    let cases = [
+        (Some(("0.1.0", 1, 0)), "0.2.0", &[][..], true, "The board runs version 0.2.0 and keeps it."),
+        // Not newer, or nobody can tell: nothing happens by itself.
+        (None, "0.2.0", &[], false, "There is no newer release"),
+        (None, "", &[], false, "sprout cannot tell which one is newer"),
+        (Some(("0.1.0", 1, 0)), "0.2.0-dev", &[], false, "write local after the board"),
+        (Some(("0.3.0", 1, 0)), "0.2.0", &[], false, "It is older"),
+        // A board that does not say what it can do needs a confirmation.
+        (None, "0.2.0", &["local"], false, "add --remove-options."),
+        (None, "0.2.0", &["local", "--remove-options"], true, "does not say with which options"),
+        (Some(("0.1.0-dev", 1, 0)), "0.1.0-dev", &["local"], true, "another build of the same version"),
+        // An older version and lost options need their word.
+        (Some(("0.3.0", 1, 0)), "0.2.0", &["local"], false, "add --downgrade."),
+        (Some(("0.3.0", 1, 0)), "0.2.0", &["local", "--downgrade"], true, "version 0.2.0"),
+        (Some(("0.1.0", 1, 1)), "0.2.0", &[], false, "add --remove-options."),
+        (Some(("0.1.0", 1, 1)), "0.2.0", &["--remove-options"], true, "takes away the route"),
+        (Some(("0.3.0", 1, 1)), "0.2.0", &["local", "--downgrade"], false, "add --downgrade --remove-options."),
+        // Nothing gets around the security version.
+        (Some(("0.1.0", 2, 0)), "0.2.0", &["local", "--downgrade", "--remove-options"], false, "The board refuses it"),
+    ];
+    for (board, version, args, done, says) in cases {
+        let (address, board) = play(board);
+        let (ok, text) = run(version, &address, args);
+        assert!(
+            ok == done && text.contains(says),
+            "{version} {args:?}: {text}"
+        );
+        assert_eq!(
+            board.lock().unwrap().image.is_empty(),
+            !done,
+            "{version} {args:?}"
+        );
+    }
+    let file =
+        folder.join("firmware/air/build-portsprout_air_wireguard/portsprout_air_wireguard.bin");
+    let (address, board) = play(None);
+    let (ok, text) = run("0.2.0", &address, &[file.to_str().unwrap()]);
+    assert!(!ok && text.contains("the image is WireGuard"), "{text}");
+    assert!(board.lock().unwrap().image.is_empty());
     std::fs::remove_dir_all(folder).unwrap();
 }

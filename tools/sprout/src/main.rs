@@ -63,7 +63,10 @@ its name in the tailnet, by default portsprout-air. update, add-wifi and manager
 a computer that may manage the board:
 
   status [BOARD]                   Show state, signal, version and memory
-  update [BOARD [IMAGE]]           Install the newest image that was built, or IMAGE
+  update [BOARD [IMAGE]]           Install a newer version. IMAGE is the path of another
+                                   one, or local for the last build on this computer
+     --downgrade                   Agree to an older version
+     --remove-options              Agree to lose an option of the board, such as a route
   add-wifi [BOARD]                 Store one more Wi-Fi network. Asks for its name and
                                    passphrase, or reads them as two lines from a file
   managers [BOARD [ADDRESS...]]    Show or replace the list of computers that may

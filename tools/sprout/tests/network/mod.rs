@@ -9,6 +9,8 @@ use std::time::{Duration, Instant};
 pub struct Board {
     pub project: &'static str,
     pub build: [u8; 4],
+    /// Version, security version and options. An early board does not know the question.
+    pub version: Option<(String, u32, u32)>,
     /// The build after a restart, and how long the restart takes
     pub next: [u8; 4],
     pub restart: Duration,
@@ -28,11 +30,26 @@ pub struct Board {
     pub managers: Vec<u8>,
 }
 
+/// What an image says after its descriptor
+fn version(image: &[u8]) -> Option<(String, u32, u32)> {
+    let number = |at: usize| u32::from_le_bytes(image[at..at + 4].try_into().unwrap());
+    if image.get(288..292) != Some(b"PSPR") {
+        return None;
+    }
+    let text = image[48..80].split(|&b| b == 0).next().unwrap();
+    Some((
+        String::from_utf8(text.to_vec()).unwrap(),
+        number(292),
+        number(300),
+    ))
+}
+
 impl Board {
     pub fn new() -> Self {
         Self {
             project: "portsprout_air",
             build: [1; 4],
+            version: None,
             next: [2; 4],
             restart: Duration::ZERO,
             silent: false,
@@ -75,6 +92,18 @@ impl Board {
                 b[..self.project.len()].copy_from_slice(self.project.as_bytes());
                 c.write_all(&b)
             }
+            b'V' => {
+                let Some((version, security, options)) = &self.version else {
+                    return Ok(());
+                };
+                // One more field than today, as a later board could answer
+                let mut b = [0; 45];
+                b[0] = 44;
+                b[1..1 + version.len()].copy_from_slice(version.as_bytes());
+                b[33..37].copy_from_slice(&security.to_be_bytes());
+                b[37..41].copy_from_slice(&options.to_be_bytes());
+                c.write_all(&b)
+            }
             _ if !self.managed => Ok(()),
             b'W' => {
                 self.network = body;
@@ -98,10 +127,15 @@ impl Board {
                 if self.breaks.is_some() {
                     return Ok(());
                 }
-                c.write_all(&[self.accepts as u8])?;
-                if self.accepts {
+                // As `may_follow` in firmware/air/main/update.c
+                let new = version(&self.image);
+                let number = |v: &Option<(_, u32, _)>| v.as_ref().map_or(0, |v| v.1);
+                let accepts = self.accepts && number(&new) >= number(&self.version);
+                c.write_all(&[accepts as u8])?;
+                if accepts {
                     thread::sleep(self.restart);
                     self.build = self.next;
+                    self.version = new;
                     self.started = Instant::now();
                 }
                 Ok(())

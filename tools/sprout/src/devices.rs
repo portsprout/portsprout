@@ -12,13 +12,14 @@ use sprout::fleet::{Effect, Fleet, News};
 use sprout::remote::{Info, Remote, Trouble, explain};
 use sprout::store::{self, Store};
 use sprout::ui::{self, Theme};
+use sprout::version::Build;
 use sprout::{files, service};
 
 fn ask(address: &str) -> Result<(String, Info), Trouble> {
     Remote::new(address)?.look()
 }
 
-/// One line per board, for other programs.
+/// One line per board, for other programs. A further column is always the last one.
 pub fn print(store: &Store) -> io::Result<()> {
     let asked = store.list()?.into_iter().map(|d| {
         thread::spawn(move || {
@@ -31,12 +32,16 @@ pub fn print(store: &Store) -> io::Result<()> {
         let Ok((d, answer)) = thread.join() else {
             continue;
         };
-        let (state, project, build) = match &answer {
-            Ok((project, info)) => ("answers", project, &info.build),
-            Err(_) => ("silent", &d.project, &d.build),
+        let (state, runs) = match &answer {
+            Ok((project, info)) => ("answers", Build::on_board(project, info)),
+            Err(_) => ("silent", d.runs()),
         };
-        let service = service::by_project(project).map_or(&project[..], |s| s.name);
-        println!("{}\t{}\t{service}\t{build}\t{state}", d.name, d.address);
+        let service = service::by_project(&runs.project).map_or(&runs.project[..], |s| s.name);
+        let (build, version) = (&runs.id, &runs.version);
+        println!(
+            "{}\t{}\t{service}\t{build}\t{state}\t{version}",
+            d.name, d.address
+        );
     }
     Ok(())
 }
@@ -97,7 +102,7 @@ pub fn carry_out(
                         // Only what this screen shows anyway is lost if this fails.
                         let _ = store.change(|all| {
                             if all.iter().any(|d| d.address == address) {
-                                store::remember(all, &address, project, &info.build);
+                                store::remember(all, &address, &Build::on_board(project, info));
                             }
                         });
                     }
@@ -126,13 +131,13 @@ pub fn carry_out(
                 thread::spawn(move || {
                     let found = Remote::new(&text).and_then(|board| {
                         let (project, info) = board.look()?;
-                        Ok((board.address(), project, info.build))
+                        Ok((board.address(), Build::on_board(&project, &info)))
                     });
                     let _ = news.send(match found {
                         Err(e) => News::Added(Err(explain(e))),
-                        Ok((address, project, build)) => News::Added(
+                        Ok((address, runs)) => News::Added(
                             store
-                                .change(|all| store::remember(all, &address, &project, &build))
+                                .change(|all| store::remember(all, &address, &runs))
                                 .map(|()| address)
                                 .map_err(|e| format!("The list was not changed: {e}.")),
                         ),

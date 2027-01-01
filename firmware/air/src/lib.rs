@@ -17,6 +17,9 @@ compile_error!("an image contains one service");
 mod change;
 mod managers;
 mod networks;
+// The WireGuard image only answers that it has no routes.
+#[cfg_attr(feature = "wireguard", allow(dead_code))]
+mod route;
 mod serve;
 mod slip;
 #[cfg(test)]
@@ -89,6 +92,9 @@ enum Request {
     /// Receive a new list of managers, or nothing, and report the list. For
     /// managers only.
     Managers(u32),
+    /// Receive a new record of the route, or nothing, and report it. For managers
+    /// only. See `route`.
+    Route(u32),
 }
 
 impl Request {
@@ -111,6 +117,7 @@ impl Request {
             b'C' => Some(Self::Change(n)),
             b'W' => Some(Self::Network(n)),
             b'P' => Some(Self::Managers(n)),
+            b'R' => Some(Self::Route(n)),
             _ => None,
         }
     }

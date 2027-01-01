@@ -153,6 +153,9 @@ pub fn ip() -> u32 {
 pub fn login_url(_: &mut [u8]) -> usize {
     0
 }
+pub fn route(request: &[u8], _confirmed: bool, out: &mut [u8]) -> usize {
+    super::route::unsupported(request, out)
+}
 
 struct Board;
 

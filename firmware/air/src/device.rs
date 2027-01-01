@@ -357,6 +357,9 @@ impl Client for Socket {
     fn network(&mut self, credentials: &[u8]) -> bool {
         networks::store(credentials, &mut Flash)
     }
+    fn route(&mut self, request: &[u8], out: &mut [u8]) -> usize {
+        service::route(request, !unsafe { air_unconfirmed() }, out)
+    }
     fn ota_begin(&mut self, size: u32) -> bool {
         unsafe { air_ota_begin(size) }
     }

@@ -118,8 +118,9 @@ byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts the
 answers with the count, `I` returns the state of the board, `N` the name of its image and
 `V` its version. A version from before `V` closes the connection instead. Managers only: `M`
 returns the memory report, `U` receives an image, `W` a Wi-Fi network, `P` a list of
-managers and `C` the settings of [another service](#change-the-service). The service has
-one client at a time and disconnects one that is silent for 30 seconds.
+managers, `R` the [record of a route](#record-of-the-route) and `C` the settings of
+[another service](#change-the-service). The service has one client at a time and
+disconnects one that is silent for 30 seconds.
 
 The answer to `V` starts with one byte, the number of bytes that follow: 32 bytes of text, a
 32-bit security version and 32 bits for the options of the build. Later versions may add
@@ -152,6 +153,61 @@ works with every version of the firmware, also if the program does not start. Se
 A build option of the Tailscale image lets peers reach one IPv4 address on the LAN, on
 listed ports. It has had a short test on hardware. See the
 [guide](../../docs/guides/air-lan-host.md).
+
+### Record of the route
+
+The Tailscale image can store which host and ports a route should have, without a new
+build. **This version does not use the record**: it opens nothing and does not change the
+build option. The WireGuard image has no routes and answers so. The layout and the numbers
+of the rules are in [route.rs](src/route.rs). No tool in this repository offers this yet.
+
+`R` without a body reads the record. With a body it replaces the whole record. The body has
+the same layout and starts with the generation of the record that it replaces, so that a
+change based on an old copy is refused. A body with only the generation empties the record.
+The answer, with big-endian numbers:
+
+| Offset | Bytes | Field |
+| --- | --- | --- |
+| 0 | 2 | Number of bytes that follow |
+| 2 | 1 | Result: 0 done, 2 refused by a rule, 3 the record has changed, 4 the image is not confirmed yet, 5 not stored, 6 this image has no routes |
+| 3 | 1 | The rule for result 2, otherwise 0 |
+| 4 | 1 | State: 0 empty, 1 off, 2 unreadable, 3 another network, 4 the network needs confirmation, 5 the address is not suitable here, 6 this image cannot open a route |
+| 5 | 1 | The rule for states 2 and 5, otherwise 0 |
+| 6 | 33 | Length and name of the Wi-Fi network that the board is on now, padded with zeros. Length 0: none |
+| 39 | 6 | Hardware address of the gateway of that network. Zeros until the board knows it |
+| 45 | 4 | Seconds since the VPN control server was heard from. All bits set: never |
+| 49 | 4 | Seconds since a packet of the host was passed on. All bits set: never |
+| 53 | 2 | Open connections |
+| 55 | 1 | Number of counters |
+| 56 | 4 each | Counters. This version has none |
+| then | 2 | Length of the record |
+| then | 4 to 210 | The record, or only its generation if it is empty or unreadable |
+
+Later versions can have more counters, and more fields after the record. A client uses the
+three lengths and skips what it does not know.
+
+The host has a private address. A record that is on must also fit the network that the
+board is on. One that is off can be stored anywhere. A record that this version does not
+understand stays in flash until a manager replaces it. The storage of ESP-IDF drops one
+with a wrong checksum. A change of the service erases the record, and so does
+`-erase-settings`.
+
+### Network of the route
+
+A route belongs to one network. Two places can use the same name, passphrase and address
+range, so the record also has the hardware address of the default gateway. It is the same
+at all access points of one network.
+
+- A manager confirms the network with an ordinary write of the name and gateway address
+  that the board reports. The board accepts a record that is on only for the network that
+  it is on, and never confirms one itself.
+- With another name, another gateway or one that it does not know yet, the route is closed.
+  Back on the confirmed network no new confirmation is needed.
+- A replaced router needs a new confirmation.
+- This protects against accidents. It does not stop somebody who copies the name and the
+  hardware address.
+
+The board does not log the address of the gateway.
 
 ## WireGuard image
 

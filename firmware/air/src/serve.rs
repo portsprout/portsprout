@@ -1,6 +1,6 @@
 //! The test service: one connection, from the first request to the last.
 use super::managers::{self, Managers};
-use super::{Request, change, networks, wipe};
+use super::{Request, change, networks, route, wipe};
 
 /// A connected client and the board it talks to.
 pub trait Client {
@@ -31,6 +31,9 @@ pub trait Client {
     fn change(&mut self, settings: &[u8]) -> Option<[u8; 32]>;
     /// Stores one more Wi-Fi network.
     fn network(&mut self, credentials: &[u8]) -> bool;
+    /// Reads or replaces the record of the route, writes the answer and returns its
+    /// length.
+    fn route(&mut self, request: &[u8], out: &mut [u8]) -> usize;
     fn ota_begin(&mut self, size: u32) -> bool;
     fn ota_write(&mut self, data: &[u8]) -> bool;
     /// Verifies a complete image and selects it, or discards an incomplete one.
@@ -160,6 +163,20 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
                 let mut answer = [ok as u8; 1 + managers::MAX_LEN];
                 answer[1..].copy_from_slice(&managers::to_bytes(&client.managers()));
                 if client.send(&answer) != answer.len() as isize {
+                    return;
+                }
+            }
+            Some(Request::Route(size)) => {
+                let size = size as usize;
+                if !client.manages() || size > route::MAX_LEN || size > buf.len() {
+                    return;
+                }
+                let (request, out) = buf.split_at_mut(size);
+                if !read_exact(client, request) {
+                    return;
+                }
+                let n = client.route(request, out);
+                if client.send(&out[..n]) != n as isize {
                     return;
                 }
             }

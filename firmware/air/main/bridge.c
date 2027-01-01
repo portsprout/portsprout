@@ -169,6 +169,14 @@ int air_rssi(void) { // 0 when not associated
     int rssi;
     return got_ip && esp_wifi_sta_get_rssi(&rssi) == ESP_OK ? rssi : 0;
 }
+// The interface to the network that the board has joined, and its name. NULL without one.
+esp_netif_t *air_network(char name[32], size_t *len) {
+    wifi_ap_record_t ap;
+    if (!got_ip || esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return NULL;
+    *len = strnlen((char *)ap.ssid, 32);
+    memcpy(name, ap.ssid, *len);
+    return esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+}
 
 void air_forget(void) {
     air_erase("air");

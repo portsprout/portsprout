@@ -92,8 +92,10 @@ def shared():
 
 def is_release(version):
     """A build from a working tree has "dev" in its version. The image has room for 31
-    characters. tools/release/examples/versions.json has examples."""
+    characters, and each of the three numbers fits in 64 bits.
+    tools/release/examples/versions.json has examples."""
     return bool(VERSION.fullmatch(version)) and len(version) < 32 \
+        and all(int(n) < 2 ** 64 for n in version.partition("-")[0].split(".")) \
         and "dev" not in re.split(r"[.-]", version)
 
 

@@ -19,8 +19,10 @@ export class ImageProblem extends Error {
 }
 
 /** The number of a release. A build from a working tree has "dev" in it. The image has room
- *  for 31 characters. tools/release/examples/versions.json has examples. */
+ *  for 31 characters, and each of the three numbers fits in 64 bits.
+ *  tools/release/examples/versions.json has examples. */
 export const isRelease = (version) => VERSION.test(version) && version.length < 32
+  && version.split('-')[0].split('.').every((n) => BigInt(n) < 1n << 64n)
   && !version.split(/[.-]/).includes('dev');
 
 /** The precedence of Semantic Versioning, negative if `a` is older. */

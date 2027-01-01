@@ -44,7 +44,8 @@ idf.py build
 
 `version.txt` holds the version, which follows [Semantic Versioning](https://semver.org).
 Every image carries it. An ordinary build adds `-dev`, such as `0.1.0-dev`, because it is
-not the release. `-D AIR_RELEASE=ON` leaves the suffix out and needs an unchanged tree at the tag of this version.
+not the release. The [release workflow](../../tools/release/README.md) sets
+`-D AIR_RELEASE=ON`, which needs an unchanged tree at the tag of this version.
 
 ## Install
 

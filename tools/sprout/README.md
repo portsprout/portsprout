@@ -162,18 +162,24 @@ shows the guide through an installation and the list as a page in the browser of
 computer. It runs until Control-C is pressed. `--no-browser` only prints the file that
 leads to the page, and `--port` and `--no-reset` work as in the terminal.
 
-"Advanced" on the page of a board shows its details, adds a Wi-Fi network, shows and
-replaces the list of computers that may manage it, and takes an image from a file. The
-page then says what the image is to the version on the board, and asks before it installs it.
-"Versions" shows what is published, and on the page of a board what can be installed on it.
+The page draws the way from this computer to each board as a line, and the page of a board
+shows all of it: the VPN, the Wi-Fi network, the board and the
+[services](#share-services-of-the-lan) that others in the VPN reach through it. What works is
+lit. What does not answer is pale and says so in words as well.
 
-"Add a service" on the page of a board [shares a service](#share-services-of-the-lan) of its
-LAN. It is offered if the program on the board can do so. The page starts from a kind of
-service, such as Home Assistant or a printer, and fills in the usual port. It says what
-others can do with it, and shows the whole change before it asks. The states are those of
+Below the line, the page of a board names its version and what can replace it. It also leads
+to the Wi-Fi networks, to the computers that may manage the board, and to an image from a
+file. The page then says what the image is to the version on the board, and asks before it
+installs it. "Take it to another place" gives the board the Wi-Fi network there before it is
+unplugged here. "Versions" shows what is published.
+
+Each service has a switch. Turning one on shows what others can reach then, and asks. Turning
+one off needs no question. "Add a service" starts from a kind of service, such as Home
+Assistant or a printer, fills in the usual port and says what others can do with it. It is
+offered if the program on the board can share services. The states are those of
 `sprout access`.
 
-The page looks for a board on USB after "Connect device" is pressed, since the program on
+The page looks for a board on USB after "Set up a board" is pressed, since the program on
 a board pauses while it is looked at. The installation goes on if the page is closed or
 loaded again. A WireGuard file is chosen in the browser. For an installation over USB,
 images and backups are paths on this computer. The page has no private mode.

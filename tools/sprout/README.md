@@ -337,7 +337,7 @@ simulated boards, a server that plays GitHub and a list of its own. `tests/qemu.
 `BLESS=1` rewrites the expected screens in `tests/screens.txt`.
 
 `python3 -m unittest discover tests/browser` opens the page in headless Chrome after
-`cargo build --examples`. Other browsers and real boards were not tried with it.
+`cargo build --bins --examples`. Other browsers and real boards were not tried with it.
 
 `sprout reset` was tried with simulated boards and, for both services, in the emulator, not
 on a real board.

@@ -42,7 +42,12 @@ Before the route is approved, add a grant for it in the tailnet policy:
 ```
 
 Grants are additive. A broader rule also applies, but the board forwards only the ports
-in its own list. Keep the access of the managers to the board, which changes need.
+in its own list.
+
+Keep the access of the managers to TCP port 7777 of the board, which changes need, and
+give it to nobody else. The board serves one client at a time there, so another peer
+could hold the port and keep the managers from turning the route off. Withdrawing the
+approval in the admin console works in any case.
 
 ## 3. Approve
 

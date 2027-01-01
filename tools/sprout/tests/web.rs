@@ -379,6 +379,7 @@ fn the_settings_of_a_board_change_over_the_network() {
     };
     let (a, board) = mine.play();
     let other = Board {
+        build: [2; 4],
         managed: false,
         ..Board::new()
     };
@@ -419,7 +420,8 @@ fn the_settings_of_a_board_change_over_the_network() {
         assert_eq!(ask("192.0.2.1", action, network).0, 400, "{action}");
     }
 
-    web.until("Age unknown");
+    // The other board may have answered first.
+    web.until(r#""build":"01010101""#);
     let install = |image: &[u8]| {
         let file = sprout::wireguard::base64(image);
         ask(&a, "install", &format!(r#","file":"{file}""#))

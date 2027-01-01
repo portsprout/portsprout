@@ -271,7 +271,7 @@ func (p *peer) request(operation byte, size uint32, body []byte, answer int) ([]
 	}
 	defer c.Close()
 	wait := 2 * time.Minute
-	if operation == 'I' || operation == 'N' {
+	if slices.Contains([]byte("INV"), operation) {
 		wait = 5 * time.Second // the board may restart after it has accepted
 	}
 	c.SetDeadline(time.Now().Add(wait))
@@ -531,6 +531,36 @@ func TestBoardUpdate(t *testing.T) {
 	if want := hex.EncodeToString(image[32+hashOffset:][:4]); first != want {
 		t.Fatalf("the board runs %s, the image is %s", first, want)
 	}
+	version := func() string {
+		t.Helper()
+		b, err := s.peer.request('V', 0, nil, 41)
+		check(t, err)
+		if b[0] != 40 || !bytes.Equal(b[1:33], image[32+16:32+48]) {
+			t.Fatalf("the board says the version %q", b)
+		}
+		return hex.EncodeToString(b[33:])
+	}
+	// Security version 1 and no options
+	if v := version(); v != "0000000100000000" {
+		t.Fatalf("the board says %s after its version", v)
+	}
+	managers := append(slices.Clone(peerIP.AsSlice()), 198, 51, 100, 77)
+	network := []byte("\x0eexample-wifi-2example passphrase 2")
+	for operation, body := range map[byte][]byte{'P': managers, 'W': network} {
+		b, err := s.peer.request(operation, uint32(len(body)), body, 1)
+		check(t, err)
+		if b[0] != 1 {
+			t.Fatalf("refused the setting %c", operation)
+		}
+	}
+	kept := func() {
+		t.Helper()
+		b, err := s.peer.request('P', 0, nil, 17)
+		check(t, err)
+		if !bytes.Equal(b[1:9], managers) || !s.contains([]byte("example passphrase 2")) {
+			t.Fatalf("the settings changed, managers are %v", b)
+		}
+	}
 	update := func(image []byte, size int) bool {
 		t.Helper()
 		b, err := s.peer.request('U', uint32(size), image, 1)
@@ -575,6 +605,8 @@ func TestBoardUpdate(t *testing.T) {
 	s.stop()
 	s.start()
 	runs("01020304") // confirmed by the request before
+	kept()
+	version()
 	t.Log("the update was confirmed and survives a restart")
 
 	if testing.Short() {
@@ -601,6 +633,7 @@ func TestBoardUpdate(t *testing.T) {
 	}
 	t.Logf("restarted %s after the first contact", time.Since(start).Round(time.Second))
 	runs("01020304")
+	kept()
 }
 
 func TestBoardFlood(t *testing.T) {

@@ -18,6 +18,7 @@ the route has had one short test on hardware.
 | [pq-handshake](crates/pq-handshake) | The hybrid X25519 and ML-KEM-768 WireGuard handshake used by Tailscale, in `no_std` Rust | Interoperates with Tailscale's wireguard-go |
 | [wg-node](crates/wg-node) | A WireGuard end node for microcontrollers, in `no_std` Rust | Interoperates with wireguard-go |
 | [sprout](tools/sprout) | Terminal program that installs a board over USB and manages it through the tunnel | Tested on one board from macOS |
+| [Installer page](web/installer/README.md) | Static web page that installs a board over USB from the browser | Not published. Tested with simulated and emulated boards only |
 | [airctl](tools/airctl) | Provisions, inspects and updates an Air board | In use for development |
 | [Linux gateway guides](docs/guides/README.md) | Upstream WireGuard, Tailscale or NetBird on a dedicated Linux machine | Not validated on hardware |
 | [Design kit](design/README.md) | Brand assets and product concepts | Air, Jack and Volt are concept renders |

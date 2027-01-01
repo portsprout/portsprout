@@ -112,6 +112,7 @@ fn requests_are_checked() {
     assert_eq!(Request::parse(b"I\0\0\0\0"), Some(Request::Info));
     assert_eq!(Request::parse(b"M\0\0\0\0"), Some(Request::Memory));
     assert_eq!(Request::parse(b"N\0\0\0\0"), Some(Request::Name));
+    assert_eq!(Request::parse(b"V\0\0\0\0"), Some(Request::Version));
     assert_eq!(
         Request::parse(b"U\0\x10\0\0"),
         Some(Request::Update(1 << 20))
@@ -173,6 +174,9 @@ impl Client for Script {
     fn name(&self) -> [u8; 32] {
         [8; 32]
     }
+    fn version(&self) -> [u8; 41] {
+        [5; 41]
+    }
     fn confirm(&mut self) {
         self.log.push("confirm");
     }
@@ -231,9 +235,9 @@ fn upload(size: u32, sent: usize) -> Vec<u8> {
 }
 
 #[test]
-fn everyone_can_ask_for_the_name() {
-    let c = run(Script::default(), b"N\0\0\0\0");
-    assert_eq!(c.output, [8; 32]);
+fn everyone_can_ask_for_the_name_and_the_version() {
+    let c = run(Script::default(), b"N\0\0\0\0V\0\0\0\0");
+    assert_eq!(c.output, [&[8; 32][..], &[5; 41]].concat());
     assert!(c.log.is_empty());
 }
 

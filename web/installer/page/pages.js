@@ -1,6 +1,5 @@
 // The words: one page for each state of the installation, laid out by view.js.
 import { isRelease } from './images.js';
-import { el } from './view.js';
 
 const DEVICE = 'USB JTAG/serial debug unit';
 const SOURCE = 'https://github.com/portsprout/portsprout/tree/main/tools/sprout#readme';
@@ -9,12 +8,12 @@ const WEAK = -70;
 const BOARD = 'cable=on board=on';
 const ONLINE = `${BOARD} wifi=on net=on`;
 const WAY = {
-  plug: 'plug tall|A USB-C plug next to an ESP32-C3 board',
-  ready: `plug tall ${BOARD}|The board is connected`,
-  odd: 'plug tall cable=on board=broken|The board does not work with this page',
-  cable: `cable ${BOARD}|The computer is connected to the board`,
-  cut: 'cable cable=broken board=on|The cable is interrupted',
-  blocked: 'cable cable=broken|The way from the computer to the board is blocked',
+  plug: 'plug|A USB-C plug next to an ESP32-C3 board',
+  ready: `plug ${BOARD}|The board is connected`,
+  odd: 'plug cable=on board=broken|The board does not work with this page',
+  cable: `plug ${BOARD}|The computer is connected to the board`,
+  cut: 'plug cable=broken board=on|The cable is interrupted',
+  blocked: 'plug cable=broken|The way from the computer to the board is blocked',
   router: `wifi ${BOARD}|From the board to a Wi-Fi router. Not connected yet.`,
   tunnel: `tunnel ${BOARD}|From the board to your own device. The way is not open yet.`,
 };
@@ -34,6 +33,8 @@ const problem = (t) => ({ kind: 'problem', text: t });
 const status = (t) => ({ kind: 'status', text: t });
 const waiting = (t) => ({ kind: 'status', text: t, waiting: true });
 const steps = (...list) => ({ kind: 'steps', list });
+/** Steps that follow each other */
+const sequence = (...list) => ({ ...steps(...list), counted: true });
 const fact = (name, value, sign, more) => ({ kind: 'fact', name, value, sign, note: more });
 const details = (...body) => [{ title: 'Details', body }];
 const main = (label, call) => ({ label, kind: 'main', call });
@@ -86,7 +87,7 @@ export function broken(error, writing) {
       : 'Load it again and start over. If the board does nothing, press its button marked RST.',
     actions: [RELOAD],
     more: details({ kind: 'code', text: String(error) }),
-    way: '',
+    way: 'plug cable=on board=idle|A board with its cable',
   };
 }
 
@@ -248,7 +249,7 @@ const PAGES = {
     step: 1,
     title: 'Looking at your board.',
     text: 'This takes a few seconds. The program on the board pauses meanwhile.',
-    way: 'plug tall cable=busy board=busy|The cable is in the board',
+    way: 'plug cable=busy board=busy|The cable is in the board',
   }),
 
   found(f) {
@@ -293,7 +294,7 @@ const PAGES = {
       status(`${kilobytes(f.saving)} of ${kilobytes(f.flash)} KB`),
     ],
     actions: [other('Stop', 'stop')],
-    way: 'cable cable=back board=busy|The board sends its contents to the computer',
+    way: 'plug cable=back board=busy|The board sends its contents to the computer',
   }),
 
   // The body is never empty, so that the button in focus stays when a problem appears.
@@ -419,12 +420,7 @@ const PAGES = {
       actions: [main('Continue', 'version'), BACK],
       more: changes.length ? [{
         title: 'What changed',
-        body: changes.map((i) => ({
-          kind: 'node',
-          node: el('p', null, el('a', {
-            href: i.notes, target: '_blank', rel: 'noopener noreferrer',
-          }, named(i))),
-        })),
+        body: [{ kind: 'rows', list: changes.map((i) => ({ name: named(i), link: i.notes })) }],
       }] : [],
       way: WAY.tunnel,
     };
@@ -637,7 +633,7 @@ const PAGES = {
           : 'Almost done. This takes some seconds and cannot be stopped.'),
       ],
       actions: f.canStop ? [other('Stop', 'ask')] : [],
-      way: 'cable cable=busy board=busy|The computer writes to the board',
+      way: 'plug cable=busy board=busy|The computer writes to the board',
     };
   },
 
@@ -657,7 +653,7 @@ const PAGES = {
         text: 'This takes some seconds.',
         body: f.silent && !f.gone
           ? [status('Nothing heard yet. Press the button marked RST on the board.')] : [],
-        way: 'plug tall cable=on board=busy|The board starts',
+        way: 'plug cable=on board=busy|The board starts',
       };
     }
     if (name === 'wifi-down') return refused(f, Number(value));
@@ -748,7 +744,7 @@ const PAGES = {
             + `−${-WEAK} dBm or better is recommended.` : undefined),
         fact(f.release.name, f.peer ? 'The server answers' : 'Signed in', 'ok'),
         fact('From your devices', 'Not tried yet', 'no', `The board has the address ${f.address}.`),
-        steps(
+        sequence(
           f.peer ? `On a device that is connected to your server, run “ping ${f.address}”.`
             : 'Open Tailscale on your phone or computer. The board should be in the list as '
               + `“portsprout-air”, with the address ${f.address}.`,
@@ -773,7 +769,7 @@ const PAGES = {
         ]), 'If the board does not come back on another power supply, move it closer to the router. '
           + 'You can also connect it to this computer again and install once more.')],
       }],
-      way: `all low ${ONLINE} vpn=on|The way from the board into the VPN is open`,
+      way: `tunnel ${ONLINE} vpn=on|The way from the board into the VPN is open`,
     };
   },
 
@@ -925,9 +921,9 @@ export function pageFor(f) {
       : 'The cable was removed. The page continues when the board is back.'));
     way = way.replace(/cable=\w+ board=\w+/, 'cable=off board=off');
   }
-  const corner = LEAVE.includes(f.screen) && !early
-    ? [{ label: f.installed ? 'Close' : 'Cancel', call: f.installed ? 'finish' : 'cancel' }] : [];
+  const close = LEAVE.includes(f.screen) && !early
+    && { word: f.installed ? 'Close' : 'Cancel', call: f.installed ? 'finish' : 'cancel' };
   const kind = f.screen === 'trouble' ? ` ${f.fault.kind}` : '';
   const key = early ? f.problem.kind : f.screen + kind;
-  return { key, corner, ...page, body, way };
+  return { key, bare: !close, close, ...page, body, way };
 }

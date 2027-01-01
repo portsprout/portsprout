@@ -840,11 +840,14 @@ fn end(s: &Session, reached: Option<bool>) -> String {
     let manage = Does::Show(listed.address.clone());
     let has = |does: &Does| page.actions.iter().any(|(_, _, d)| d == does);
     assert_eq!(has(&manage), reached == Some(true));
-    assert!(has(&Does::Copy(listed.address.clone())));
     let main = page.actions.iter().filter(|(_, k, _)| *k == Kind::Main);
     assert_eq!(main.count(), 1);
     let (title, text, body, way) = (page.title, page.text, page.body, page.way);
-    assert!(format!("{body:?}").contains("Living room"));
+    assert_eq!(title == "Living room is connected.", reached == Some(true));
+    // The address can be copied as soon as the board has one.
+    let online = way.contains("vpn=on");
+    let copied = format!("note: {:?}, copy: true", listed.address);
+    assert_eq!(format!("{body:?}").contains(&copied), online);
     format!("{title:?} {text:?} {body:?} {way}")
 }
 
@@ -870,27 +873,28 @@ fn the_page_claims_only_what_is_known() {
     ] {
         let [trying, missing, reached] = [None, Some(false), Some(true)].map(|r| end(s, r));
         for text in [&trying, &missing, &reached] {
-            for known in ["Installed", "Connected to example-wifi", "−63 dBm", vpn] {
+            for known in ["Connected to example-wifi", "−63 dBm", vpn] {
                 assert!(text.contains(known), "{known}: {text}");
             }
         }
-        assert!(trying.contains("Checking the connection.") && !trying.contains(help));
+        assert!(trying.contains("Almost there.") && !trying.contains(help));
         assert!(missing.contains("Not reachable yet.") && missing.contains(help));
-        assert!(reached.contains("You’re connected.") && !reached.contains(help));
+        assert!(reached.contains("Reaches it") && !reached.contains(help));
         for text in [&trying, &missing] {
-            assert!(!text.contains("You’re connected") && !text.contains("you=on"));
+            assert!(text.contains("installed and online"));
+            assert!(!text.contains("Reaches it") && !text.contains("you=on"));
         }
 
         s.news(News::Unplugged);
         assert_eq!(s.app.unplugged(), Some(true));
         for text in [None, Some(false)].map(|r| end(s, r)) {
-            assert!(text.contains("The cable was removed.") && text.contains("Installed"));
+            assert!(text.contains("The cable was removed."));
             for old in ["Connected to", vpn, "dBm", "=on"] {
                 assert!(!text.contains(old), "{old}: {text}");
             }
         }
         let text = end(s, Some(true));
-        assert!(text.contains("You’re connected.") && !text.contains("dBm"));
+        assert!(text.contains("Reaches it") && !text.contains("dBm"));
     }
 }
 
@@ -907,8 +911,8 @@ fn the_page_says_what_is_lost_before_it_is_replaced() {
     let text = review_page(&new);
     for part in [
         "Ready to install.",
-        "Install Portsprout",
-        "From this computer, or",
+        r#"("Install", Main"#,
+        "This computer, or the cable",
     ] {
         assert!(text.contains(part), "{part}: {text}");
     }

@@ -1106,7 +1106,7 @@ class Trouble(Case):
         page.run("document.querySelector('h1').focus()")
         time.sleep(0.6)  # The board repeats its report, and the page draws itself again.
         state = page.run("""(() => {
-            const button = document.querySelector('.field button');
+            const button = document.querySelector('.entry button');
             const field = document.querySelector('[name=passphrase]');
             return [button.ariaLabel, field.type, field.value, document.activeElement.tagName];
         })()""")

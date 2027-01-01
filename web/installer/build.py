@@ -17,7 +17,6 @@ import sys
 HERE = pathlib.Path(__file__).resolve().parent
 REPOSITORY = HERE.parent.parent
 TARGET = "wasm32-unknown-unknown"
-MARK = "    <!-- drawing -->\n"
 NUMBER = r"(?:0|[1-9]\d*)"
 IDENTIFIER = rf"(?:{NUMBER}|\d*[A-Za-z-][0-9A-Za-z-]*)"
 VERSION = re.compile(rf"{NUMBER}\.{NUMBER}\.{NUMBER}(-{IDENTIFIER}(\.{IDENTIFIER})*)?", re.A)
@@ -31,7 +30,7 @@ FONTS = {
 }
 # Layout, drawing and style are those of the page of sprout.
 SHARED = REPOSITORY / "tools" / "sprout" / "web"
-DESIGN = ["logo.svg", "logo-inverse.svg", "mark.svg", "OFL-SpaceGrotesk.txt", "OFL-DMMono.txt"]
+DESIGN = ["mark.svg", "OFL-SpaceGrotesk.txt", "OFL-DMMono.txt"]
 
 
 def sha256(data):
@@ -78,12 +77,16 @@ def shared():
     """Files from the page of sprout, which stands at the root of its server. This one can
     stand in a folder."""
     page = (HERE / "page" / "index.html").read_text()
-    drawing = re.search(r' *<div id="scene".*(?=  </body>)', (SHARED / "index.html").read_text(),
-                        re.DOTALL)
-    if not drawing or page.count(MARK) != 1:
-        sys.exit("error: the drawing is not in the page of sprout, or has no place in this one")
+    other = (SHARED / "index.html").read_text()
+    for name, part in (("logo", r' *<svg class="logo".*?</svg>\n'),
+                       ("drawing", r' *<div id="picture".*?(?= *<div id="page">)')):
+        mark = re.compile(rf" *<!-- {name} -->\n")
+        found = re.search(part, other, re.DOTALL)
+        if not found or len(mark.findall(page)) != 1:
+            sys.exit(f"error: the {name} is not in the page of sprout, or has no place in this one")
+        page = mark.sub(lambda _: found[0], page)
     return {
-        "index.html": page.replace(MARK, drawing[0]).encode(),
+        "index.html": page.encode(),
         "style.css": (SHARED / "style.css").read_bytes().replace(b'url("/', b'url("'),
         "view.js": (SHARED / "view.js").read_bytes(),
         "way.js": (SHARED / "way.js").read_bytes(),

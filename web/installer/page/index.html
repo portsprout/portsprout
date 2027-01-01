@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types 'none'">
     <meta name="referrer" content="no-referrer">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <title>Install Portsprout</title>
     <meta name="description" content="Installs Portsprout on an ESP32-C3 board over USB, from the browser.">
@@ -14,15 +14,14 @@
   </head>
   <body>
     <header>
-      <a id="home" href="./">
-        <picture>
-          <source srcset="logo-inverse.svg" media="(prefers-color-scheme: dark)">
-          <img src="logo.svg" alt="Portsprout, start again" width="164" height="30">
-        </picture>
+      <a id="home" href="./" aria-label="Portsprout, start again">
+        <!-- logo -->
       </a>
       <div id="corner"></div>
     </header>
-    <main><noscript><h1>This page needs JavaScript.</h1></noscript></main>
-    <!-- drawing -->
+    <main>
+      <!-- drawing -->
+      <div id="page"><noscript><h1>This page needs JavaScript.</h1></noscript></div>
+    </main>
   </body>
 </html>

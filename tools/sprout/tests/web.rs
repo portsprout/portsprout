@@ -182,11 +182,12 @@ fn the_page_needs_no_other_host_and_holds_no_key() {
         "/view.js",
         "/way.js",
         "/boards.js",
+        "/board.js",
         "/setup.js",
         "/versions.js",
-        "/advanced.js",
         "/move.js",
         "/share.js",
+        "/words.js",
     ] {
         let (status, _, script) = get(name);
         let script = String::from_utf8(script).unwrap();
@@ -544,7 +545,7 @@ fn guide(flash: Vec<u8>, behaviour: Behaviour, known: &[&str]) -> (SimulatedBoar
     assert!(web.state().contains(r#""setup":null"#));
     assert_eq!(web.say("search", "next", ""), 400);
     assert_eq!(web.post("setup", "{}").0, 200);
-    web.until("How would you like to connect?");
+    web.until("How do you want to reach it?");
     (board, web)
 }
 
@@ -603,11 +604,11 @@ fn a_new_board_is_set_up() {
     let state = web.until("Not reachable yet.");
     assert!(state.contains("Signed in") && state.contains("Open Tailscale on this computer"));
     assert!(state.contains(r#""address":"127.0.0.1","name":"Living room""#));
-    assert!(!state.contains("You’re connected."));
+    assert!(!state.contains("Living room is connected."));
     // The next answer changes it.
     air.lock().unwrap().silent = false;
     web.post("add", r#"{"name":"127.0.0.1"}"#);
-    let state = web.until("You’re connected.");
+    let state = web.until("Living room is connected.");
     assert!(!state.contains("example-1") && !state.contains("not a secret"));
     let flash = board.flash.lock().unwrap();
     assert!(
@@ -621,7 +622,7 @@ fn a_new_board_is_set_up() {
     assert_eq!(web.post("leave", "{}").0, 200);
     assert!(web.state().contains(r#""setup":null"#));
     web.post("setup", "{}");
-    web.until("How would you like to connect?");
+    web.until("How do you want to reach it?");
     web.say("firmware", "next", r#","at":"0""#);
     assert!(web.state().contains("Stays on example-wifi."));
 }
@@ -654,12 +655,12 @@ fn a_board_changes_to_wireguard_after_a_backup() {
     assert!(state.contains("198.51.100.2 to vpn.example.com"));
     assert!(fs::read(&copy).unwrap() == flash);
     web.say("review", "next", "");
-    let state = web.until("Connect your WireGuard server.");
+    let state = web.until("Tell your server about it.");
     assert!(state.contains(r"[Peer]\u000aPublicKey = "));
     assert!(state.contains(r"\u000aAllowedIPs = 198.51.100.2/32"));
     let shared = sprout::wireguard::base64(&board::PRESHARED);
     let state = web.until("The server answers");
-    assert!(!state.contains("You’re connected.") && !state.contains(&shared));
+    assert!(!state.contains("Reaches it") && !state.contains(&shared));
     web.until("Turn on the WireGuard tunnel on this computer.");
 }
 

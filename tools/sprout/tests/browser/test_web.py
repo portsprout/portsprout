@@ -152,8 +152,21 @@ class Web(unittest.TestCase):
         page.wait("Your boards.")
         page.press("Workshop")
         page.wait("Workshop is connected.", 10)
-        page.wait_text("Shared services")
+        # The buttons do not move when the answer of the board comes.
+        places = ("[...document.querySelectorAll('main .actions > *')]"
+                  ".map((e) => [e.textContent, e.offsetLeft, e.offsetTop])")
+        page.run("window.quick = window.fetch; window.fetch = async (path, ...rest) => {"
+                 "if (path.endsWith('/access')) await new Promise((go) => setTimeout(go, 1000));"
+                 "return window.quick(path, ...rest); }")
+        page.press("Your boards")
+        page.wait("Your boards.")
+        page.press("Workshop")
+        page.wait_text("Asking the board")
+        before = page.run(places)
+        self.assertEqual(before[0][0], "Add a service")
         page.wait_text("None")
+        self.assertEqual(page.run(places), before)
+        page.run("window.fetch = window.quick")
         self.assertIn("The newest version.", page.text)
         self.assertRegex(page.text, r"Running for \d+ \w+\. Read through the tunnel")
 

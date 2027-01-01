@@ -18,15 +18,16 @@ export function shared(board, base, extra) {
   if (!board.shares || board.uptime === null || board.updating) return { facts: [], actions: [] };
   const name = 'Shared services';
   const add = { label: 'Add a service', kind: 'main', go: `${base}/services/add` };
-  if (!extra) return { ask: ask(board), facts: [{ kind: 'fact', name, sign: 'wait', value: 'Asking the board' }], actions: [] };
+  const manage = { label: 'Shared services', kind: 'plain', go: `${base}/services` };
+  // Both stay from the start, so that nothing moves under the pointer when the answer comes.
+  if (!extra) return { ask: ask(board), facts: [{ kind: 'fact', name, sign: 'wait', value: 'Asking the board' }], actions: [add, manage] };
   if (extra.error) return { ask: ask(board), facts: [{ kind: 'fact', name, sign: 'warn', value: 'Not known', note: extra.error }], actions: [] };
   const { route } = extra;
   const on = route?.services.filter((s) => s.on).map(nameOf).join(', ');
-  const manage = { label: 'Shared services', kind: 'plain', go: `${base}/services` };
   return {
     ask: ask(board),
     facts: [{ kind: 'fact', name, sign: extra.sign, value: extra.word, note: extra.on && `${on} on ${route.host}` }],
-    actions: [...(extra.room ? [add] : []), ...(extra.empty ? [] : [manage])],
+    actions: [...(extra.room ? [add] : []), manage],
   };
 }
 

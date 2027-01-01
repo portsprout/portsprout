@@ -121,15 +121,16 @@ fn drawn(port: &mut TTYPort) {
 #[test]
 fn it_ends_when_the_terminal_is_gone() {
     for arguments in [&GUIDE[..], &["devices", "--offline"]] {
-        let (child, mut port) = start(arguments);
-        drawn(&mut port);
-        drop(port);
-        // Not the code of a panic
-        assert_eq!(
-            code(child, Duration::from_secs(10)),
-            Some(1),
-            "{arguments:?}"
-        );
+        // It can go at any moment, also while the program reads from it.
+        for round in 0..12 {
+            let (child, mut port) = start(arguments);
+            drawn(&mut port);
+            sleep(Duration::from_micros(round * 90));
+            drop(port);
+            // Not the code of a panic
+            let code = code(child, Duration::from_secs(10));
+            assert_eq!(code, Some(1), "{arguments:?}, round {round}");
+        }
     }
 }
 

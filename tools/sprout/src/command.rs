@@ -456,6 +456,7 @@ fn network() -> io::Result<(String, Secret)> {
     stdin().read_line(&mut name)?;
     print!("Passphrase (not shown): ");
     stdout().flush()?;
+    crate::input::watch()?;
     enable_raw_mode()?;
     let passphrase = hidden();
     disable_raw_mode()?;

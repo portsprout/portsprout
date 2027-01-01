@@ -2,6 +2,7 @@ package wgtest
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -31,6 +32,7 @@ const (
 	// The host as seen by the emulated board. QEMU translates it to 127.0.0.1.
 	hostAddress = "192.0.2.2"
 	hostName    = "vpn.example.com"
+	testLAN     = "net=192.0.2.0/24"
 	dnsPort     = 15353 // see firmware/air/main/CMakeLists.txt
 
 	stateConnected = 4
@@ -42,13 +44,15 @@ type board struct {
 	t       testing.TB
 	flash   string
 	network []string // more devices on the network of the board
+	lan     string   // options of that network, instead of the documentation addresses
 	cmd     *exec.Cmd
 	in      io.WriteCloser
 
 	mu       sync.Mutex
 	state    int
 	public   key
-	heap     uint32 // smallest free heap so far
+	routes   [][]byte // answers about the route
+	heap     uint32   // smallest free heap so far
 	restarts int
 	output   bytes.Buffer
 	log      []string
@@ -93,16 +97,16 @@ func newBoard(t testing.TB) *board {
 	return b
 }
 
-func qemu(flash, serial string, network ...string) *exec.Cmd {
+func qemu(flash, serial, lan string, network ...string) *exec.Cmd {
 	return exec.Command(os.Getenv("WGTEST_QEMU"), append([]string{"-M", "esp32c3", "-nographic", "-monitor", "none",
 		"-serial", serial, "-drive", "file=" + flash + ",if=mtd,format=raw",
-		"-net", "nic,model=open_eth", "-net", "user,net=192.0.2.0/24"}, network...)...)
+		"-net", "nic,model=open_eth", "-net", "user," + lan}, network...)...)
 }
 
 func (b *board) start() {
 	b.t.Helper()
 	b.state = 0
-	b.cmd = qemu(b.flash, "stdio", b.network...)
+	b.cmd = qemu(b.flash, "stdio", cmp.Or(b.lan, testLAN), b.network...)
 	b.cmd.Stderr = os.Stderr
 	var err error
 	b.in, err = b.cmd.StdinPipe()
@@ -145,6 +149,8 @@ func (b *board) read(out io.Reader) {
 				b.heap = binary.BigEndian.Uint32(f[10:])
 			case f[0] == 'K' && len(f) == 33:
 				copy(b.public[:], f[1:])
+			case f[0] == 'L' && len(f) > 60:
+				b.routes = append(b.routes, f[1:])
 			default:
 				for _, line := range strings.Split(strings.TrimSpace(string(f)), "\n") {
 					if strings.HasPrefix(line, "ESP-ROM:") {

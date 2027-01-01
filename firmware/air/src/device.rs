@@ -1,7 +1,7 @@
 use super::managers::{self, Managers};
 use super::networks::{self, Networks};
 use super::serve::{Client, serve};
-use super::{change, kind, parse_wifi, service, slip, usb_buffers, wipe};
+use super::{change, kind, parse_wifi, route, service, slip, usb_buffers, wipe};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
 unsafe extern "C" {
@@ -51,10 +51,25 @@ const NEEDS_LOGIN: c_int = 8;
 const CONNECTED: c_int = 4;
 pub const PORT: u16 = 7777;
 
+// The main task has little stack. The buffer is only there while a frame is sent.
+#[inline(never)]
 fn frame(kind: u8, body: &[u8]) {
-    let mut out = [0; 560];
+    const { assert!(route::MAX_ANSWER > 256) }; // the longest login link
+    let mut out = [0; 2 * route::MAX_ANSWER + 3];
     if let Some(n) = slip::encode(kind, body, &mut out) {
         unsafe { air_usb_write(out.as_ptr(), n, 100) };
+    }
+}
+
+/// Whoever has the board in hand can also replace its program, so this is not restricted.
+#[inline(never)]
+fn route_over_usb(request: &[u8]) {
+    let mut out = [0; route::MAX_ANSWER];
+    let n = service::route(request, !unsafe { air_unconfirmed() }, &mut out);
+    frame(kind::ROUTE_ANSWER, &out[..n]);
+    if route::restarts(&out) {
+        unsafe { air_sleep(1000) }; // for the answer to leave
+        unsafe { air_restart() }
     }
 }
 
@@ -119,6 +134,7 @@ fn join(credentials: &[u8], stored: bool) -> Phase {
 /// Called after a connection to Wi-Fi has ended or was not possible.
 #[unsafe(no_mangle)]
 extern "C" fn air_wifi_failed(worked: bool) {
+    service::network_left();
     let networks = unsafe { &mut *core::ptr::addr_of_mut!(NETWORKS) };
     if networks.failed(worked)
         && let Some((s, p)) = networks.current()
@@ -221,9 +237,13 @@ extern "C" fn air_main() -> ! {
                         join(body, save)
                     };
                 }
+                kind::ROUTE if body.len() <= route::MAX_LEN => route_over_usb(body),
+                // After a failure the board does not restart, which tells that it has not
+                // erased everything.
                 kind::FORGET => {
-                    service::forget();
-                    unsafe { air_forget() }
+                    if service::forget() {
+                        unsafe { air_forget() }
+                    }
                 }
                 kind::USB_UPLINK if phase == Phase::Unprovisioned => {
                     // The radio also runs without a network: it feeds the
@@ -252,6 +272,10 @@ extern "C" fn air_main() -> ! {
             } else {
                 Phase::Failed
             };
+        }
+
+        if phase == Phase::Online {
+            service::check_network();
         }
 
         // About once a second when idle, and at once when the state changes.
@@ -356,6 +380,9 @@ impl Client for Socket {
     }
     fn network(&mut self, credentials: &[u8]) -> bool {
         networks::store(credentials, &mut Flash)
+    }
+    fn route(&mut self, request: &[u8], out: &mut [u8]) -> usize {
+        service::route(request, !unsafe { air_unconfirmed() }, out)
     }
     fn ota_begin(&mut self, size: u32) -> bool {
         unsafe { air_ota_begin(size) }

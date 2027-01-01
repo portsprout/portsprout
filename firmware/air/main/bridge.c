@@ -47,6 +47,7 @@ extern void air_wifi_failed(bool worked);
 extern void air_packet_out(const uint8_t *packet, size_t len, uint8_t *frame, size_t frame_len);
 
 static volatile bool got_ip;
+static volatile uint32_t network_changes; // connections, and what DHCP has changed
 static bool have_network;
 static struct netif usb_if;
 
@@ -118,12 +119,14 @@ size_t air_memory(uint8_t *out, size_t len) {
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data) {
     if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
         got_ip = true;
+        network_changes++;
         wifi_ap_record_t ap;
         if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
             ESP_LOGW("air", "Wi-Fi up: %d dBm, channel %u, 11n %u", ap.rssi, ap.primary, ap.phy_11n);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED && have_network) {
         bool worked = got_ip;
         got_ip = false;
+        network_changes++;
         const wifi_event_sta_disconnected_t *e = data;
         ESP_LOGW("air", "Wi-Fi down: reason %u, %d dBm", e->reason, e->rssi);
         air_wifi_failed(worked); // may choose another network
@@ -168,6 +171,15 @@ bool air_wifi_up(void) { return got_ip; }
 int air_rssi(void) { // 0 when not associated
     int rssi;
     return got_ip && esp_wifi_sta_get_rssi(&rssi) == ESP_OK ? rssi : 0;
+}
+uint32_t air_network_changes(void) { return network_changes; }
+// The interface to the network that the board has joined, and its name. NULL without one.
+esp_netif_t *air_network(char name[32], size_t *len) {
+    wifi_ap_record_t ap;
+    if (!got_ip || esp_wifi_sta_get_ap_info(&ap) != ESP_OK) return NULL;
+    *len = strnlen((char *)ap.ssid, 32);
+    memcpy(name, ap.ssid, *len);
+    return esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
 }
 
 void air_forget(void) {

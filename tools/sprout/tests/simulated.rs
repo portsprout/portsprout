@@ -241,6 +241,34 @@ fn a_backup_is_complete_and_private() {
 }
 
 #[test]
+fn a_backup_from_a_board_that_is_lost_leaves_no_file() {
+    let folder = std::env::temp_dir().join(format!("sprout-lost-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("board.bin");
+    let start = foreign_flash();
+    let behaviour = Behaviour {
+        dies_reading: Some(0x21_0000),
+        ..Behaviour::default()
+    };
+    let board = SimulatedBoard::start(start.clone(), behaviour);
+    let mut t = Tool::start(&board);
+    t.until(FIRMWARE).enter();
+    t.text("example-wifi").enter().text("not a secret").enter();
+    t.enter().until("Save a backup of the flash first?").enter();
+    t.key(Key::Clear).text(path.to_str().unwrap()).enter();
+    t.until("The board stopped answering.");
+    assert!(!path.exists());
+    // What was typed is still there.
+    t.enter().until(FIRMWARE).enter().enter().enter().enter();
+    t.until("Save a backup of the flash first?").enter();
+    t.key(Key::Clear).text(path.to_str().unwrap()).enter();
+    t.until(REVIEW);
+    assert!(std::fs::read(&path).unwrap() == start);
+    assert!(*board.flash.lock().unwrap() == start);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+#[test]
 fn stopping_ends_after_the_block() {
     let behaviour = Behaviour {
         block: Duration::from_millis(60),

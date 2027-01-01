@@ -235,6 +235,21 @@ name, which the admin console of the tailnet shows.
 `add-wifi` and `managers` need firmware that knows them. An older version closes the
 connection, and takes a list of several managers over USB for none.
 
+### Take a board to another place
+
+Give the board the Wi-Fi of the new place while it is still connected at the old one:
+
+```sh
+sprout add-wifi cabin
+```
+
+Then unplug it, and plug it in there. In the page of a board, **Take it to another place**
+does the same. The board tries a network only when it is there, so a wrong passphrase shows
+then. It keeps the networks it had, up to four, and joins the old one again after it was
+taken back. Name, tunnel address, keys and managers stay.
+[Shared services](#share-services-of-the-lan) belong to one network, and stay closed on
+every other one until they are shared there.
+
 ## Share services of the LAN
 
 A Tailscale board can let others reach one device on its Wi-Fi network, on up to eight

@@ -1,4 +1,5 @@
 // What only some people need: details of one board, and what changes it from here.
+import { joining } from './move.js';
 import { el } from './view.js';
 
 const TABS = [['', 'Overview'], ['/network', 'Networks'], ['/managers', 'Computers'], ['/maintenance', 'Maintenance']];
@@ -22,18 +23,15 @@ function overview(board) {
   };
 }
 
-function network(board, address) {
-  const known = board.networks.length
-    ? [{ kind: 'fact', name: 'From this computer', value: board.networks.join(', ') }] : [];
+function network(board) {
+  const { body, action, more } = joining(board);
   return {
     body: [
       { kind: 'text', text: 'Add a network, or change the password of one that the board knows. It keeps four at most and uses this one from its next start on.' },
-      ...known,
-      { kind: 'field', name: 'name', label: 'Network name' },
-      { kind: 'field', name: 'passphrase', label: 'Password', type: 'password' },
+      ...body,
     ],
-    actions: [{ label: 'Add network', kind: 'main', call: 'add-wifi', with: address, wait: 'Asking the board.', clear: true }],
-    more: [{ title: 'Where the password goes', body: [{ kind: 'text', text: 'To sprout on this computer and through the tunnel to the board, which stores it unencrypted. This page and sprout do not keep it.' }] }],
+    actions: [action],
+    more,
   };
 }
 

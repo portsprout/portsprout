@@ -1,5 +1,6 @@
 // The boards that this computer knows. Every page is a description that view.js draws.
 import { advanced } from './advanced.js';
+import { movePage } from './move.js';
 import { INTRO, setupPage } from './setup.js';
 import { servicesPage, shared } from './share.js';
 import { published, RETURNS, versionPage } from './versions.js';
@@ -111,6 +112,7 @@ function one({ notice, busy }, board, extra) {
   }
   if (uptime !== null) {
     actions.push({ label: 'Versions', kind: 'plain', go: pathOf(board, '/versions') });
+    actions.push({ label: 'Take it to another place', kind: 'plain', go: pathOf(board, '/move') });
   }
   if (!board.updating) {
     actions.push({ label: 'Rename', kind: 'plain', go: pathOf(board, '/rename') });
@@ -211,6 +213,9 @@ export function pageFor(path, state, extra) {
   if (page === 'forget' && !board.updating) return forget(board);
   if (page === 'advanced') {
     return { ...advanced(state, board, pathOf(board), tab, extra), back: LIST, way: wayOf(board) };
+  }
+  if (page === 'move') {
+    return { ...movePage(board, pathOf(board), tab), way: wayOf(board) };
   }
   if (page === 'services' && !board.updating) {
     return { ...servicesPage(board, pathOf(board), [tab, ...rest], extra), way: wayOf(board) };

@@ -80,7 +80,6 @@ const OPTIONS: [(u32, &str); 4] = [
     (1, "the route to a LAN host"),
     (2, "the subnet router"),
     (4, "the rule that updates need a signature"),
-    // Reserved. No image has it yet.
     (8, "the ability to store a route"),
 ];
 /// These say that an image has a route, but not to where. Two images with the same bit

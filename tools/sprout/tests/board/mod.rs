@@ -355,6 +355,8 @@ pub struct Behaviour {
     pub dies_after: Option<usize>,
     /// Stop answering once after this many bytes of an erase command.
     pub dies_erasing: Option<usize>,
+    /// Stop answering once when a block at this address is read.
+    pub dies_reading: Option<usize>,
     /// The board belongs to a tailnet already, or the peer knows its key.
     pub registered: bool,
     /// Between two reports.
@@ -366,6 +368,8 @@ pub struct Behaviour {
     pub chip: u32,
     /// Instead of the address in the tunnel
     pub address: Option<[u8; 4]>,
+    /// The flags of the security state. Bit 0 is secure boot.
+    pub security: u32,
 }
 
 impl Default for Behaviour {
@@ -374,6 +378,7 @@ impl Default for Behaviour {
             block: Duration::ZERO,
             dies_after: None,
             dies_erasing: None,
+            dies_reading: None,
             registered: false,
             pace: Duration::from_millis(30),
             login: Duration::from_millis(200),
@@ -381,6 +386,7 @@ impl Default for Behaviour {
             signal: -63,
             chip: 5,
             address: None,
+            security: 0,
         }
     }
 }
@@ -580,10 +586,13 @@ impl Machine {
                 0x09 => {
                     registers.insert(u32_at(d, 0), u32_at(d, 4));
                 }
+                // Only the stub answers a synchronisation with zero.
+                0x08 => value = u32::from(!stub),
                 0x14 => {
+                    let b = self.behaviour.lock().unwrap();
                     data = vec![0; 20];
-                    let chip = self.behaviour.lock().unwrap().chip;
-                    data[12..16].copy_from_slice(&chip.to_le_bytes());
+                    data[..4].copy_from_slice(&b.security.to_le_bytes());
+                    data[12..16].copy_from_slice(&b.chip.to_le_bytes());
                 }
                 0x02 | 0x10 => {
                     writes += 1;
@@ -627,6 +636,12 @@ impl Machine {
                 0xd2 => {
                     let (at, n) = (u32_at(d, 0) as usize, u32_at(d, 4) as usize);
                     let block = u32_at(d, 8) as usize;
+                    let mut behaviour = self.behaviour.lock().unwrap();
+                    if behaviour.dies_reading.take_if(|a| *a == at).is_some() {
+                        drop(behaviour);
+                        while self.frame(Duration::from_secs(1)).is_ok() {}
+                        return Next::Reset;
+                    }
                     read = Some((self.flash.lock().unwrap()[at..at + n].to_vec(), block));
                 }
                 _ => {}

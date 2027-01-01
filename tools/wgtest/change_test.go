@@ -319,3 +319,30 @@ func TestBoardManagers(t *testing.T) {
 	s.answers('I', 26)
 	list(1)
 }
+
+// This image has no routes: it says so, and stores nothing.
+func TestBoardRoute(t *testing.T) {
+	s := newBoardSetup(t, hostAddress)
+	s.reports(stateConnected, 30*time.Second)
+	s.answers('I', 26)
+	record := make([]byte, 70)
+	copy(record, []byte{0, 0, 0, 0, 1, 0, 10, 0, 0, 9, 7})
+	copy(record[11:], "example")
+	copy(record[49:], []byte{1, 6, 1, 443 >> 8, 443 & 0xff})
+	for _, c := range []struct {
+		request []byte
+		result  byte
+	}{{nil, 0}, {record, 6}, {make([]byte, 4), 6}, {nil, 0}} {
+		want := make([]byte, 62)
+		copy(want, []byte{0, 60, c.result, 0, 6, 0})
+		copy(want[45:], bytes.Repeat([]byte{0xff}, 8))
+		want[57] = 4
+		b, err := s.peer.request('R', uint32(len(c.request)), c.request, len(want))
+		if err != nil || !bytes.Equal(b, want) {
+			t.Fatalf("answer %v instead of %v: %v", b, want, err)
+		}
+	}
+	if s.contains(record[4:]) {
+		t.Error("the record is in flash")
+	}
+}

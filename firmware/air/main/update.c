@@ -14,12 +14,12 @@
 #define OPTIONS_MAGIC 0x4f505350 // "PSPO"
 
 // What this build has and another one may lack. An update to such an image takes it away,
-// so both the board and the image say it. The meaning of a bit never changes. 8 is
-// reserved for an image that can store a route.
+// so both the board and the image say it. The meaning of a bit never changes. 1 belongs
+// to earlier images with a route that was built in.
 #ifdef CONFIG_ML_HOST_ROUTER
-#define HOST_ROUTE (sizeof CONFIG_ML_HOST_ROUTE > 1 ? 1 : 0)
+#define STORES_ROUTE 8
 #else
-#define HOST_ROUTE 0
+#define STORES_ROUTE 0
 #endif
 #ifdef CONFIG_ML_SUBNET_ROUTER
 #define SUBNET_ROUTER 2
@@ -41,7 +41,7 @@ typedef struct {
     uint32_t options;
 } release_t;
 const __attribute__((used, retain, section(".rodata_custom_desc"))) release_t air_release = {
-    RELEASE_MAGIC, AIR_SECURITY_VERSION, OPTIONS_MAGIC, HOST_ROUTE | SUBNET_ROUTER | SIGNED_UPDATES};
+    RELEASE_MAGIC, AIR_SECURITY_VERSION, OPTIONS_MAGIC, STORES_ROUTE | SUBNET_ROUTER | SIGNED_UPDATES};
 
 // How many bytes follow, the version as text, padded with zeros, the security version and
 // the options. New fields come last.

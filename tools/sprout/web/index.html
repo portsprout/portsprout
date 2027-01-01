@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <title>Portsprout</title>
     <link rel="icon" href="/mark.svg">
@@ -11,91 +11,125 @@
   </head>
   <body>
     <header>
-      <a id="home" href="#/">
-        <picture>
-          <source srcset="/logo-inverse.svg" media="(prefers-color-scheme: dark)">
-          <img src="/logo.svg" alt="Portsprout, your boards" width="164" height="30">
-        </picture>
+      <a id="home" href="#/" aria-label="Portsprout, your boards">
+        <svg class="logo" viewBox="0 0 580 106" aria-hidden="true">
+          <path class="sprout" fill-rule="evenodd" transform="translate(0 5) scale(.9375)" d="M7 3H56C79 3 91 17 91 38S77 73 56 73H36L7 94ZM30 22V48H39V55H59V48H68V22H62V30H57V22H51.5V30H46.5V22H41V30H36V22Z"/>
+          <path d="M 112.20,78 V 12.2 h 27.07 q 6.20,0 10.90,2.53 4.79,2.44 7.42,6.95 2.72,4.51 2.72,10.71 v 1.31 q 0,6.11 -2.82,10.71 -2.72,4.51 -7.52,7.05 -4.7,2.44 -10.71,2.44 H 124.61 V 78 Z m 12.40,-35.34 h 13.44 q 4.41,0 7.14,-2.44 2.72,-2.44 2.72,-6.67 v -0.94 q 0,-4.23 -2.72,-6.67 -2.72,-2.44 -7.14,-2.44 h -13.44 z m 60.91,36.66 q -6.95,0 -12.50,-2.82 -5.54,-2.82 -8.74,-8.17 -3.19,-5.35 -3.19,-12.87 v -1.50 q 0,-7.52 3.19,-12.87 3.19,-5.35 8.74,-8.17 5.54,-2.82 12.50,-2.82 6.95,0 12.50,2.82 5.54,2.82 8.74,8.17 3.19,5.35 3.19,12.87 v 1.50 q 0,7.52 -3.19,12.87 -3.19,5.35 -8.74,8.17 -5.54,2.82 -12.50,2.82 z m 0,-10.52 q 5.45,0 9.02,-3.47 3.57,-3.57 3.57,-10.15 v -0.94 q 0,-6.58 -3.57,-10.05 -3.47,-3.57 -9.02,-3.57 -5.45,0 -9.02,3.57 -3.57,3.47 -3.57,10.05 v 0.94 q 0,6.58 3.57,10.15 3.57,3.47 9.02,3.47 z M 215.98,78 V 31.37 h 11.65 v 5.26 h 1.69 q 1.03,-2.82 3.38,-4.13 2.44,-1.31 5.64,-1.31 h 5.64 v 10.52 h -5.82 q -4.51,0 -7.42,2.44 -2.91,2.35 -2.91,7.33 V 78 Z m 50.19,0 q -4.60,0 -7.52,-2.82 -2.82,-2.91 -2.82,-7.70 v -26.32 h -11.65 v -9.77 h 11.65 V 16.9 h 11.84 v 14.47 h 12.78 v 9.77 h -12.78 v 24.25 q 0,2.82 2.63,2.82 h 9.02 V 78 Z m 39.47,1.31 q -9.11,0 -14.94,-3.94 -5.82,-3.94 -7.05,-11.28 l 10.90,-2.82 q 0.65,3.29 2.16,5.17 1.59,1.88 3.85,2.72 2.35,0.75 5.07,0.75 4.13,0 6.11,-1.41 1.97,-1.50 1.97,-3.66 0,-2.16 -1.88,-3.29 -1.88,-1.22 -6.01,-1.97 l -2.63,-0.47 q -4.88,-0.94 -8.93,-2.53 -4.04,-1.69 -6.48,-4.60 -2.44,-2.91 -2.44,-7.52 0,-6.95 5.07,-10.62 5.07,-3.76 13.34,-3.76 7.80,0 12.97,3.47 5.17,3.47 6.76,9.11 l -10.99,3.38 q -0.75,-3.57 -3.10,-5.07 -2.25,-1.50 -5.64,-1.50 -3.38,0 -5.17,1.22 -1.78,1.12 -1.78,3.19 0,2.25 1.88,3.38 1.88,1.03 5.07,1.59 l 2.63,0.47 q 5.26,0.94 9.49,2.53 4.32,1.50 6.76,4.41 2.53,2.82 2.53,7.70 0,7.33 -5.35,11.37 -5.26,3.94 -14.19,3.94 z M 330.65,96.8 V 31.37 h 11.65 v 5.64 h 1.69 q 1.59,-2.72 4.98,-4.79 3.38,-2.16 9.68,-2.16 5.64,0 10.43,2.82 4.79,2.72 7.70,8.08 2.91,5.35 2.91,12.97 v 1.50 q 0,7.61 -2.91,12.97 -2.91,5.35 -7.70,8.17 -4.79,2.72 -10.43,2.72 -4.23,0 -7.14,-1.03 -2.82,-0.94 -4.60,-2.44 -1.69,-1.59 -2.72,-3.19 h -1.69 V 96.8 Z m 24.44,-27.82 q 5.54,0 9.11,-3.47 3.66,-3.57 3.66,-10.34 v -0.94 q 0,-6.76 -3.66,-10.24 -3.66,-3.57 -9.11,-3.57 -5.45,0 -9.11,3.57 -3.66,3.47 -3.66,10.24 v 0.94 q 0,6.76 3.66,10.34 3.66,3.47 9.11,3.47 z M 385.74,78 V 31.37 h 11.65 v 5.26 h 1.69 q 1.03,-2.82 3.38,-4.13 2.44,-1.31 5.64,-1.31 h 5.64 v 10.52 h -5.82 q -4.51,0 -7.42,2.44 -2.91,2.35 -2.91,7.33 V 78 Z m 52.82,1.31 q -6.95,0 -12.50,-2.82 -5.54,-2.82 -8.74,-8.17 -3.19,-5.35 -3.19,-12.87 v -1.50 q 0,-7.52 3.19,-12.87 3.19,-5.35 8.74,-8.17 5.54,-2.82 12.50,-2.82 6.95,0 12.50,2.82 5.54,2.82 8.74,8.17 3.19,5.35 3.19,12.87 v 1.50 q 0,7.52 -3.19,12.87 -3.19,5.35 -8.74,8.17 -5.54,2.82 -12.50,2.82 z m 0,-10.52 q 5.45,0 9.02,-3.47 3.57,-3.57 3.57,-10.15 v -0.94 q 0,-6.58 -3.57,-10.05 -3.47,-3.57 -9.02,-3.57 -5.45,0 -9.02,3.57 -3.57,3.47 -3.57,10.05 v 0.94 q 0,6.58 3.57,10.15 3.57,3.47 9.02,3.47 z m 48.22,9.96 q -5.45,0 -9.58,-2.44 -4.04,-2.53 -6.29,-6.95 -2.25,-4.41 -2.25,-10.15 V 31.37 h 11.84 V 58.26 q 0,5.26 2.53,7.89 2.63,2.63 7.42,2.63 5.45,0 8.46,-3.57 3.00,-3.66 3.00,-10.15 V 31.37 h 11.84 V 78 h -11.65 v -6.11 h -1.69 q -1.12,2.35 -4.23,4.60 -3.10,2.25 -9.4,2.25 z M 539.90,78 q -4.60,0 -7.52,-2.82 -2.82,-2.91 -2.82,-7.70 v -26.32 h -11.65 v -9.77 h 11.65 V 16.9 h 11.84 v 14.47 h 12.78 v 9.77 h -12.78 v 24.25 q 0,2.82 2.63,2.82 h 9.02 V 78 Z"/>
+        </svg>
       </a>
       <div id="corner"></div>
     </header>
-    <main><noscript><h1>This page needs JavaScript.</h1></noscript></main>
-    <div id="scene" hidden>
-      <svg id="way" role="img" viewBox="-136 65 1090 270" fill="none">
-        <!-- The tunnel starts in the board and ends in the device. Router and internet carry it. -->
-        <g data-part="vpn">
-          <path class="tube" d="M900 164H1560V236H900Z"/>
-          <path class="wall" d="M900 164H1560M900 236H1560"/>
-        </g>
-        <g data-part="you">
-          <path class="tube" d="M1560 164H1850V236H1560Z"/>
-          <path class="wall" d="M1560 164H1850M1560 236H1850"/>
-        </g>
-        <g data-part="net">
-          <path class="line" d="M1330 200H1560" stroke-width="12"/>
-        </g>
-        <g data-part="you">
-          <path class="line" d="M1560 200H1850" stroke-width="12"/>
-        </g>
-        <g data-part="vpn">
-          <g class="light" stroke-width="4"><path class="thread" pathLength="1" d="M920 200H1560"/><path class="run" pathLength="1" d="M920 200H1560"/></g>
-        </g>
-        <g data-part="you">
-          <g class="light" stroke-width="4"><path class="thread" pathLength="1" d="M1560 200H1810"/><path class="run" pathLength="1" d="M1560 200H1810"/></g>
-        </g>
-        <g data-part="wifi" stroke-width="8" stroke-linecap="round">
-          <path class="line" d="M952.1 157.8A64 64 0 0 1 952.1 242.2M977.7 135.4A98 98 0 0 1 977.7 264.6M1003.2 113A132 132 0 0 1 1003.2 287"/>
-          <path class="wave" d="M952.1 157.8A64 64 0 0 1 952.1 242.2"/>
-          <path class="wave" d="M977.7 135.4A98 98 0 0 1 977.7 264.6"/>
-          <path class="wave" d="M1003.2 113A132 132 0 0 1 1003.2 287"/>
-        </g>
-        <g data-part="wifi">
-          <g class="cut"><circle class="bg" cx="1108" cy="200" r="29"/><circle class="bad" cx="1108" cy="200" r="23"/><path d="M1100 192L1116 208M1116 192L1100 208"/></g>
-          <path class="line" d="M1210 172V108M1310 172V108" stroke-width="8" stroke-linecap="round"/>
-          <rect class="line paper" x="1180" y="172" width="160" height="56" rx="14" stroke-width="5"/>
-          <circle class="lamp" cx="1206" cy="200" r="5"/>
-          <path class="pale" d="M1284 200H1314" stroke-width="5"/>
-        </g>
-        <g data-part="net">
-          <circle class="line paper" cx="1560" cy="200" r="54" stroke-width="5"/>
-          <path class="line" d="M1560 146A23 54 0 0 1 1560 254A23 54 0 0 1 1560 146M1506 200H1614M1515 171H1605M1515 229H1605" stroke-width="4"/>
-          <g class="cut"><circle class="bg" cx="1424" cy="200" r="29"/><circle class="bad" cx="1424" cy="200" r="23"/><path d="M1416 192L1432 208M1432 192L1416 208"/></g>
-        </g>
-        <g data-part="vpn">
-          <g class="cut"><circle class="bg" cx="1424" cy="200" r="29"/><circle class="bad" cx="1424" cy="200" r="23"/><path d="M1416 192L1432 208M1432 192L1416 208"/></g>
-        </g>
-        <g data-part="you">
-          <rect class="line paper" x="1800" y="100" width="106" height="200" rx="20" stroke-width="5"/>
-          <path class="line" d="M1843 118H1863" stroke-width="6" stroke-linecap="round"/>
-          <path class="thread tick" pathLength="1" d="M1829 203 1846 220 1878 183"/>
-          <g class="cut"><circle class="bg" cx="1706" cy="200" r="29"/><circle class="bad" cx="1706" cy="200" r="23"/><path d="M1698 192L1714 208M1714 192L1698 208"/></g>
-        </g>
-        <g data-part="cable">
-          <g class="plug">
-            <path class="ink" id="lead" d="M20 200H572" stroke-width="12"/>
-            <rect class="ink metal" x="662" y="166" width="70" height="68" rx="11" stroke-width="4"/>
-            <path class="solid" d="M570.5 194H572Q584 194 586 178Q588 158 606 158H662A12 12 0 0 1 674 170V230A12 12 0 0 1 662 242H606Q588 242 586 222Q584 206 572 206H570.5Z"/>
-            <path class="grip" d="M618 184V216M630 184V216M642 184V216"/>
-            <g class="light laptop" stroke-width="3"><path class="thread" pathLength="1" d="M130 200H560"/><path class="run" pathLength="1" d="M130 200H560"/></g>
-            <g class="light charger" stroke-width="3"><path class="thread" pathLength="1" d="M476 200H560"/><path class="run" pathLength="1" d="M476 200H560"/></g>
-          </g>
-        </g>
-        <g class="laptop">
-          <rect class="ink paper" x="-74" y="74" width="176" height="118" rx="10" stroke-width="5"/>
-          <path class="grey" d="M-50 104H26M-50 122H50" stroke-width="6" stroke-linecap="round"/>
-          <rect class="signal" x="-53" y="144" width="48" height="18" rx="4"/>
-          <path class="solid" d="M-112 189H140V199A13 13 0 0 1 127 212H-99A13 13 0 0 1 -112 199Z"/>
-          <path class="off" d="M-6 189H34A6 6 0 0 1 28 195H0A6 6 0 0 1 -6 189Z"/>
-        </g>
-        <g class="charger">
-          <rect class="ink paper" x="332" y="124" width="112" height="152" rx="14" stroke-width="5"/>
-          <rect class="solid" x="368" y="154" width="104" height="92" rx="14"/>
-          <rect class="off" x="468" y="184" width="10" height="32" rx="3"/>
-        </g>
-        <g data-part="cable">
-          <g class="cut"><circle class="bg" cx="524" cy="200" r="29"/><circle class="bad" cx="524" cy="200" r="23"/><path d="M516 192L532 208M532 192L516 208"/></g>
-        </g>
-        <g data-part="board" transform="translate(686 105)">
+    <main>
+      <div id="picture" class="field" hidden>
+        <div class="frame">
+          <div id="scene" hidden>
+            <svg id="way" role="img" viewBox="470 52 480 296" fill="none">
+              <!-- The tunnel starts in the board and ends in the device. Router and internet carry it. -->
+              <g data-part="vpn">
+                <path class="tube" d="M900 164H1560V236H900Z"/>
+                <path class="wall" d="M900 164H1560M900 236H1560"/>
+              </g>
+              <g data-part="you">
+                <path class="tube" d="M1560 164H1850V236H1560Z"/>
+                <path class="wall" d="M1560 164H1850M1560 236H1850"/>
+              </g>
+              <g data-part="net">
+                <path class="edge" d="M1330 200H1560" stroke-width="12"/>
+              </g>
+              <g data-part="you">
+                <path class="edge" d="M1560 200H1850" stroke-width="12"/>
+              </g>
+              <g data-part="vpn">
+                <g class="light" stroke-width="4"><path class="thread" pathLength="1" d="M920 200H1560"/><path class="run" pathLength="1" d="M920 200H1560"/></g>
+              </g>
+              <g data-part="you">
+                <g class="light" stroke-width="4"><path class="thread" pathLength="1" d="M1560 200H1810"/><path class="run" pathLength="1" d="M1560 200H1810"/></g>
+              </g>
+              <g data-part="wifi" stroke-width="8" stroke-linecap="round">
+                <path class="edge" d="M952.1 157.8A64 64 0 0 1 952.1 242.2M977.7 135.4A98 98 0 0 1 977.7 264.6M1003.2 113A132 132 0 0 1 1003.2 287"/>
+                <path class="wave" d="M952.1 157.8A64 64 0 0 1 952.1 242.2"/>
+                <path class="wave" d="M977.7 135.4A98 98 0 0 1 977.7 264.6"/>
+                <path class="wave" d="M1003.2 113A132 132 0 0 1 1003.2 287"/>
+              </g>
+              <g data-part="wifi">
+                <g class="cut"><circle class="bg" cx="1108" cy="200" r="29"/><circle class="bad" cx="1108" cy="200" r="23"/><path d="M1100 192L1116 208M1116 192L1100 208"/></g>
+                <path class="edge" d="M1210 172V108M1310 172V108" stroke-width="8" stroke-linecap="round"/>
+                <rect class="edge paper" x="1180" y="172" width="160" height="56" rx="14" stroke-width="5"/>
+                <circle class="lamp" cx="1206" cy="200" r="5"/>
+                <path class="pale" d="M1284 200H1314" stroke-width="5"/>
+              </g>
+              <g data-part="net">
+                <circle class="edge paper" cx="1560" cy="200" r="54" stroke-width="5"/>
+                <path class="edge" d="M1560 146A23 54 0 0 1 1560 254A23 54 0 0 1 1560 146M1506 200H1614M1515 171H1605M1515 229H1605" stroke-width="4"/>
+                <g class="cut"><circle class="bg" cx="1424" cy="200" r="29"/><circle class="bad" cx="1424" cy="200" r="23"/><path d="M1416 192L1432 208M1432 192L1416 208"/></g>
+              </g>
+              <g data-part="vpn">
+                <g class="cut"><circle class="bg" cx="1424" cy="200" r="29"/><circle class="bad" cx="1424" cy="200" r="23"/><path d="M1416 192L1432 208M1432 192L1416 208"/></g>
+              </g>
+              <g data-part="you">
+                <rect class="edge paper" x="1800" y="100" width="106" height="200" rx="20" stroke-width="5"/>
+                <path class="edge" d="M1843 118H1863" stroke-width="6" stroke-linecap="round"/>
+                <path class="thread tick" pathLength="1" d="M1829 203 1846 220 1878 183"/>
+                <g class="cut"><circle class="bg" cx="1706" cy="200" r="29"/><circle class="bad" cx="1706" cy="200" r="23"/><path d="M1698 192L1714 208M1714 192L1698 208"/></g>
+              </g>
+              <g data-part="cable">
+                <g class="plug">
+                  <path class="ink" id="lead" d="M-900 200H572" stroke-width="12"/>
+                  <rect class="ink metal" x="662" y="166" width="70" height="68" rx="11" stroke-width="4"/>
+                  <path class="solid" d="M570.5 194H572Q584 194 586 178Q588 158 606 158H662A12 12 0 0 1 674 170V230A12 12 0 0 1 662 242H606Q588 242 586 222Q584 206 572 206H570.5Z"/>
+                  <path class="grip" d="M618 184V216M630 184V216M642 184V216"/>
+                  <g class="light laptop" stroke-width="3"><path class="thread" pathLength="1" d="M130 200H560"/><path class="run" pathLength="1" d="M130 200H560"/></g>
+                  <g class="light charger" stroke-width="3"><path class="thread" pathLength="1" d="M476 200H560"/><path class="run" pathLength="1" d="M476 200H560"/></g>
+                </g>
+              </g>
+              <g class="laptop">
+                <rect class="ink paper" x="-74" y="74" width="176" height="118" rx="10" stroke-width="5"/>
+                <path class="grey" d="M-50 104H26M-50 122H50" stroke-width="6" stroke-linecap="round"/>
+                <rect class="signal" x="-53" y="144" width="48" height="18" rx="4"/>
+                <path class="solid" d="M-112 189H140V199A13 13 0 0 1 127 212H-99A13 13 0 0 1 -112 199Z"/>
+                <path class="off" d="M-6 189H34A6 6 0 0 1 28 195H0A6 6 0 0 1 -6 189Z"/>
+              </g>
+              <g class="charger">
+                <rect class="ink paper" x="332" y="124" width="112" height="152" rx="14" stroke-width="5"/>
+                <rect class="solid" x="368" y="154" width="104" height="92" rx="14"/>
+                <rect class="off" x="468" y="184" width="10" height="32" rx="3"/>
+              </g>
+              <g data-part="cable">
+                <g class="cut"><circle class="bg" cx="524" cy="200" r="29"/><circle class="bad" cx="524" cy="200" r="23"/><path d="M516 192L532 208M532 192L516 208"/></g>
+              </g>
+              <g data-part="board" transform="translate(686 105)">
+                <rect class="pcb" width="240" height="190" rx="10"/>
+                <path stroke="#b9b2ff" stroke-width="4" d="M25.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M52.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M79.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M106.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M133.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M160.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M187.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M214.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M25.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M52.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M79.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M106.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M133.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M160.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M187.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M214.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0"/>
+                <path stroke="#8d86a5" stroke-width="4" d="M120 46h8M120 54h8M196 46h8M208 46h8M196 54h8M208 54h8M120 135h8M120 143h8"/>
+                <rect x="138" y="138" width="22" height="16" rx="2" fill="#514770"/>
+                <rect x="178" y="136" width="28" height="18" rx="3" fill="#dedbe8"/>
+                <rect x="182" y="140" width="20" height="10" rx="1.5" stroke="#a49fb6" stroke-width="1.5"/>
+                <rect class="socket" x="-10" y="52" width="82" height="86" rx="10"/>
+                <path d="M50 74H60M50 116H60" stroke="#8d86a5" stroke-width="3" stroke-linecap="round"/>
+                <path d="M4 56V134" stroke="#a49fb6" stroke-width="2"/>
+                <rect x="82" y="56" width="28" height="24" rx="4" fill="#dedbe8"/><circle cx="96" cy="68" r="7" fill="#514770"/>
+                <rect x="82" y="110" width="28" height="24" rx="4" fill="#dedbe8"/><circle cx="96" cy="122" r="7" fill="#514770"/>
+                <g transform="rotate(45 156 95)"><rect x="127" y="66" width="58" height="58" rx="5" fill="#514770"/><rect class="chip" x="127" y="66" width="58" height="58" rx="5"/></g>
+                <path transform="translate(139.8 79) scale(.33)" fill="#f6f5fb" fill-rule="evenodd" d="M7 3H56C79 3 91 17 91 38S77 73 56 73H36L7 94ZM30 22V48H39V55H59V48H68V22H62V30H57V22H51.5V30H46.5V22H41V30H36V22Z"/>
+                <rect x="208" y="64" width="20" height="62" rx="3" fill="#b9b2ff"/>
+                <path d="M208 69H228M208 121H228" stroke="#f6f5fb" stroke-width="10"/>
+                <circle class="halo" cx="58" cy="153" r="11"/><circle class="led" cx="58" cy="153" r="4.5"/>
+              </g>
+              <g data-part="board">
+                <g class="cut"><circle class="bg" cx="842" cy="200" r="29"/><circle class="bad" cx="842" cy="200" r="23"/><path d="M834 192L850 208M850 192L834 208"/></g>
+              </g>
+            </svg>
+          </div>
+          <div id="stops"></div>
+        </div>
+      </div>
+      <div id="page"><noscript><h1>This page needs JavaScript.</h1></noscript></div>
+    </main>
+    <!-- A board as a stop of the line. The ground keeps the line behind it out of sight. -->
+    <template id="board">
+      <svg viewBox="-12 -4 256 198" fill="none" aria-hidden="true">
+        <g class="ground"><rect width="240" height="190" rx="10"/><rect x="-10" y="52" width="82" height="86" rx="10"/></g>
+        <g class="front">
           <rect class="pcb" width="240" height="190" rx="10"/>
           <path stroke="#b9b2ff" stroke-width="4" d="M25.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M52.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M79.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M106.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M133.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M160.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M187.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M214.5 14a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M25.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M52.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M79.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M106.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M133.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M160.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M187.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0M214.5 176a5.5 5.5 0 1 1 -11 0a5.5 5.5 0 1 1 11 0"/>
           <path stroke="#8d86a5" stroke-width="4" d="M120 46h8M120 54h8M196 46h8M208 46h8M196 54h8M208 54h8M120 135h8M120 143h8"/>
@@ -113,10 +147,7 @@
           <path d="M208 69H228M208 121H228" stroke="#f6f5fb" stroke-width="10"/>
           <circle class="halo" cx="58" cy="153" r="11"/><circle class="led" cx="58" cy="153" r="4.5"/>
         </g>
-        <g data-part="board">
-          <g class="cut"><circle class="bg" cx="842" cy="200" r="29"/><circle class="bad" cx="842" cy="200" r="23"/><path d="M834 192L850 208M850 192L834 208"/></g>
-        </g>
       </svg>
-    </div>
+    </template>
   </body>
 </html>

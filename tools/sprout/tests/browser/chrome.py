@@ -118,7 +118,8 @@ class Page:
 
     @property
     def title(self):
-        return self.run("document.querySelector('h1')?.textContent")
+        # The page keeps some words together with a mark that nobody sees.
+        return self.run(r"document.querySelector('h1')?.textContent.replaceAll('\u2060', '')")
 
     @property
     def text(self):
@@ -150,7 +151,7 @@ class Page:
         name = json.dumps(label)
         find = f"""(() => {{
             const all = [...document.querySelectorAll('a, button, summary, label.choice')];
-            const e = all.find((e) => !e.disabled
+            const e = all.find((e) => e.ariaDisabled !== 'true'
                 && [e.textContent, e.querySelector('b')?.textContent, e.ariaLabel].includes({name}));
             if (!e) return null;
             e.scrollIntoView({{ block: 'nearest', behavior: 'instant' }});

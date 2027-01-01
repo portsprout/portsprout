@@ -1,19 +1,12 @@
-// The drawing: which part of the way is shown, and the state of each part.
+// The drawing of the guide: which part of the way is shown, and the state of each part.
+// What a view has to show. The drawing goes on outside of it if there is room.
 const VIEWS = {
-  plug: [-136, 65, 1090, 270],
-  cable: [-136, 65, 1090, 270],
-  wifi: [640, 65, 800, 270],
-  tunnel: [645, 65, 1300, 270],
-  all: [300, 65, 1640, 270],
+  plug: [470, 52, 480, 296],
+  wifi: [676, 52, 820, 296],
+  tunnel: [676, 52, 1450, 296],
 };
 /** What a view shows although nothing is said about it. */
-const PALE = {
-  plug: [],
-  cable: [],
-  wifi: ['wifi'],
-  tunnel: ['wifi', 'net', 'vpn', 'you'],
-  all: ['wifi', 'net', 'vpn', 'you'],
-};
+const PALE = { plug: [], wifi: ['wifi'], tunnel: ['wifi', 'net', 'vpn', 'you'] };
 const scene = document.getElementById('scene');
 const svg = document.getElementById('way');
 let at = VIEWS.plug;
@@ -21,11 +14,11 @@ let shown = '';
 let frame = 0;
 
 /**
- * `way`: a view, words for the size and the source of power, a state for each part and
- * a text for people who do not see it, such as `plug tall cable=on board=busy|The text`.
+ * `way`: a view, words for the source of power, a state for each part and a text for
+ * people who do not see it, such as `plug cable=on board=busy|The text`.
  * A part is on, off, busy, back, broken or idle.
  */
-export function show(way) {
+export function show(way = '') {
   if (way === shown) return;
   const first = shown === '';
   shown = way;
@@ -34,11 +27,11 @@ export function show(way) {
   const [words, label] = way.split('|');
   const [view, ...rest] = words.split(' ');
   const states = new Map(rest.filter((w) => w.includes('=')).map((w) => w.split('=')));
-  scene.className = [view, ...rest.filter((w) => !w.includes('='))].join(' ');
   svg.setAttribute('aria-label', label);
-  svg.dataset.from = rest.includes('charger') ? 'charger' : 'laptop';
-  const start = rest.includes('charger') ? 440 : 20;
-  document.getElementById('lead').setAttribute('d', `M${start} 200H572`);
+  const charger = rest.includes('charger');
+  svg.dataset.from = charger ? 'charger' : 'laptop';
+  // The cable comes from outside if the computer is at its other end.
+  document.getElementById('lead').setAttribute('d', `M${charger ? 440 : -900} 200H572`);
   for (const part of svg.querySelectorAll('[data-part]')) {
     const name = part.dataset.part;
     const always = name === 'cable' || name === 'board' || PALE[view].includes(name);

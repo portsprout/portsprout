@@ -14,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use http::{Guard, Request, Response, refusal};
-use sprout::app::{Listed, Sign, WEAK, image_error};
+use sprout::app::{Listed, Sign, image_error};
 use sprout::files;
 use sprout::flash::Release;
 use sprout::fleet::{Card, Choice, Effect, Fleet, Mark, News, span};
@@ -45,12 +45,12 @@ macro_rules! design {
         include_bytes!(concat!("../../../design/", $name))
     };
 }
-const FILES: [(&str, &str, &[u8]); 20] = [
+const FILES: [(&str, &str, &[u8]); 19] = [
     ("/", HTML, include_bytes!("../web/index.html")),
     ("/style.css", CSS, include_bytes!("../web/style.css")),
     ("/app.js", SCRIPT, include_bytes!("../web/app.js")),
-    ("/advanced.js", SCRIPT, include_bytes!("../web/advanced.js")),
     ("/api.js", SCRIPT, include_bytes!("../web/api.js")),
+    ("/board.js", SCRIPT, include_bytes!("../web/board.js")),
     ("/boards.js", SCRIPT, include_bytes!("../web/boards.js")),
     ("/setup.js", SCRIPT, include_bytes!("../web/setup.js")),
     ("/move.js", SCRIPT, include_bytes!("../web/move.js")),
@@ -58,9 +58,8 @@ const FILES: [(&str, &str, &[u8]); 20] = [
     ("/versions.js", SCRIPT, include_bytes!("../web/versions.js")),
     ("/view.js", SCRIPT, include_bytes!("../web/view.js")),
     ("/way.js", SCRIPT, include_bytes!("../web/way.js")),
+    ("/words.js", SCRIPT, include_bytes!("../web/words.js")),
     ("/mark.svg", SVG, design!("mark.svg")),
-    ("/logo.svg", SVG, design!("logo.svg")),
-    ("/logo-inverse.svg", SVG, design!("logo-inverse.svg")),
     ("/sans.ttf", FONT, design!("SpaceGrotesk_400Regular.ttf")),
     ("/sans-bold.ttf", FONT, design!("SpaceGrotesk_700Bold.ttf")),
     ("/mono.ttf", FONT, design!("DMMono_400Regular.ttf")),
@@ -523,14 +522,15 @@ fn card(c: Card) -> Json {
         ("networks", d.networks.clone().into()),
         ("sign", sign.into()),
         ("state", c.line.state.into()),
-        ("signal", c.line.signal.map(|s| s.1).into()),
+        ("signal", c.line.signal.clone().map(|s| s.1).into()),
         (
             "shares",
             c.info
                 .is_some_and(|i| sprout::access::able(i.options))
                 .into(),
         ),
-        ("weak", c.info.is_some_and(|i| i.signal < WEAK).into()),
+        // Of four. Less than three is weak.
+        ("bars", c.line.signal.map(|s| s.0).into()),
         ("uptime", c.info.map(|i| span(i.uptime)).into()),
         ("free", c.info.map(|i| kilobytes(i.free)).into()),
         ("lowest", c.info.map(|i| kilobytes(i.lowest)).into()),

@@ -73,24 +73,35 @@ class Web(unittest.TestCase):
         cls.chrome = Chrome(profile.name)
         cls.addClassCleanup(cls.chrome.close)
 
-    def open(self, *arguments):
+    def start(self, *arguments):
         sprout = Sprout(*arguments)
         self.addCleanup(sprout.close)
         page = Page(self.chrome, sprout.address)
         self.addCleanup(page.close)
         self.addCleanup(lambda: self.assertEqual(page.messages, []))
         page.wait("Your boards.")
+        return page
+
+    def open(self, *arguments):
+        page = self.start(*arguments)
         page.press("Set up a board")
-        page.wait("Let’s set up")
-        page.press("Connect device")
-        page.wait("How would you like to connect?")
+        page.wait("Connect the board.")
+        page.wait("How do you want to reach it?")
         return page
 
     def open_wifi(self, *arguments):
         page = self.open(*arguments)
         page.press("Continue")
-        page.wait("Connect to your Wi-Fi.")
+        page.wait("Which Wi-Fi will it use?")
         return page
+
+    def open_board(self, page, name):
+        page.press(name)
+        page.wait(f"{name} is connected.", 10)
+
+    def home(self, page):
+        page.press("Your boards")
+        page.wait("Your boards.")
 
     def refresh(self, page):
         """Waits until the page has asked for the state three times and drawn it."""
@@ -104,118 +115,76 @@ class Web(unittest.TestCase):
         page.run("new Promise((done) => setTimeout(done, 100))")
 
     def test_the_address_of_a_board_can_be_copied(self):
-        sprout = Sprout("blank")
-        self.addCleanup(sprout.close)
-        page = Page(self.chrome, sprout.address)
-        self.addCleanup(page.close)
-        self.addCleanup(lambda: self.assertEqual(page.messages, []))
-        page.wait("Your boards.")
+        page = self.start("blank")
         # The clipboard of the computer stays as it is.
         page.run("window.copied = []; navigator.clipboard.writeText = async (text) => {"
                  "if (window.refuse) throw new Error(); window.copied.push(text); }")
-        page.press("Home")
-        page.wait("Home is connected.", 10)
-        place = page.run("location.hash")
+        self.open_board(page, "Home")
         address = page.run("decodeURIComponent(location.hash)").rsplit("/", 1)[1]
         said = "document.querySelector('.copying [role=status]').textContent"
-        for base in ("", "/advanced"):
-            page.run(f"location.hash = '{place}{base}'")
-            page.wait("Home")
-            page.press(f"Copy {address}")
-            self.assertEqual(page.run(said), "Copied")
-            self.assertEqual(page.run("document.activeElement.ariaLabel"), f"Copy {address}")
-            self.refresh(page)
-            time.sleep(1)
-            self.assertEqual(page.run(said), "")
-        self.assertEqual(page.run("window.copied"), [address, address])
+        page.press(f"Copy {address}")
+        self.assertEqual(page.run(said), "Copied")
+        self.assertEqual(page.run("document.activeElement.ariaLabel"), f"Copy {address}")
+        self.refresh(page)
+        time.sleep(1)
+        self.assertEqual(page.run(said), "")
+        self.assertEqual(page.run("window.copied"), [address])
         page.run("window.refuse = true")
         page.press(f"Copy {address}")
         self.refresh(page)
         self.assertIn("Select the text instead.", page.text)
         self.assertEqual(page.run(said), "")
-        page.press("Your boards")
-        page.wait("Your boards.")
+        self.home(page)
 
     def test_a_board_learns_the_network_of_another_place(self):
-        sprout = Sprout("blank")
-        self.addCleanup(sprout.close)
-        page = Page(self.chrome, sprout.address)
-        self.addCleanup(page.close)
-        self.addCleanup(lambda: self.assertEqual(page.messages, []))
-        page.wait("Your boards.")
-        page.press("Workshop")
-        page.wait("Workshop is connected.", 10)
+        page = self.start("blank")
+        self.open_board(page, "Workshop")
         page.press("Take it to another place")
-        page.wait("Take Workshop to another place.")
+        page.wait("Which Wi-Fi is there?")
         page.fill("name", "example-cabin")
         page.fill("passphrase", "short")
-        page.press("Add network")
+        page.press("Continue")
         page.wait_text("8 to 63")
         self.assertEqual(page.run("document.querySelector('[name=name]').value"), "example-cabin")
         # Chrome notes the refusal.
         self.assertIn("status of 400", page.messages.pop())
         page.fill("passphrase", "not a secret")
-        page.press("Add network")
-        page.wait("Workshop can move.")
+        page.press("Continue")
+        page.wait("Workshop is ready to move.")
         self.assertIn("Shared services stay closed there", page.text)
-        page.press("Network")
-        page.wait("Take Workshop to another place.")
+        page.press("The Wi-Fi there")
+        page.wait("Which Wi-Fi is there?")
         self.assertIn("example-cabin", page.text)
         self.assertEqual(page.run("document.querySelector('[name=passphrase]').value"), "")
         page.press("It knows the Wi-Fi there")
-        page.wait("Workshop can move.")
+        page.wait("Workshop is ready to move.")
         page.press("Done")
         page.wait("Workshop is connected.")
 
         # A board that cannot share anything says nothing about it.
-        page.press("Your boards")
-        page.wait("Your boards.")
-        page.press("Home")
-        page.wait("Home is connected.", 10)
+        self.home(page)
+        self.open_board(page, "Home")
         page.press("Take it to another place")
-        page.wait("Take Home to another place.")
+        page.wait("Which Wi-Fi is there?")
         page.press("It knows the Wi-Fi there")
-        page.wait("Home can move.")
+        page.wait("Home is ready to move.")
         self.assertNotIn("service", page.text)
 
     def test_a_service_is_shared_after_a_question(self):
-        sprout = Sprout("blank")
-        self.addCleanup(sprout.close)
-        page = Page(self.chrome, sprout.address)
-        self.addCleanup(page.close)
-        self.addCleanup(lambda: self.assertEqual(page.messages, []))
-        page.wait("Your boards.")
+        page = self.start("blank")
         # A board that cannot share anything does not offer it.
-        page.press("Home")
-        page.wait("Home is connected.", 10)
+        self.open_board(page, "Home")
         self.refresh(page)
         self.assertNotIn("service", page.text)
-        page.press("Your boards")
-        page.wait("Your boards.")
-        page.press("Workshop")
-        page.wait("Workshop is connected.", 10)
-        # The buttons do not move when the answer of the board comes.
-        places = ("[...document.querySelectorAll('main .actions > *')]"
-                  ".map((e) => [e.textContent, e.offsetLeft, e.offsetTop])")
-        page.run("window.quick = window.fetch; window.fetch = async (path, ...rest) => {"
-                 "if (path.endsWith('/access')) await new Promise((go) => setTimeout(go, 1000));"
-                 "return window.quick(path, ...rest); }")
-        page.press("Your boards")
-        page.wait("Your boards.")
-        page.press("Workshop")
-        page.wait_text("Asking the board")
-        before = page.run(places)
-        self.assertEqual(before[0][0], "Add a service")
-        page.wait_text("None")
-        self.assertEqual(page.run(places), before)
-        page.run("window.fetch = window.quick")
+        self.home(page)
+        self.open_board(page, "Workshop")
         self.assertIn("The newest version.", page.text)
-        self.assertRegex(page.text, r"Running for \d+ \w+\. Read through the tunnel")
+        self.assertRegex(page.text, r"Running for \d+ minutes?\.")
 
         page.press("Add a service")
         page.wait("What do you want to reach?")
         page.press("Home Assistant")
-        page.wait("Home Assistant.")
+        page.wait("Where is Home Assistant?")
         page.wait_text("Address of the device")
         page.fill("host", "192.0.2.10")
         page.press("Continue")
@@ -225,67 +194,78 @@ class Web(unittest.TestCase):
         self.assertIn("status of 400", page.messages.pop())
         page.fill("host", HOST)
         page.press("Continue")
-        page.wait("Share this?")
+        page.wait("Share Home Assistant?")
         for text in ("Through Workshop", HOST, "TCP port 8123", "network example-wifi"):
             page.wait_text(text)
         # Until a person agrees, nothing is open.
         page.press("Cancel")
-        page.wait("Shared through Workshop.")
+        page.wait("Workshop is connected.")
         page.wait_text("Nothing on the network of the board is shared.")
 
         page.press("Add a service")
         page.wait("What do you want to reach?")
         page.press("Printer")
-        page.wait("Printer.")
+        page.wait("Where is the printer?")
         page.wait_text("Address of the device")
         page.fill("host", HOST)
         page.press("Continue")
-        page.wait("Share this?")
+        page.wait("Share Printer?")
         page.wait_text("TCP port 631")
         page.press("Share")
-        page.wait("Shared through Workshop.", 60)
+        page.wait("Workshop is connected.", 60)
         page.wait_text("Open to everybody whom the rules of the VPN admit.")
-        page.wait_text("On any other network the services stay closed.")
+        page.wait_text("On any other network than example-wifi they stay closed.")
         # Open says nothing about the device.
         page.wait_text("Nothing has come from")
 
-        # Taking something away needs no question.
-        page.press("Turn off Printer")
+        # Taking something away needs no question, and the switch keeps the keyboard.
+        switch = ("[document.activeElement.ariaLabel, document.activeElement.ariaChecked,"
+                  " document.activeElement.ariaDisabled]")
+        page.press("Share Printer")
         page.wait_text("Nothing can be reached.")
-        self.assertEqual(page.focus, "Turn on")
-        page.press("Turn on Printer")
-        page.wait("Share this?")
+        self.refresh(page)
+        self.assertEqual(page.run(switch), ["Share Printer", "false", None])
+        # Opening it again does, next to the switch.
+        page.press("Share Printer")
+        page.wait_text("others in your VPN can then reach Printer")
+        self.assertIn("Turned off", page.text)
+        page.press("Cancel")
+        self.refresh(page)
+        self.assertNotIn("can then reach", page.text)
+        page.press("Share Printer")
+        page.wait_text("others in your VPN can then reach Printer")
         page.press("Share")
-        page.wait("Shared through Workshop.")
         page.wait_text("Open to everybody")
+        self.refresh(page)
+        self.assertNotIn("can then reach", page.text)
+        self.assertEqual(page.run(switch), ["Share Printer", "true", None])
 
         # Another device takes the place of the first.
         page.press("Add a service")
         page.wait("What do you want to reach?")
         page.press("Custom service")
-        page.wait("Custom service.")
+        page.wait("Which service?")
         page.wait_text("Address of the device")
         self.assertEqual(page.run("document.querySelector('[name=host]').value"), HOST)
         page.fill("host", HOST + "1")
         page.fill("port", "udp:53")
         page.press("Continue")
-        page.wait("Share this?")
+        page.wait("Share UDP port 53?")
         page.wait_text("whose services are removed")
-        page.wait_text("UDP port 53")
         # The answers of the pages before do not appear on the next one.
         page.press("Cancel")
-        page.wait("Shared through Workshop.")
+        page.wait("Workshop is connected.")
         page.wait_text("Printer")
 
         page.press("Add a service")
         page.wait("What do you want to reach?")
         page.press("Web interface")
-        page.wait("Web interface.")
+        page.wait("Where is the web interface?")
         page.wait_text("Address of the device")
         page.press("Continue")
-        page.wait("Share this?")
+        page.wait("Share these?")
         page.press("Share")
-        page.wait("Shared through Workshop.")
+        page.wait("Workshop is connected.")
         page.wait_text("Open to everybody")
         # From now on the board is slow, except with changes.
         page.run("window.quick = window.fetch; window.fetch = async (path, ...rest) => {"
@@ -293,18 +273,19 @@ class Web(unittest.TestCase):
                  "return window.quick(path, ...rest); }")
         page.press("Turn all off")
         page.wait_text("Nothing can be reached.", 2)
-        self.assertNotIn("Turned on", page.text)
-        page.press("Turn on Printer")
-        page.wait("Share this?")
-        self.assertNotIn("Web interface", page.text)
+        self.assertEqual(page.run("document.querySelectorAll('[aria-checked=true]').length"), 0)
+        page.press("Share Printer")
+        page.wait_text("others in your VPN can then reach Printer (TCP port 631) on")
         page.press("Share")
-        page.wait("Shared through Workshop.")
         page.wait_text("Open to everybody")
-        # The focus does not go to the same button of the next service.
+        # Nothing else gets the focus of a service that is gone.
+        page.press("Printer")
+        page.wait_text("Address")
+        self.assertIn(f"{HOST}:631", page.text)
         page.press("Remove Printer")
         page.wait_text("Nothing can be reached.", 2)
         self.assertNotIn("Printer", page.text)
-        self.assertEqual(page.focus, "Shared through Workshop.")
+        self.assertEqual(page.focus, "Workshop is connected.")
 
         # An error says where it belongs if the person is somewhere else by then.
         page.run("window.fetch = async (path, ...rest) => {"
@@ -312,20 +293,43 @@ class Web(unittest.TestCase):
                  "await new Promise((go) => setTimeout(go, 1500));"
                  "return new Response(JSON.stringify({ error: 'No answer.' }),"
                  "{ status: 400, headers: { 'Content-Type': 'application/json' } }); }")
-        page.press("Remove Web interface")
-        page.press("Workshop")
-        page.wait("Workshop is connected.")
-        page.wait_text("Shared through Workshop. No answer.")
+        page.press("Remove all")
+        self.home(page)
+        page.wait_text("Workshop is connected. No answer.")
         page.run("window.fetch = window.quick")
-        page.press("Shared services")
-        page.wait("Shared through Workshop.")
+        self.open_board(page, "Workshop")
         page.wait_text("Web interface")
 
         page.press("Remove all")
         page.wait("Remove all services?")
         page.press("Remove all")
-        page.wait("Shared through Workshop.")
+        page.wait("Workshop is connected.")
         page.wait_text("Nothing on the network of the board is shared.")
+
+    def test_nothing_moves_when_a_board_answers(self):
+        page = self.start("blank")
+        page.run("window.quick = window.fetch; window.fetch = async (path, ...rest) => {"
+                 "if (path.endsWith('/access')) await new Promise((go) => setTimeout(go, 1200));"
+                 "return window.quick(path, ...rest); }")
+        address = page.run("[...document.querySelectorAll('a.tell')]"
+                           ".find((a) => a.querySelector('b').textContent === 'Workshop').hash")
+        # The list has asked already, so this page has the answer of before at once.
+        seen = ("[...document.querySelectorAll('#page a, #page button, #page summary')]"
+                ".filter((e) => e.checkVisibility({ visibilityProperty: true }))"
+                ".map((e) => [e.textContent, e.offsetLeft, e.offsetTop])")
+        page.run(f"location.hash = '#/add'; location.hash = '{address}'")
+        page.wait("Workshop is connected.", 10)
+        before = page.run(seen)
+        self.refresh(page)
+        time.sleep(1)
+        after = page.run(seen)
+        self.assertTrue([e for e in after if e[0].startswith("Add a service")])
+        self.assertEqual([e for e in after if e in before], before)
+
+    def test_a_signal_that_is_not_known_is_not_weak(self):
+        page = self.start()
+        weak = "import('/board.js').then((m) => [null, 2, 3].map((bars) => m.isWeak({ bars })))"
+        self.assertEqual(page.run(weak), [False, True, False])
 
     def test_a_visible_password_stays_visible(self):
         page = self.open_wifi("blank")
@@ -353,20 +357,20 @@ class Web(unittest.TestCase):
         self.assertEqual(state(), visible)
         # A field on another page starts hidden.
         page.press("Back")
-        page.wait("How would you like to connect?")
+        page.wait("How do you want to reach it?")
         page.press("Continue")
-        page.wait("Connect to your Wi-Fi.")
+        page.wait("Which Wi-Fi will it use?")
         self.assertEqual(state()[:3], hidden[:3])
 
     def test_an_error_is_shown_and_gets_the_focus_once(self):
         page = self.open_wifi("blank")
         section = "document.querySelector('[name=managers]').closest('details').open"
-        values = "[...document.querySelectorAll('.field input')].map((i) => i.value)"
+        values = "[...document.querySelectorAll('.entry input')].map((i) => i.value)"
         page.fill("name", "example-wifi")
         page.fill("passphrase", "not a secret")
-        page.press("Advanced")
+        page.press("Who may manage the board")
         page.fill("managers", "x")
-        page.press("Advanced")
+        page.press("Who may manage the board")
         self.assertFalse(page.run(section))
         page.press("Continue")
         self.refresh(page)
@@ -377,7 +381,7 @@ class Web(unittest.TestCase):
 
         # The person goes on, and closes the section again.
         page.run("document.querySelector('[name=passphrase]').focus()")
-        page.press("Advanced")
+        page.press("Who may manage the board")
         page.run("document.querySelector('[name=passphrase]').focus()")
         self.refresh(page)
         self.assertEqual(page.focus, "passphrase")
@@ -412,25 +416,31 @@ class Web(unittest.TestCase):
         page.fill("passphrase", "not a secret")
         page.press("Continue")
         page.wait("Ready to install.")
-        page.press("Install Portsprout")
+        page.press("Install")
+        # One page shows all parts, from the first block until the board is in the network.
+        page.wait("Installing Portsprout.")
+        parts = "[...document.querySelectorAll('.phase')].map((p) => p.className.split(' ')[1])"
+        self.assertEqual(page.run(parts), ["now", "later", "later", "later"])
         page.wait("Not reachable yet.", 60)
-        for text in ("Installed", "Signed in", "Not reached", "Open Tailscale on this computer"):
+        for text in ("is installed", "Signed in", "Does not reach it",
+                     "Open Tailscale on this computer"):
             self.assertIn(text, page.text)
-        for text in ("You’re connected", "Manage this board"):
+        for text in ("Portsprout Air is connected", "Go to"):
             self.assertNotIn(text, page.text)
         page.run("[...document.querySelectorAll('button')]"
                  ".find((b) => b.textContent === 'Finish').focus()")
         with socket.create_server(("127.0.0.1", 7777)) as listener:
             threading.Thread(target=answer_as_board, args=[listener], daemon=True).start()
-            page.wait("You’re connected.", 45)
-        self.assertIn("Reached", page.text)
+            page.wait("Portsprout Air is connected.", 45)
+        self.assertIn("Reaches it", page.text)
         self.assertNotIn("Open Tailscale", page.text)
-        self.assertEqual(page.focus, "Finish")
-        # The name in the list, the address in the tunnel, and the page of the board
-        for text in ("Portsprout Air", "127.0.0.1", "does not set up access to other devices"):
+        # The button for the way on keeps the keyboard, whatever it says.
+        self.assertEqual(page.focus, "Go to Portsprout Air")
+        # The address in the tunnel, and the page of the board
+        for text in ("127.0.0.1", "stay closed until you share one"):
             self.assertIn(text, page.text)
-        page.press("Manage this board")
-        page.wait("Portsprout Air")
+        page.press("Go to Portsprout Air")
+        page.wait_text("Your boards")
         self.assertEqual(page.run("location.hash"), "#/board/127.0.0.1")
 
 

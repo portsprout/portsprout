@@ -22,6 +22,7 @@ use ratatui::crossterm::event::{
 use ratatui::crossterm::execute;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use sprout::app::Key;
+use sprout::github::{ONLINE, Releases};
 use sprout::reset;
 use sprout::secret::Secret;
 use sprout::store::Store;
@@ -64,14 +65,23 @@ its name in the tailnet, by default portsprout-air. update, add-wifi and manager
 a computer that may manage the board:
 
   status [BOARD]                   Show state, signal, version and memory
-  update [BOARD [IMAGE]]           Install the newest image that was built, or IMAGE
+  versions [BOARD]                 Show the published versions, and what they are to the
+                                   one on the board
+  update [BOARD [IMAGE]]           Install a newer version. IMAGE is the number of another
+                                   one, local for the last build on this computer or a path
+     --downgrade                   Agree to an older version
+     --remove-options              Agree to lose an option of the board, such as a route
   add-wifi [BOARD]                 Store one more Wi-Fi network. Asks for its name and
                                    passphrase, or reads them as two lines from a file
   managers [BOARD [ADDRESS...]]    Show or replace the list of computers that may
                                    manage the board
   rename BOARD NAME                Give a board in the list another name
   forget BOARD                     Remove a board from this list only. The board
-                                   keeps running and keeps its access to the VPN";
+                                   keeps running and keeps its access to the VPN
+
+sprout asks GitHub for the published versions with versions, update, devices and web. With
+--offline, anywhere on the command line, it uses what is on this computer. A sprout that was
+built without the feature online always does.";
 
 struct Options {
     port: Option<String>,
@@ -84,11 +94,14 @@ struct Options {
     reset: bool,
     yes: bool,
     command: Option<Remote>,
+    offline: bool,
 }
 
 /// `Err` holds the text to print and whether it is an error.
 fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)> {
-    let mut args = args.peekable();
+    // It can stand anywhere, so that an alias of the shell can hold it.
+    let (offline, args): (Vec<_>, Vec<_>) = args.partition(|a| a == "--offline");
+    let mut args = args.into_iter().peekable();
     let mut o = Options {
         port: None,
         no_reset: false,
@@ -100,6 +113,7 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)
         reset: false,
         yes: false,
         command: None,
+        offline: !offline.is_empty(),
     };
     if args.next_if(|a| a == "devices").is_some() {
         o.devices = true;
@@ -126,7 +140,15 @@ fn options(args: impl Iterator<Item = String>) -> Result<Options, (String, bool)
             "--light" if !o.web && !o.reset => o.light = Some(true),
             "--dark" if !o.web && !o.reset => o.light = Some(false),
             "--help" | "-h" => return Err((HELP.into(), false)),
-            "--version" => return Err((format!("sprout {}", env!("CARGO_PKG_VERSION")), false)),
+            "--version" => {
+                let more = if ONLINE {
+                    ""
+                } else {
+                    ", without access to GitHub"
+                };
+                let text = format!("sprout {}{more}", env!("CARGO_PKG_VERSION"));
+                return Err((text, false));
+            }
             _ => return Err((format!("Unknown option {arg}. See sprout --help."), true)),
         }
     }
@@ -152,8 +174,15 @@ fn main() -> ExitCode {
         .into_iter()
         .flatten()
         .collect();
+    let releases = match Releases::of_user(options.offline) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("sprout cannot keep versions: {e}.");
+            return ExitCode::FAILURE;
+        }
+    };
     if let Some(command) = options.command {
-        return match command.run(&starts) {
+        return match command.run(&starts, &releases) {
             Ok(()) => ExitCode::SUCCESS,
             Err(text) => {
                 eprintln!("{text}");
@@ -178,7 +207,7 @@ fn main() -> ExitCode {
         };
     }
     if !stdout().is_terminal() && options.devices {
-        return match devices::print(&store) {
+        return match devices::print(&store, &releases) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("The list of boards cannot be used: {e}.");
@@ -199,7 +228,7 @@ fn main() -> ExitCode {
         }
     }
     if options.web {
-        return end(web::run(options, &store, &starts, &ended));
+        return end(web::run(options, &store, &releases, &starts, &ended));
     }
     LazyLock::force(&input::FROM_STDIN);
     let mut terminal = match ratatui::try_init() {
@@ -222,6 +251,7 @@ fn main() -> ExitCode {
             theme,
             options.private,
             &store,
+            &releases,
             &starts,
             &ended,
         )
@@ -384,5 +414,13 @@ mod tests {
             (o.port.as_deref(), o.no_reset),
             (Some("/dev/example"), true)
         );
+        assert!(!o.offline);
+        for args in [
+            &["--offline", "devices"][..],
+            &["web", "--offline"],
+            &["update", "--offline", "cabin"],
+        ] {
+            assert!(parse(args).is_ok_and(|o| o.offline), "{args:?}");
+        }
     }
 }

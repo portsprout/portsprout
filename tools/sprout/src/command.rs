@@ -7,26 +7,42 @@ use std::time::Duration;
 use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use sprout::files;
-use sprout::flash::Release;
-use sprout::fleet::{span, suits};
+use sprout::fleet::{LOCAL, Source, span};
+use sprout::github::Releases;
 use sprout::link::Report;
+use sprout::releases::Catalog;
 use sprout::remote::{self, Info, Remote, Trouble, explain};
 use sprout::reset;
 use sprout::secret::Secret;
 use sprout::service;
 use sprout::store::{self, Store};
+use sprout::version::{Agreed, Build, Change, Relation, comparable};
 
 /// The name that a board has in a tailnet
 const BOARD: &str = "portsprout-air";
 const LONGEST_PASSPHRASE: usize = 63;
-const COMMANDS: [&str; 6] = [
-    "status", "update", "add-wifi", "managers", "rename", "forget",
+const COMMANDS: [&str; 7] = [
+    "status", "versions", "update", "add-wifi", "managers", "rename", "forget",
 ];
+
+/// Which image a board gets
+#[derive(Debug, PartialEq)]
+pub enum Wanted {
+    /// A release that is newer than the version on the board
+    Newer,
+    /// This published version
+    Version(String),
+    /// The image that was built last on this computer
+    Local,
+    File(PathBuf),
+}
 
 #[derive(Debug, PartialEq)]
 pub enum Action {
     Status,
-    Update(Option<PathBuf>),
+    /// For a board, or all of them if none is given
+    Versions,
+    Update(Wanted, Agreed),
     AddWiFi,
     /// Shows the list if this one is empty.
     Managers(Vec<Ipv4Addr>),
@@ -42,18 +58,30 @@ pub struct Command {
 
 impl Command {
     /// `None` if `name` is not a command.
-    pub fn parse(
-        name: &str,
-        mut args: impl Iterator<Item = String>,
-    ) -> Option<Result<Self, String>> {
+    pub fn parse(name: &str, args: impl Iterator<Item = String>) -> Option<Result<Self, String>> {
         if !COMMANDS.contains(&name) {
             return None;
         }
+        let mut agreed = Agreed::default();
+        let mut args = args.filter(|a| match &a[..] {
+            "--downgrade" if name == "update" => {
+                agreed.older = true;
+                false
+            }
+            "--remove-options" if name == "update" => {
+                agreed.loss = true;
+                false
+            }
+            _ => true,
+        });
+        // The options can stand anywhere.
+        let mut args = args.by_ref().collect::<Vec<_>>().into_iter();
         let board = match args.next() {
             Some(b) => b,
             None if matches!(name, "rename" | "forget") => {
                 return Some(Err("Which board? See sprout devices.".into()));
             }
+            None if name == "versions" => String::new(),
             None => BOARD.into(),
         };
         if board.starts_with('-') {
@@ -61,7 +89,21 @@ impl Command {
         }
         let action = match name {
             "status" => Action::Status,
-            "update" => Action::Update(args.next().map(|p| files::expand(&p))),
+            "versions" => Action::Versions,
+            "update" => {
+                let wanted = match args.next() {
+                    None => Wanted::Newer,
+                    Some(w) if w == LOCAL => Wanted::Local,
+                    Some(w) if w.starts_with('-') => {
+                        return Some(Err(format!("Unknown option {w}. See sprout --help.")));
+                    }
+                    Some(w) if !comparable(w.trim_start_matches('v')).is_empty() => {
+                        Wanted::Version(w.trim_start_matches('v').to_owned())
+                    }
+                    Some(path) => Wanted::File(files::expand(&path)),
+                };
+                Action::Update(wanted, agreed)
+            }
             "add-wifi" => Action::AddWiFi,
             "rename" => match args.next() {
                 Some(new) => Action::Rename(new),
@@ -83,7 +125,11 @@ impl Command {
     }
 
     /// `starts`: where to look for built images.
-    pub fn run(self, starts: &[PathBuf]) -> Result<(), String> {
+    pub fn run(self, starts: &[PathBuf], releases: &Releases) -> Result<(), String> {
+        if self.action == Action::Versions && self.board.is_empty() {
+            all_versions(&releases.look(true));
+            return Ok(());
+        }
         let store = Store::of_user().map_err(unusable)?;
         let list = store.list().map_err(unusable)?;
         let known = store::find(&list, &self.board).map(|d| d.address.clone());
@@ -106,10 +152,11 @@ impl Command {
         }
         let board = Remote::new(known.as_ref().unwrap_or(&self.board)).map_err(explain)?;
         let network = match self.action {
-            Action::Update(path) => update(&board, path, starts).map(|()| None),
+            Action::Update(w, agreed) => update(&board, w, agreed, starts, releases).map(|()| None),
+            Action::Versions => versions(&board, starts, releases).map(|()| None),
             Action::AddWiFi => add_wifi(&board).map(Some),
             Action::Managers(list) => managers(&board, &list).map(|()| None),
-            _ => return status(&board, &store),
+            _ => return status(&board, &store, &releases.known()),
         }?;
         // The command has done its work, whether or not this succeeds.
         if let Ok((project, info)) = board.look() {
@@ -127,7 +174,7 @@ fn unusable(e: io::Error) -> String {
 fn note(store: &Store, board: &Remote, project: &str, info: &Info, network: Option<&str>) {
     let address = board.address();
     let change = store.change(|all| {
-        store::remember(all, &address, project, &info.build);
+        store::remember(all, &address, &Build::on_board(project, info));
         store::add_network(all, &address, network.unwrap_or_default());
     });
     if let Err(e) = change {
@@ -135,56 +182,202 @@ fn note(store: &Store, board: &Remote, project: &str, info: &Info, network: Opti
     }
 }
 
-fn status(board: &Remote, store: &Store) -> Result<(), String> {
+fn status(board: &Remote, store: &Store, catalog: &Catalog) -> Result<(), String> {
     let (project, info) = board.look().map_err(explain)?;
     let name = service::by_project(&project).map_or(&project[..], |s| s.name);
-    println!("{}", describe(name, &info));
+    println!("{}", describe(name, &project, &info));
+    let runs = Build::on_board(&project, &info);
+    let published = catalog.images.iter();
+    let newer = published.map(|p| (p, Change::new(&runs, &p.about())));
+    if let Some((p, _)) = newer.into_iter().find(|(_, c)| c.is_update()) {
+        println!("Version {} is ready to install", p.version);
+    }
     note(store, board, &project, &info, None);
     Ok(())
 }
 
-fn describe(service: &str, i: &Info) -> String {
+fn describe(service: &str, project: &str, i: &Info) -> String {
     let state = match i.report {
         Report::Online { .. } => "Online",
         Report::Reconnecting => "Reconnecting",
         _ => "Not connected",
     };
+    let software = match &Build::on_board(project, i).version[..] {
+        "" => format!("build {}, without a version", i.build),
+        version => format!("version {version}, build {}", i.build),
+    };
     format!(
         "{state}, {} dBm, running for {}\n\
-         {service}, build {}\n\
+         {service}, {software}\n\
          Free memory {} KB, {} KB at the lowest",
         i.signal,
         span(i.uptime),
-        i.build,
         i.free / 1024,
         i.lowest / 1024
     )
 }
 
-fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(), String> {
-    let (project, info) = board.look().map_err(explain)?;
-    let running = service::known(&project)?;
-    let release: Release = match path {
-        Some(p) => files::load(&p).map_err(sprout::app::load_error)?,
-        None => files::built(starts)
-            .into_iter()
-            .find(|r| r.service == running)
-            .ok_or_else(|| {
-                format!(
-                    "No image of {} was found. Give its path after the board.",
-                    running.name
-                )
-            })?,
-    };
-    suits(running, &release)?;
-    if info.build == release.build {
-        println!("The board already runs build {}.", info.build);
-        return Ok(());
+/// The versions for a board, or for a service if nothing is known about one
+fn sources(project: &str, catalog: &Catalog, starts: &[PathBuf]) -> Vec<Source> {
+    let published = catalog.images.iter().cloned().map(Source::Published);
+    let built = files::built(starts).into_iter().map(Source::Here);
+    published
+        .chain(built)
+        .filter(|s| s.about().project == project)
+        .collect()
+}
+
+fn place(source: &Source) -> String {
+    match source {
+        Source::Here(_) => "this computer".into(),
+        Source::Published(p) if p.is_trial() => format!("{}, pre-release", p.date),
+        Source::Published(p) => p.date.clone(),
     }
-    println!(
-        "{}: build {} replaces {}.",
-        running.name, release.build, info.build
-    );
+}
+
+fn all_versions(catalog: &Catalog) {
+    let mut last = "";
+    for p in &catalog.images {
+        if p.version == last {
+            continue;
+        }
+        last = &p.version;
+        let all = catalog.images.iter().filter(|o| o.version == p.version);
+        let services: Vec<_> = all.map(|o| o.service.name).collect();
+        let place = place(&Source::Published(p.clone()));
+        println!(
+            "{:<28}  {place:<23}  {}",
+            p.about().name(),
+            services.join(", ")
+        );
+    }
+    if catalog.images.is_empty() && catalog.problem.is_none() {
+        let none = catalog.checked.map_or("known", |_| "published yet");
+        println!("No version is {none}.");
+    }
+    warn(catalog);
+}
+
+fn warn(catalog: &Catalog) {
+    if let Some(problem) = &catalog.problem {
+        eprintln!("{problem}");
+    }
+}
+
+fn versions(board: &Remote, starts: &[PathBuf], releases: &Releases) -> Result<(), String> {
+    let (project, info) = board.look().map_err(explain)?;
+    let runs = Build::on_board(&project, &info);
+    println!("The board runs {}.", runs.phrase());
+    let catalog = releases.look(true);
+    for s in sources(&project, &catalog, starts) {
+        let about = s.about();
+        let word = Change::new(&runs, &about).word();
+        println!("{:<32}  {:<23}  {word}", about.name(), place(&s));
+    }
+    warn(&catalog);
+    Ok(())
+}
+
+/// The image that was asked for, if the board may get it.
+fn choose(
+    board: &Build,
+    wanted: Wanted,
+    agreed: Agreed,
+    starts: &[PathBuf],
+    releases: &Releases,
+) -> Result<Option<(Source, Change)>, String> {
+    let service = service::known(&board.project)?;
+    let by_itself = wanted == Wanted::Newer;
+    let all = |catalog: &Catalog| sources(&board.project, catalog, starts);
+    let look = || {
+        let catalog = releases.look(true);
+        warn(&catalog);
+        catalog
+    };
+    let missing = |what: String| format!("{what} for {}. See sprout versions.", service.name);
+    let source = match wanted {
+        Wanted::File(path) => Source::Here(files::load(&path).map_err(sprout::app::load_error)?),
+        Wanted::Local => all(&Catalog::default())
+            .into_iter()
+            .next()
+            .ok_or_else(|| missing("No build was found on this computer".into()))?,
+        Wanted::Version(v) => all(&look())
+            .into_iter()
+            .find(|s| matches!(s, Source::Published(p) if p.version == v))
+            .ok_or_else(|| missing(format!("Version {v} is not published")))?,
+        Wanted::Newer => {
+            // The newest one explains why there is no update.
+            let trial = |s: &Source| matches!(s, Source::Published(p) if p.is_trial());
+            let mut all = all(&look());
+            all.retain(|s| !trial(s));
+            let update = |s: &Source| Change::new(board, &s.about()).is_update();
+            let at = all.iter().position(update).unwrap_or(0);
+            let found = all.into_iter().nth(at);
+            found.ok_or_else(|| missing("No version was found".into()))?
+        }
+    };
+    let name = match &source {
+        Source::Here(_) => LOCAL,
+        Source::Published(p) => &p.version,
+    }
+    .to_owned();
+    let image = source.about();
+    let change = Change::new(board, &image);
+    if change.relation == Relation::Same {
+        println!("The board already runs {}.", board.phrase());
+        return Ok(None);
+    }
+    if by_itself && !change.is_update() {
+        return Err(format!(
+            "There is no newer release for the board. It runs {}, and the newest for it is {}. {} To \
+             install it anyway, write {name} after the board.",
+            board.phrase(),
+            image.phrase(),
+            change.notes().join(" ")
+        ));
+    }
+    if by_itself && !releases.known().has(&image) {
+        return Err(format!(
+            "The newer version on this computer is not among the releases that sprout knows. To \
+             install it, write {name} after the board."
+        ));
+    }
+    if let Err(mut why) = change.permit(agreed) {
+        let asks = change.asks();
+        let mut options = Vec::new();
+        if change.possible() && asks.older {
+            options.push("--downgrade");
+        }
+        if change.possible() && asks.loss {
+            options.push("--remove-options");
+        }
+        if !options.is_empty() {
+            why += &format!(" To install it, add {}.", options.join(" "));
+        }
+        return Err(why);
+    }
+    Ok(Some((source, change)))
+}
+
+fn update(
+    board: &Remote,
+    wanted: Wanted,
+    agreed: Agreed,
+    starts: &[PathBuf],
+    releases: &Releases,
+) -> Result<(), String> {
+    let (project, info) = board.look().map_err(explain)?;
+    let runs = Build::on_board(&project, &info);
+    let Some((source, change)) = choose(&runs, wanted, agreed, starts, releases)? else {
+        return Ok(());
+    };
+    let new = source.about().phrase();
+    println!("The image is {new}. The board runs {}.", runs.phrase());
+    println!("{}", change.notes().join(" "));
+    let release = match source {
+        Source::Here(release) => release,
+        Source::Published(p) => releases.image(&p)?,
+    };
     let image = release.file();
     let live = stdout().is_terminal();
     let mut shown = 0;
@@ -207,7 +400,7 @@ fn update(board: &Remote, path: Option<PathBuf>, starts: &[PathBuf]) -> Result<(
             }
             explain(e)
         })?;
-    println!("The board runs build {} and keeps it.", release.build);
+    println!("The board runs {new} and keeps it.");
     Ok(())
 }
 
@@ -338,12 +531,36 @@ mod tests {
         };
         is("status", BOARD, Action::Status);
         is("status 192.0.2.17", "192.0.2.17", Action::Status);
-        is("update", BOARD, Action::Update(None));
+        let none = Agreed::default();
+        let update = |wanted, agreed| Action::Update(wanted, agreed);
+        is("update", BOARD, update(Wanted::Newer, none));
+        for text in ["update cabin 0.2.0-rc.1", "update cabin v0.2.0-rc.1"] {
+            is(
+                text,
+                "cabin",
+                update(Wanted::Version("0.2.0-rc.1".into()), none),
+            );
+        }
+        is("versions", "", Action::Versions);
+        is("versions cabin", "cabin", Action::Versions);
+        is("update cabin local", "cabin", update(Wanted::Local, none));
+        let file = || Wanted::File("air.bin".into());
+        is("update cabin air.bin", "cabin", update(file(), none));
+        let older = Agreed {
+            older: true,
+            ..none
+        };
         is(
-            "update cabin air.bin",
+            "update cabin --downgrade air.bin",
             "cabin",
-            Action::Update(Some("air.bin".into())),
+            update(file(), older),
         );
+        let both = Agreed {
+            loss: true,
+            ..older
+        };
+        let text = "update cabin local --remove-options --downgrade";
+        is(text, "cabin", update(Wanted::Local, both));
         is("add-wifi cabin", "cabin", Action::AddWiFi);
         is("managers cabin", "cabin", Action::Managers(Vec::new()));
         let list = [[192, 0, 2, 1], [192, 0, 2, 3]].map(Ipv4Addr::from);
@@ -361,6 +578,8 @@ mod tests {
             "status --all",
             "status a b",
             "update a b c",
+            "update a --all",
+            "status --downgrade",
             "managers a b",
             "managers a 0.0.0.0",
             "rename",

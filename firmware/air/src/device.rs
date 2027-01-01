@@ -32,6 +32,7 @@ unsafe extern "C" {
     fn air_uptime() -> u32;
     fn air_build(out: &mut [u8; 4]);
     fn air_name(out: &mut [u8; 32]);
+    fn air_version(out: &mut [u8; 41]);
     fn air_uplink_start() -> bool;
     fn air_uplink_input(packet: *const u8, len: usize);
     fn air_heap(out: &mut [u32; 3]);
@@ -329,6 +330,11 @@ impl Client for Socket {
     }
     fn name(&self) -> [u8; 32] {
         own_name()
+    }
+    fn version(&self) -> [u8; 41] {
+        let mut out = [0; 41];
+        unsafe { air_version(&mut out) };
+        out
     }
     fn confirm(&mut self) {
         // Nothing is erased unless the previous image is sure not to return.

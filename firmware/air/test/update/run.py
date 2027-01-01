@@ -91,6 +91,9 @@ def main():
         assert len(image) + 32 <= SLOT
         at = CANDIDATES + i * SLOT
         flash[at : at + 32 + len(image)] = struct.pack("<28sI", name.encode(), len(image)) + image
+    # Stands for the networks, the managers and the identity. No update may touch it.
+    settings = bytes(i % 251 for i in range(0x6000))
+    flash[0x9000:0xF000] = settings
     (build / "flash.bin").write_bytes(flash)
 
     qemu = subprocess.Popen(
@@ -126,6 +129,8 @@ def main():
     seen = [line for line in lines if line in expected or ": refused" in line or ": accepted" in line]
     if seen != expected:
         sys.exit(f"FAILED\nexpected {expected}\nseen     {seen}")
+    if (build / "flash.bin").read_bytes()[0x9000:0xF000] != settings:
+        sys.exit("FAILED\nan update has changed the settings")
     print("passed")
 
 

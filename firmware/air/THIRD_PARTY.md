@@ -1,14 +1,17 @@
 # Third-party components
 
 Code from other projects that is linked into the firmware images. Whoever distributes an
-image has to pass on the notices that these licenses require. Portsprout publishes no
-images, and this list is not a substitute for the license texts.
+image has to pass on the notices that these licenses require. This list is not a substitute
+for them. A [release](../../tools/release/README.md) contains the texts in `NOTICES.txt`,
+which `tools/release/notices.py` collects from the components of its build.
 
 | Component | Image | License | Text |
 | --- | --- | --- | --- |
 | [ESP-IDF](https://github.com/espressif/esp-idf) 6.1.1 | Both | Apache-2.0 | `LICENSE` |
 | Espressif libraries for Wi-Fi and radio | Both | Apache-2.0, as binaries only. The source is not published. | `components/esp_wifi/lib/LICENSE`, `components/esp_phy/lib/LICENSE` |
-| FreeRTOS, lwIP, Mbed TLS, wpa_supplicant, C library, TLSF, in ESP-IDF | Both | MIT, BSD, Apache-2.0 | [Copyrights and licenses](https://github.com/espressif/esp-idf/blob/v6.1.1/docs/en/COPYRIGHT.rst) |
+| FreeRTOS, lwIP, Mbed TLS, wpa_supplicant, C library, TLSF, FreeBSD net80211, in ESP-IDF | Both | MIT, BSD, Apache-2.0 | [Copyrights and licenses](https://github.com/espressif/esp-idf/blob/v6.1.1/docs/en/COPYRIGHT.rst). The terms of wpa_supplicant are in the `README` of its component. ESP-IDF lacks the texts of TLSF and net80211, which are in `tools/release/licenses` |
+| GCC runtime libraries | Both | GPL-3.0 with the GCC Runtime Library Exception | In the toolchain. The exception allows images under any license. |
+| Rust core library, compiler-builtins | Both | MIT or Apache-2.0, in part with the LLVM exception | In the toolchain |
 | [MicroLink](https://github.com/CamM2325/microlink) ebfd26ac7704, changed | Tailscale | MIT | `LICENSE` |
 | wireguard-lwip in MicroLink, changed | Tailscale | BSD-3-Clause | `components/microlink/components/wireguard_lwip/LICENSE` |
 | X25519 of the STROBE project, in MicroLink | Tailscale | MIT, Cryptography Research, Inc. | `x25519-license.txt` |

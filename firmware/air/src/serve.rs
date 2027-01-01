@@ -21,6 +21,9 @@ pub trait Client {
     fn memory(&self, out: &mut [u8]) -> usize;
     /// The name of the image, padded with zeros.
     fn name(&self) -> [u8; 32];
+    /// How many bytes follow, then the version as text, padded with zeros to 32 bytes, the
+    /// security version and the options of the build.
+    fn version(&self) -> [u8; 41];
     /// Keeps a new application, and completes a change of the service.
     fn confirm(&mut self);
     /// Stores the settings of another service and returns the public key of the
@@ -96,6 +99,11 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
             }
             Some(Request::Name) => {
                 if client.send(&client.name()) != 32 {
+                    return;
+                }
+            }
+            Some(Request::Version) => {
+                if client.send(&client.version()) != 41 {
                     return;
                 }
             }

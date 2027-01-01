@@ -99,7 +99,7 @@ function one({ notice, busy }, board, extra) {
       body.push({ kind: 'fact', name: 'Software', sign: board.ready ? 'ready' : undefined, value: board.version, note });
     }
     if (board.answered) {
-      body.push({ kind: 'note', text: silent ? `Last answer ${board.answered} ago.` : `Read through the tunnel ${board.answered} ago.` });
+      body.push({ kind: 'note', text: silent ? `Last answer ${board.answered} ago.` : `Running for ${uptime}. Read through the tunnel ${board.answered} ago.` });
     }
   }
   const services = shared(board, pathOf(board), extra);

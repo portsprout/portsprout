@@ -197,6 +197,7 @@ class Web(unittest.TestCase):
         page.wait_text("Shared services")
         page.wait_text("None")
         self.assertIn("The newest version.", page.text)
+        self.assertRegex(page.text, r"Running for \d+ \w+\. Read through the tunnel")
 
         page.press("Add a service")
         page.wait("What do you want to reach?")

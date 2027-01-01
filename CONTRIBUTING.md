@@ -33,6 +33,7 @@ If the scanner reports a public constant, add the exact value with a reason to
 ```sh
 python3 tools/privacy/scan.py --local
 (cd tools/privacy && python3 -m unittest)
+(cd tools/release && python3 -m unittest)
 python3 tools/check_links.py
 
 host=$(rustc -vV | sed -n 's/^host: //p')
@@ -41,8 +42,10 @@ host=$(rustc -vV | sed -n 's/^host: //p')
 (cd firmware/air && cargo fmt --check && cargo test --locked --lib --target "$host")
 (cd tools/airctl && go vet . && go test .)
 (cd tools/sprout && cargo fmt --check && cargo test --locked)
+(cd web/installer/rules && cargo fmt --check && cargo test --locked)
 # With Chrome or Chromium, which CHROME can name
-(cd tools/sprout && cargo build --locked --examples && python3 -m unittest discover tests/browser)
+(cd tools/sprout && cargo build --locked --bins --examples && python3 -m unittest discover tests/browser)
+(cd web/installer/test && python3 -m unittest)
 
 # With ESP-IDF activated
 cmake -S firmware/air/test -B /tmp/air-test && cmake --build /tmp/air-test
@@ -59,6 +62,8 @@ the WireGuard image with [wgtest](tools/wgtest/README.md), which includes an emu
 [README of sprout](tools/sprout/README.md#test) describes its test on a real board.
 The last step of [the workflow](.github/workflows/checks.yml) has the commands for a change
 to the MicroLink patch: its host tests, and a check of the forwarding code in the image.
+[Release acceptance](docs/acceptance.md) lists what each test covers, at which level, and what
+has no test.
 
 ## Open a pull request
 

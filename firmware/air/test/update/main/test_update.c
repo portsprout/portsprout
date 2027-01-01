@@ -1,6 +1,8 @@
 // MIT. Offers each candidate that run.py wrote to flash to the update code.
+#include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#include "esp_app_desc.h"
 #include "esp_ota_ops.h"
 #include "esp_partition.h"
 #include "esp_system.h"
@@ -35,6 +37,10 @@ void app_main(void) {
         printf("done\n");
         return;
     }
+    uint8_t version[41];
+    air_version(version);
+    assert(version[0] == 40 && !memcmp(version + 1, esp_app_get_description()->version, 32) &&
+           !memcmp(version + 33, "\0\0\0\x02\0\0\0\x04", 8)); // as main/CMakeLists.txt and sdkconfig.signed
     const esp_partition_t *candidates =
         esp_partition_find_first(ESP_PARTITION_TYPE_DATA, 0x40, NULL);
     entry_t e;

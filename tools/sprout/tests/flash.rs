@@ -88,6 +88,57 @@ fn an_update_never_touches_the_version_that_runs() {
     }
 }
 
+/// Without a previous version that starts, repeating the installation is the only way out.
+#[test]
+fn an_interrupted_installation_can_be_repeated() {
+    let mut tailscale = installed_flash(0, [1; 4]);
+    put(&mut tailscale, NVS, &tailscale_settings());
+    for (name, before, chosen) in [
+        ("blank", blank_flash(), release([2; 4])),
+        ("another program", foreign_flash(), release([2; 4])),
+        ("update", installed_flash(1, [1; 4]), release([2; 4])),
+        ("another service", tailscale, wireguard_release([2; 4])),
+    ] {
+        let plan = |flash: &[u8]| {
+            let board = examined(flash);
+            match Plan::new(&board, &chosen, false) {
+                Err(ImageError::OtherSettings(_)) => Plan::new(&board, &chosen, true).unwrap(),
+                plan => plan.unwrap(),
+            }
+        };
+        let first = plan(&before);
+        for n in 0..first.steps.len() {
+            let mut flash = before.clone();
+            apply(&mut flash, &first, n);
+            // Half of the next step was done.
+            let step = &first.steps[n];
+            let (at, half) = (step.offset as usize, step.size as usize / 2);
+            match &step.data {
+                Some(data) => {
+                    let end = at + data.len().next_multiple_of(SECTOR as usize);
+                    flash[at..end].fill(0xff);
+                    put(&mut flash, at, &data[..data.len() / 2]);
+                }
+                None => flash[at..at + half].fill(0xff),
+            }
+            let again = plan(&flash);
+            apply(&mut flash, &again, again.steps.len());
+            assert_eq!(build_of(&examined(&flash)), "02020202", "{name}, step {n}");
+            let boot = image("bootloader", [0; 4], 20832);
+            assert!(flash[..boot.len()] == boot, "{name}, step {n}");
+            assert!(
+                flash[0x8000..0x8c00] == table(&PARTITIONS),
+                "{name}, step {n}"
+            );
+            let settings = match name {
+                "another service" => &[0xff; 0x6000][..],
+                _ => &before[NVS..NVS + 0x6000],
+            };
+            assert!(flash[NVS..NVS + 0x6000] == *settings, "{name}, step {n}");
+        }
+    }
+}
+
 #[test]
 fn an_interrupted_choice_leaves_the_old_one() {
     let mut flash = installed_flash(0, [1; 4]);

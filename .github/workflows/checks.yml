@@ -20,6 +20,9 @@ jobs:
       - name: Test the privacy scanner
         run: python3 -m unittest
         working-directory: tools/privacy
+      - name: Test the release tool
+        run: python3 -m unittest
+        working-directory: tools/release
       - name: Scan files
         run: python3 tools/privacy/scan.py
       - name: Scan commits
@@ -29,7 +32,7 @@ jobs:
       - name: Check Markdown links
         run: python3 tools/check_links.py
       - name: Check shell scripts
-        run: shellcheck .githooks/* crates/pq-handshake/interop/run.sh crates/pq-handshake/riscv/build.sh
+        run: shellcheck .githooks/* crates/pq-handshake/interop/run.sh crates/pq-handshake/riscv/build.sh tools/release/build.sh
 
   tests:
     runs-on: ubuntu-latest
@@ -79,13 +82,28 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
-          cargo build --locked --examples
+          # Without network access: no TLS library, and everything else works.
+          if cargo tree --locked --no-default-features -e normal | grep -E 'ureq|rustls|aws-lc'; then exit 1; fi
+          cargo clippy --locked --no-default-features --all-targets -- -D warnings
+          cargo test --locked --no-default-features
+          # The browser tests need the program with network access again.
+          cargo build --locked --bins --examples
           CHROME=google-chrome python3 -m unittest discover tests/browser
         working-directory: tools/sprout
+      - name: Rules of the installer page
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --target wasm32-unknown-unknown -- -D warnings
+          cargo test --locked
+        working-directory: web/installer/rules
+      - name: Installer page in Chrome
+        run: python3 -m unittest
+        working-directory: web/installer/test
 
   firmware:
     runs-on: ubuntu-latest
-    container: espressif/idf:v6.1.1
+    container: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,9 +111,8 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o /tmp/rustup-init
-          curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o /tmp/rustup-init.sha256
-          echo "$(cut -d' ' -f1 /tmp/rustup-init.sha256)  /tmp/rustup-init" | sha256sum --check
+          curl -fsSL https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init -o /tmp/rustup-init
+          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  /tmp/rustup-init" | sha256sum --check
           chmod +x /tmp/rustup-init
           /tmp/rustup-init -y --profile minimal --default-toolchain none
           . "$HOME/.cargo/env"
@@ -107,29 +124,25 @@ jobs:
           /tmp/air-storage/storage_test.elf
           python3 firmware/air/test/update/run.py
           rustup toolchain install
-          idf.py -C firmware/air -B /tmp/air-wireguard -D AIR_SERVICE=wireguard build
+          tools/release/build.sh /tmp/air
+          tools/release/release.py make --dev /tmp/release /tmp/air/tailscale /tmp/air/wireguard
           # Neither the other service nor the emulator may be in the image.
-          symbols=$(riscv32-esp-elf-nm /tmp/air-wireguard/portsprout_air_wireguard.elf)
+          symbols=$(riscv32-esp-elf-nm /tmp/air/wireguard/portsprout_air_wireguard.elf)
           grep -q air_wg_task <<< "$symbols"
           if grep -E 'microlink|openeth|__wrap_air_' <<< "$symbols"; then exit 1; fi
-          git clone --quiet https://github.com/CamM2325/microlink /tmp/microlink
-          git -C /tmp/microlink checkout --quiet ebfd26ac7704
-          git -C /tmp/microlink apply "$PWD/firmware/air/patches/microlink.patch"
-          export MICROLINK_DIR=/tmp/microlink
-          idf.py -C firmware/air set-target esp32c3 build
       - name: Route to one LAN host
         shell: bash
         run: |
           . "$HOME/.cargo/env"
           . "$IDF_PATH/export.sh"
-          export MICROLINK_DIR=/tmp/microlink
+          export MICROLINK_DIR=/tmp/air/microlink
           # The patch leaves the handshake library out, and the build above fetched cJSON.
-          rm -r /tmp/microlink/components/microlink/components/pq-handshake
-          ln -s "$PWD/crates/pq-handshake" /tmp/microlink/components/microlink/components/
+          rm -r /tmp/air/microlink/components/microlink/components/pq-handshake
+          ln -s "$PWD/crates/pq-handshake" /tmp/air/microlink/components/microlink/components/
           cjson=$PWD/firmware/air/managed_components/espressif__cjson/cJSON
           test -f "$cjson/cJSON.c" # without it the tests of the router are left out
           # GCC warns about two macros of the tests.
-          cmake -S /tmp/microlink/test/host -B /tmp/microlink-test -D CJSON_DIR="$cjson" \
+          cmake -S /tmp/air/microlink/test/host -B /tmp/microlink-test -D CJSON_DIR="$cjson" \
             -D CMAKE_C_FLAGS="-Wno-address -Wno-unused-value"
           cmake --build /tmp/microlink-test --parallel
           ctest --test-dir /tmp/microlink-test --timeout 300 --output-on-failure

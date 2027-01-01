@@ -326,6 +326,26 @@ class Web(unittest.TestCase):
         self.assertTrue([e for e in after if e[0].startswith("Add a service")])
         self.assertEqual([e for e in after if e in before], before)
 
+    def test_the_way_to_a_service_fits_in_a_low_window(self):
+        page = self.start("blank")
+        self.open_board(page, "Workshop")
+        page.press("Add a service")
+        page.wait("What do you want to reach?")
+        page.press("Printer")
+        page.wait("Where is the printer?")
+        # A picture that stays while the page scrolls has to be in view as a whole.
+        outside = ("[...document.querySelectorAll('#stops .stop, h1')]"
+                   ".map((e) => [e.textContent.trim(), e.getBoundingClientRect()])"
+                   ".filter(([, box]) => box.top < 0 || box.bottom > innerHeight)"
+                   ".map(([text]) => text)")
+        self.assertEqual(page.run("document.querySelectorAll('#stops .stop').length"), 3)
+        for width, height in ((1280, 720), (1280, 420), (1000, 360), (844, 390), (320, 480)):
+            page.call("Emulation.setDeviceMetricsOverride", width=width, height=height,
+                      deviceScaleFactor=1, mobile=width < 1000)
+            page.run("scrollTo(0, 0)")
+            with self.subTest(width=width, height=height):
+                self.assertEqual(page.run(outside), [])
+
     def test_a_signal_that_is_not_known_is_not_weak(self):
         page = self.start()
         weak = "import('/board.js').then((m) => [null, 2, 3].map((bars) => m.isWeak({ bars })))"

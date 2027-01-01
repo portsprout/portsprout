@@ -97,10 +97,13 @@ function button(action, { press, pending }, small) {
 
 const buttons = (actions, how, small) => actions.map((a) => button(a, how, small));
 
+/** An address breaks before its port, if at all. */
+const address = (text) => text.split(/(?=:)/).flatMap((part) => [el('wbr'), part]).slice(1);
+
 /** `item`: a name, a value and what goes with it. `copy`: the text for a button. */
 function fact(item, how) {
   const copy = item.copy && copying(item.copy, how);
-  const value = item.code ? el('code', null, item.value) : item.value;
+  const value = item.code ? el('code', null, address(item.value)) : item.value;
   return el('div', null, el('dt', null, item.name), el('dd', null,
     item.sign ? sign(item.sign, value) : value,
     !item.note && copy,

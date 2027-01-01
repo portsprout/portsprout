@@ -296,7 +296,7 @@ code, pre { font-family: var(--mono); font-size: .95em }
   padding: 12px var(--pad) calc(12px + env(safe-area-inset-bottom)); background: var(--bg);
   border-top: 1px solid var(--rule);
 }
-.form .actions > .button { flex: 1 1 auto }
+.form .actions > :is(.button, .plain) { flex: 1 1 auto; justify-content: center }
 /* What gets the focus stays above the buttons. */
 .form :is(.body, details) :is(a, button, input, summary, pre) { scroll-margin-block: 16px 160px }
 .reply { flex: 1 1 100%; order: -1; font-size: 16px; line-height: 23px }
@@ -454,6 +454,16 @@ summary .icon { width: 18px; height: 18px; transition: transform .2s var(--calm)
   .is-home .tag { grid-column: 2; grid-row: 1 / 3; align-self: center }
   #scene { height: 220px }
 }
+/* A low screen, such as a phone on its side: the form needs the room more than the picture. */
+@media (max-width: 999px) and (max-height: 600px) {
+  #picture { padding-top: 60px; padding-bottom: 8px }
+  #scene { height: 104px }
+  /* Three buttons can take three rows. */
+  .form .actions:has(.button ~ .button ~ .button) { position: static }
+}
+@media (max-width: 999px) and (max-height: 480px) {
+  .form .actions { position: static }
+}
 @media (min-width: 760px) {
   .is-one .under { grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) }
 }
@@ -467,7 +477,7 @@ summary .icon { width: 18px; height: 18px; transition: transform .2s var(--calm)
   .is-task #home { color: var(--fg) }
   .is-task .logo .sprout { fill: #ff622d }
   .form { max-width: calc(var(--pad) + 608px); margin: 0; padding: 116px 48px 56px var(--pad) }
-  #scene { width: 100%; height: 380px }
+  #scene { width: 100%; height: 380px; max-height: calc(100vh - 116px) }
   #picture .alone { --lie: 0; --d: 88px; --rise: 156px; --art: 128px; --pic: 38px; margin: 0; width: 340px }
   #picture .alone .stops { flex-direction: column }
   #picture .alone .stop { flex: 1 1 auto; padding-left: 124px }
@@ -475,8 +485,15 @@ summary .icon { width: 18px; height: 18px; transition: transform .2s var(--calm)
   #picture .what b { font-size: 24px; line-height: 30px }
   .push { flex: 0 0 32px }
   .form .actions { position: static; margin: 0; padding: 0; border: 0; background: none }
-  .form .actions > .button { flex: none }
+  .form .actions > :is(.button, .plain) { flex: none }
   .reply { flex: none; order: 0 }
+}
+/* A wide and low window */
+@media (min-width: 1000px) and (max-height: 520px) {
+  .frame { padding: 60px 48px 16px }
+  #scene { max-height: calc(100vh - 76px) }
+  #picture .alone { --d: 68px; --rise: 104px; --art: 96px; --pic: 30px }
+  #picture .alone .stop { padding-left: 100px }
 }
 /* The line lies if it has room. That of one board needs more. */
 @media (min-width: 1000px) {

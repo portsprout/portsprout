@@ -379,8 +379,8 @@ fn the_settings_of_a_board_change_over_the_network() {
     };
     let (a, board) = mine.play();
     let other = Board {
-        build: [2; 4],
         managed: false,
+        signal: -60,
         ..Board::new()
     };
     let (b, _) = other.play();
@@ -420,15 +420,16 @@ fn the_settings_of_a_board_change_over_the_network() {
         assert_eq!(ask("192.0.2.1", action, network).0, 400, "{action}");
     }
 
-    // The other board may have answered first.
-    web.until(r#""build":"01010101""#);
+    // Only an answer of this board brings its signal.
+    web.until("−74 dBm");
     let install = |image: &[u8]| {
         let file = sprout::wireguard::base64(image);
         ask(&a, "install", &format!(r#","file":"{file}""#))
     };
     let other = board::image(board::WIREGUARD, [7; 4], 80_000);
     let mut image = board::image("portsprout_air", [7; 4], 80_000);
-    assert!(install(&other).1.contains("WireGuard"));
+    let (_, why) = install(&other);
+    assert!(why.contains("WireGuard"), "{why}");
     image[70_000] ^= 1;
     assert_eq!(install(&image).0, 400);
     assert_eq!(ask(&a, "install", r#","file":"?""#).0, 400);

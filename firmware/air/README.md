@@ -154,8 +154,8 @@ The Tailscale image can let peers reach one IPv4 address on the LAN, on up to ei
 TCP and UDP ports. The host and the ports are in a record in flash, so that they need no
 new build. Without a record that is on, the board offers no route and forwards nothing.
 
-**No tool in this repository can write the record yet.** The firmware has the request for
-it, described below. The [guide](../../docs/guides/air-lan-host.md) describes the other
+[sprout](../../tools/sprout/README.md#share-services-of-the-lan) writes the record, in the
+terminal or in the browser. The [guide](../../docs/guides/air-lan-host.md) describes all
 steps. The WireGuard image has no routes and answers so.
 
 | Change of the record | Effect |

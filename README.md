@@ -7,8 +7,9 @@ inexpensive a self-hosted VPN gateway can be. It gives access to selected device
 that cannot run a VPN client themselves.
 
 **Status:** experimental. There is no release. The Tailscale image can give access to
-listed ports of one LAN host, but no tool here can set that up yet. An earlier version of
-the route has had one short test on hardware.
+listed ports of one LAN host, which [sprout](tools/sprout/README.md#share-services-of-the-lan)
+sets up. This was tested in an emulator only. An earlier version of the route has had one short
+test on hardware.
 
 ## Components
 

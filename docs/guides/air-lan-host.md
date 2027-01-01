@@ -5,9 +5,8 @@ peers access to one IPv4 address on the board's Wi-Fi network, on up to eight li
 and UDP ports. The [architecture](../architecture/tailscale-client.md#route-to-one-lan-host)
 describes what it forwards.
 
-**Status: incomplete.** The firmware stores and applies the route, but no tool in this
-repository can send it to the board yet. Step 1 therefore needs a client of your own. The
-stored route was tested on a computer only. An earlier version, with the address
+**Status:** the stored route was tested on a computer and in an emulator only, without
+traffic from a tailnet. An earlier version, with the address
 built in, passed the first two checks in [step 4](#4-check) on one board. Use a lab network
 that you administer.
 
@@ -20,12 +19,17 @@ that you administer.
 
 ## 1. Store the route
 
-A manager of the board sends request `R` to TCP port 7777 of its tailnet address. The
-[record](../../firmware/air/README.md#record-of-the-route) has the address, the ports, and
-the name and gateway of the Wi-Fi network that the board reports in its answer. The board
-has to be on that network. It answers, restarts, and then offers the route.
+From a manager of the board, with the board on the Wi-Fi network of the host:
 
-Sending that name and gateway confirms the network. Check first that the board is in the
+```sh
+sprout access "$BOARD" allow <LAN_HOST> <PORT>
+```
+
+`sprout web` offers the same under "Add a service". The board restarts and then offers the
+route. [sprout](../../tools/sprout/README.md#share-services-of-the-lan) describes further
+ports, names and what the states mean.
+
+This also confirms the network. Check first that the board is in the
 right place: it cannot tell your network from one with a copied name and gateway address.
 After the router was replaced the route is closed, until a manager confirms the new one.
 
@@ -69,7 +73,7 @@ a stopped service does not look like a working rule.
 | From the LAN, connect to a peer with the board as gateway | No connection |
 | Remove the grant during a transfer | The transfer stops |
 | Withdraw the approval during a transfer | The transfer stops |
-| Remove the port from the record during a transfer | The transfer stops |
+| Remove the port with `sprout access` during a transfer | The transfer stops |
 | Block the board's internet access for more than five minutes, with a client on the LAN | The route stops, then returns |
 | Move the board to another Wi-Fi network, and back | The route stops, then returns |
 
@@ -81,6 +85,6 @@ counters with the reason of each refusal, without addresses.
 
 ## 5. Remove
 
-Send a record that is off, or an empty one. The route closes at once. Then withdraw the
+`sprout access "$BOARD" clear` closes the route at once. Then withdraw the
 approval in the admin console and delete the grant: the board offers the address until it
 restarts, and the console remembers the approval.

@@ -197,15 +197,17 @@ Results on a board are from the [benchmark](benchmarks/air-tailscale.md), the
 
 - **Expected:** the board answers in the tunnel only, and only on its service port. Only managers
   can change it. Tailscale applies the packet filter of the policy. With the
-  [route](guides/air-lan-host.md), a build option of the Tailscale image, only listed ports of one
+  [route](guides/air-lan-host.md) that the Tailscale image can store, only listed ports of one
   host are reached.
 - **Automated:** `listen`, `filter`, `router`, `air: only_managers_can_update`,
   `wg-node: only_the_service_and_echo_requests_enter`, `wg-node: unwanted_packets_do_not_pass`.
 - **Emulator:** WireGuard with `wgtest: TestBoardExchange`, `wgtest: TestBoardLocalNetwork`,
-  `wgtest: TestBoardManagers`, `wgtest: TestBoardForgedOutgoing`. Tailscale: none.
+  `wgtest: TestBoardManagers`, `wgtest: TestBoardForgedOutgoing`. Tailscale: the settings of the
+  route with `wgtest: TestBoardStoredRoute` and `wgtest: TestBoardSproutAccess`, without traffic.
 - **Board:** Tailscale: ports without a service were refused. With the route, 23 of 23 requests to
   the listed port succeeded, and 3 of 3 connections to a port that is not listed got no answer. A
-  port that the policy denies: none. WireGuard: none.
+  port that the policy denies: none. This was an earlier version with a built-in route. WireGuard:
+  none.
 - **By hand:** ask a listed port, a port that is not listed, a listed port that the policy denies,
   and the service port from the local network.
 

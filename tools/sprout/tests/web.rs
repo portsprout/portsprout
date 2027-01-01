@@ -1,6 +1,7 @@
 //! `sprout web`: what the server refuses, and the page's requests against simulated
 //! boards. The real program runs with a list of its own.
 mod board;
+mod github;
 mod network;
 
 use std::fs;
@@ -14,6 +15,7 @@ use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use board::{Behaviour, SimulatedBoard};
+use github::GitHub;
 use network::Board;
 use sprout::store::{self, Store};
 use sprout::version::Build;
@@ -31,11 +33,11 @@ struct Web {
 impl Web {
     /// With these boards in the list, which are called A, B and so on.
     fn start(boards: &[&str], options: &[&str]) -> Self {
-        Self::with(boards, options, "")
+        Self::with(boards, options, "", None)
     }
 
     /// `version`: that of the images on this computer
-    fn with(boards: &[&str], options: &[&str], version: &str) -> Self {
+    fn with(boards: &[&str], options: &[&str], version: &str, github: Option<&GitHub>) -> Self {
         static COUNT: AtomicUsize = AtomicUsize::new(0);
         let n = COUNT.fetch_add(1, Ordering::Relaxed);
         let folder = std::env::temp_dir().join(format!("sprout-web-{}-{n}", std::process::id()));
@@ -54,6 +56,9 @@ impl Web {
             .args(options)
             .current_dir(&folder)
             .env("XDG_CONFIG_HOME", &folder)
+            .env("XDG_CACHE_HOME", folder.join("cache"))
+            .args(github.is_none().then_some("--offline"))
+            .env("SPROUT_GITHUB", github.map_or("", |g| &g.url))
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
@@ -330,7 +335,9 @@ fn boards_are_named_added_and_forgotten() {
     let runs = r#""name":"A","service":"Tailscale","build":"01010101","version":"Build 01010101""#;
     assert!(state.contains(runs));
     // Another build is there to choose, and is not an update.
-    assert!(state.contains(r#""ready":null,"choices":[{"id":"local","name":"Build 2c915f7d""#));
+    assert!(state.contains(
+        r#""ready":null,"newest":null,"choices":[{"id":"local","name":"Build 2c915f7d""#
+    ));
     assert!(state.contains("cannot tell which one is newer") && !state.contains("Update ready"));
     assert_eq!(web.post("update", "{}").0, 200);
     assert!(web.state().contains(r#""busy":false"#));
@@ -366,7 +373,7 @@ fn boards_are_named_added_and_forgotten() {
 #[test]
 fn the_settings_of_a_board_change_over_the_network() {
     let mine = Board {
-        next: [7; 4],
+        next: Some([7; 4]),
         managers: vec![192, 0, 2, 1],
         ..Board::new()
     };
@@ -450,11 +457,11 @@ fn the_settings_of_a_board_change_over_the_network() {
 fn an_older_version_needs_a_clear_request() {
     let (a, board) = Board {
         version: Some(("0.3.0".into(), 1, 1)),
-        next: NEW,
+        next: Some(NEW),
         ..Board::new()
     }
     .play();
-    let web = Web::with(&[&a], &[], "0.2.0");
+    let web = Web::with(&[&a], &[], "0.2.0", None);
     let state = web.until(r#""version":"Version 0.3.0""#);
     assert!(state.contains(r#""ready":null"#) && state.contains(r#""asks":"older loss""#));
     let ask = |agreed: &str| {
@@ -480,10 +487,11 @@ fn an_older_version_needs_a_clear_request() {
     assert!(state.contains(r#""word":"On the board""#));
 }
 
+#[cfg(feature = "online")]
 #[test]
 fn a_failed_update_ends_the_series() {
     let board = |breaks| Board {
-        next: NEW,
+        next: Some(NEW),
         version: Some(("0.1.0".into(), 1, 0)),
         breaks,
         ..Board::new()
@@ -491,7 +499,11 @@ fn a_failed_update_ends_the_series() {
     let (a, first) = board(None).play();
     let (b, _) = board(Some(100_000)).play();
     let (c, third) = board(None).play();
-    let web = Web::with(&[&a, &b, &c], &[], "0.2.0");
+    let github = GitHub::start();
+    github.publish("0.2.0", "2027-01-15", NEW, 1);
+    github.list(&["0.2.0"]);
+    let web = Web::with(&[&a, &b, &c], &[], "0.2.0", Some(&github));
+    web.until("2027-01-15");
     let end = Instant::now() + Duration::from_secs(20);
     while web.state().matches(r#""state":"Update ready""#).count() < 3 {
         assert!(Instant::now() < end);
@@ -503,7 +515,8 @@ fn a_failed_update_ends_the_series() {
     assert_eq!(web.post("forget", &forget).0, 400);
     let state = web.until("B: The transfer stopped after");
     assert!(state.contains("The other boards were not updated."));
-    assert_eq!(first.lock().unwrap().image.len(), board::IMAGE);
+    let image = github.body(&github::asset("0.2.0", "portsprout_air-0.2.0.bin"));
+    assert!(first.lock().unwrap().image == image);
     assert!(third.lock().unwrap().image.is_empty());
 }
 
@@ -664,4 +677,50 @@ fn a_board_that_is_written_is_not_left_alone() {
     web.say("trouble", "next", "");
     web.until("Installing Portsprout.");
     // The program ends in the middle of this, see `Web::drop`.
+}
+
+/// From GitHub to the board, there and back
+#[cfg(feature = "online")]
+#[test]
+fn a_published_version_is_installed() {
+    let github = GitHub::start();
+    github.publish("0.1.0", "2027-01-15", [1; 4], 1);
+    github.publish("0.2.0", "2027-02-20", [2; 4], 1);
+    github.publish("0.3.0-rc.1", "2027-03-01", [3; 4], 1);
+    github.list(&["0.1.0", "0.2.0", "0.3.0-rc.1"]);
+    let (a, board) = Board {
+        version: Some(("0.1.0".into(), 1, 0)),
+        next: Some([2; 4]),
+        ..Board::new()
+    }
+    .play();
+    let web = Web::with(&[&a], &[], "0.3.0-dev", Some(&github));
+    let state = web.until(r#""ready":{"id":"0.2.0","name":"Version 0.2.0","place":"2027-02-20","#);
+    assert!(state.contains(r#""newest":"0.2.0""#) && state.contains(r#""state":"Update ready""#));
+    let first = r#""list":[{"name":"Version 0.3.0-rc.1","date":"2027-03-01","trial":true,"services":"Tailscale, WireGuard","#;
+    assert!(state.contains(first), "{state}");
+    // The list and three descriptions
+    assert_eq!(github.count(), 4);
+    let ask = |more: &str| web.post("update", &format!(r#"{{"address":"{a}"{more}}}"#));
+    assert_eq!(ask(r#","version":"0.2.0""#).0, 200);
+    let state = web.until(r#""version":"Version 0.2.0""#);
+    assert!(state.contains(r#""ready":null"#) && state.contains(r#""state":"Online""#));
+    assert_eq!(github.count(), 5);
+    assert_eq!(board.lock().unwrap().image.len(), 200_000);
+
+    let (status, why) = ask(r#","version":"0.1.0""#);
+    assert!(status == 400 && why.contains("It is older"));
+    // The file on GitHub is another one by now.
+    let path = github::asset("0.1.0", "portsprout_air-0.1.0.bin");
+    let good = github.body(&path);
+    github.answer(&path, github::Answer::Body(vec![0; good.len()]));
+    assert_eq!(ask(r#","version":"0.1.0","agreed":"older""#).0, 200);
+    web.until("arrived damaged");
+    // The board answers as before, and the reason stays on the page.
+    let state = web.until(r#""state":"Online""#);
+    assert!(state.contains("arrived damaged") && state.contains(r#""version":"Version 0.2.0""#));
+    assert_eq!(board.lock().unwrap().build, [2; 4]);
+    github.answer(&path, github::Answer::Body(good));
+    assert_eq!(ask(r#","version":"0.1.0","agreed":"older""#).0, 200);
+    web.until(r#""version":"Version 0.1.0""#);
 }

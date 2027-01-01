@@ -321,10 +321,10 @@ impl Canvas<'_> {
             }
             self.put(x, y, &line.name, name);
             self.put(service, y, &line.service, text);
-            if let Some((count, words)) = &line.signal {
+            if let Some((count, _)) = &line.signal {
                 self.bars(bars, y, *count);
-                self.put(bars + 5, y, words, text);
             }
+            self.put(bars + 5, y, &line.version, text);
             let (glyph, token) = match line.sign {
                 Mark::Quiet => ("·", Token::Muted),
                 Mark::Ready => ("↑", Token::Signal),

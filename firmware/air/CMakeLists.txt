@@ -30,8 +30,27 @@ if(AIR_EMULATED)
     string(APPEND name _qemu)
     list(APPEND SDKCONFIG_DEFAULTS sdkconfig.emulated)
 endif()
+# version.txt is the only place of the number. Only an unchanged tree at the tag of this
+# version may build the release, and every other build says that it is none.
+option(AIR_RELEASE "Build the release from its tag" OFF)
+file(STRINGS version.txt PROJECT_VER LIMIT_COUNT 1)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS version.txt)
+if(AIR_RELEASE)
+    execute_process(COMMAND git describe --tags --exact-match --dirty --match "v${PROJECT_VER}"
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE tag OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT tag STREQUAL "v${PROJECT_VER}")
+        message(FATAL_ERROR "AIR_RELEASE needs an unchanged tree at the tag v${PROJECT_VER}")
+    endif()
+else()
+    string(APPEND PROJECT_VER "-dev")
+endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
+if(AIR_SERVICE STREQUAL "tailscale")
+    # ESP-IDF leaves its own folders and those of the project out of the image, but not this.
+    idf_build_set_property(COMPILE_OPTIONS "-fmacro-prefix-map=$ENV{MICROLINK_DIR}=/MICROLINK" APPEND)
+endif()
 idf_build_set_property(AIR_SERVICE ${AIR_SERVICE})
 idf_build_set_property(AIR_EMULATED ${AIR_EMULATED})
 project(${name})

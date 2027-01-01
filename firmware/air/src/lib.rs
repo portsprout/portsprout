@@ -80,6 +80,8 @@ enum Request {
     Memory,
     /// Report the name of the image, which identifies its service.
     Name,
+    /// Report the version, the security version and the options of the image.
+    Version,
     /// Receive a new application of this many bytes, managers only.
     Update(u32),
     /// Receive the settings of another service, managers only. The board
@@ -110,6 +112,7 @@ impl Request {
             b'I' => Some(Self::Info),
             b'M' => Some(Self::Memory),
             b'N' => Some(Self::Name),
+            b'V' => Some(Self::Version),
             b'U' => Some(Self::Update(n)),
             b'C' => Some(Self::Change(n)),
             b'W' => Some(Self::Network(n)),

@@ -7,7 +7,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event;
 use sprout::fleet::{Effect, Fleet, News, Source};
 use sprout::github::Releases;
 use sprout::remote::{Info, Remote, Trouble, explain};
@@ -70,8 +69,8 @@ pub fn run(
         let mut effects = fleet.tick(clock.elapsed());
         effects.extend(receive(&news, &mut fleet, store)?);
         terminal.draw(|f| ui::draw_fleet(f, &fleet.view(), theme))?;
-        if event::poll(Duration::from_millis(50))?
-            && let Some(key) = crate::key(event::read()?)
+        if let Some(event) = crate::input::next(Duration::from_millis(50))?
+            && let Some(key) = crate::key(event)
         {
             effects.extend(fleet.key(key));
         }

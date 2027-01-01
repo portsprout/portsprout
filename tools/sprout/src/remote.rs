@@ -47,6 +47,10 @@ pub struct Info {
     pub signal: i8,
     pub uptime: Duration,
     pub build: String,
+    /// Empty if an early version does not say it
+    pub version: String,
+    pub security: Option<u32>,
+    pub options: Option<u32>,
 }
 
 /// The tailnet address of this computer. No packet is sent: the system only looks up
@@ -142,24 +146,47 @@ impl Remote {
             signal: b[17] as i8,
             uptime: Duration::from_secs(number(18).into()),
             build: b[22..].iter().map(|b| format!("{b:02x}")).collect(),
+            version: String::new(),
+            security: None,
+            options: None,
         })
     }
 
     /// The project name of the image, which identifies its service.
     pub fn project(&self) -> Result<String, Trouble> {
         let b: [u8; 32] = self.request(b'N', &[])?;
-        Ok(printable(b.split(|&b| b == 0).next().unwrap_or_default()))
+        Ok(text(&b))
     }
 
-    /// The project name of the image and the state.
-    pub fn look(&self) -> Result<(String, Info), Trouble> {
-        let info = self.info()?;
-        match self.project() {
-            Ok(p) => Ok((p, info)),
-            // Early versions do not know the question.
-            Err(Trouble::NotAllowed) => Ok(("portsprout_air".into(), info)),
-            Err(e) => Err(e),
+    /// What this sprout knows of the answer, which starts with its own length.
+    fn version(&self) -> Result<[u8; 40], Trouble> {
+        let b: [u8; 41] = self.request(b'V', &[])?;
+        match b.split_first() {
+            Some((&n, known)) if usize::from(n) >= known.len() => Ok(known.try_into().unwrap()),
+            _ => Err(Trouble::Strange),
         }
+    }
+
+    /// The project name of the image and everything that the board says about itself.
+    pub fn look(&self) -> Result<(String, Info), Trouble> {
+        let mut info = self.info()?;
+        // An early version closes the connection at a question that it does not know. Any
+        // other failure says nothing about the board.
+        let project = match self.project() {
+            Err(Trouble::NotAllowed) => "portsprout_air".into(),
+            other => other?,
+        };
+        match self.version() {
+            Err(Trouble::NotAllowed) => {}
+            answer => {
+                let b = answer?;
+                let number = |at: usize| u32::from_be_bytes(b[at..at + 4].try_into().unwrap());
+                info.version = text(&b[..32]);
+                info.security = Some(number(32));
+                info.options = Some(number(36));
+            }
+        }
+        Ok((project, info))
     }
 
     /// Without the port if it is the usual one.
@@ -258,6 +285,11 @@ pub fn explain(t: Trouble) -> String {
                 .into()
         }
     }
+}
+
+/// Up to the first zero
+fn text(b: &[u8]) -> String {
+    printable(b.split(|&b| b == 0).next().unwrap_or_default())
 }
 
 fn head(operation: u8, len: usize) -> [u8; 5] {

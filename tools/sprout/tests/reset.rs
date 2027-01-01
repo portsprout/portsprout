@@ -10,6 +10,7 @@ use sprout::flash::{Program, Settings};
 use sprout::reset;
 use sprout::store::{self, Store};
 use sprout::usb::Usb;
+use sprout::version::Build;
 
 const NVS_END: usize = NVS + 0x6000;
 
@@ -31,9 +32,14 @@ impl List {
 
     fn with_two_boards() -> Self {
         let list = Self::new();
+        let runs = Build {
+            project: "portsprout_air".into(),
+            id: "01010101".into(),
+            ..Build::default()
+        };
         let change = |all: &mut Vec<_>| {
-            store::remember(all, "192.0.2.17", "portsprout_air", "01010101");
-            store::remember(all, "192.0.2.18", "portsprout_air", "01010101");
+            store::remember(all, "192.0.2.17", &runs);
+            store::remember(all, "192.0.2.18", &runs);
         };
         list.store.change(change).unwrap();
         list

@@ -7,19 +7,20 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use ratatui::DefaultTerminal;
-use ratatui::crossterm::event;
-use sprout::fleet::{Effect, Fleet, News};
+use sprout::fleet::{Effect, Fleet, News, Source};
+use sprout::github::Releases;
 use sprout::remote::{Info, Remote, Trouble, explain};
 use sprout::store::{self, Store};
 use sprout::ui::{self, Theme};
+use sprout::version::Build;
 use sprout::{files, service};
 
 fn ask(address: &str) -> Result<(String, Info), Trouble> {
     Remote::new(address)?.look()
 }
 
-/// One line per board, for other programs.
-pub fn print(store: &Store) -> io::Result<()> {
+/// One line per board, for other programs. A further column is always the last one.
+pub fn print(store: &Store, releases: &Releases) -> io::Result<()> {
     let asked = store.list()?.into_iter().map(|d| {
         thread::spawn(move || {
             let answer = ask(&d.address);
@@ -27,16 +28,25 @@ pub fn print(store: &Store) -> io::Result<()> {
         })
     });
     let asked: Vec<_> = asked.collect();
+    let catalog = match asked.is_empty() {
+        true => releases.known(),
+        false => releases.look(false),
+    };
     for thread in asked {
         let Ok((d, answer)) = thread.join() else {
             continue;
         };
-        let (state, project, build) = match &answer {
-            Ok((project, info)) => ("answers", project, &info.build),
-            Err(_) => ("silent", &d.project, &d.build),
+        let (state, runs) = match &answer {
+            Ok((project, info)) => ("answers", Build::on_board(project, info)),
+            Err(_) => ("silent", d.runs()),
         };
-        let service = service::by_project(project).map_or(&project[..], |s| s.name);
-        println!("{}\t{}\t{service}\t{build}\t{state}", d.name, d.address);
+        let service = service::by_project(&runs.project).map_or(&runs.project[..], |s| s.name);
+        let (build, version) = (&runs.id, &runs.version);
+        let newest = catalog.newest(&runs.project).unwrap_or_default();
+        println!(
+            "{}\t{}\t{service}\t{build}\t{state}\t{version}\t{newest}",
+            d.name, d.address
+        );
     }
     Ok(())
 }
@@ -46,23 +56,25 @@ pub fn run(
     theme: Theme,
     private: bool,
     store: &Store,
+    releases: &Releases,
     starts: &[PathBuf],
     ended: &AtomicBool,
 ) -> io::Result<()> {
     let (sender, news) = channel();
     let clock = Instant::now();
     let (mut fleet, effects) = Fleet::new(store.list()?, files::built(starts), private);
-    let mut quit = carry_out(effects, &mut fleet, store, &sender);
+    fleet.news(News::Releases(releases.known()));
+    let mut quit = carry_out(effects, &mut fleet, store, releases, &sender);
     while !quit && !ended.load(Ordering::Relaxed) {
         let mut effects = fleet.tick(clock.elapsed());
         effects.extend(receive(&news, &mut fleet, store)?);
         terminal.draw(|f| ui::draw_fleet(f, &fleet.view(), theme))?;
-        if event::poll(Duration::from_millis(50))?
-            && let Some(key) = crate::key(event::read()?)
+        if let Some(event) = crate::input::next(Duration::from_millis(50))?
+            && let Some(key) = crate::key(event)
         {
             effects.extend(fleet.key(key));
         }
-        quit = carry_out(effects, &mut fleet, store, &sender);
+        quit = carry_out(effects, &mut fleet, store, releases, &sender);
     }
     Ok(())
 }
@@ -83,6 +95,7 @@ pub fn carry_out(
     effects: Vec<Effect>,
     fleet: &mut Fleet,
     store: &Store,
+    releases: &Releases,
     news: &Sender<News>,
 ) -> bool {
     for effect in effects {
@@ -97,7 +110,7 @@ pub fn carry_out(
                         // Only what this screen shows anyway is lost if this fails.
                         let _ = store.change(|all| {
                             if all.iter().any(|d| d.address == address) {
-                                store::remember(all, &address, project, &info.build);
+                                store::remember(all, &address, &Build::on_board(project, info));
                             }
                         });
                     }
@@ -105,8 +118,27 @@ pub fn carry_out(
                 });
                 continue;
             }
-            Effect::Update(address, image) => {
+            Effect::Look(now) => {
+                let releases = releases.clone();
                 thread::spawn(move || {
+                    let _ = news.send(News::Releases(releases.look(now)));
+                });
+                continue;
+            }
+            Effect::Update(address, source) => {
+                let releases = releases.clone();
+                thread::spawn(move || {
+                    let image = match source {
+                        Source::Here(image) => Ok(image),
+                        Source::Published(p) => releases.image(&p),
+                    };
+                    let image = match image {
+                        Ok(image) => image,
+                        Err(why) => {
+                            let _ = news.send(News::Updated(address, Err(why)));
+                            return;
+                        }
+                    };
                     let file = image.file();
                     let sent = |sent| {
                         let _ = news.send(News::Sent {
@@ -116,7 +148,8 @@ pub fn carry_out(
                         });
                     };
                     let result = Remote::new(&address)
-                        .and_then(|board| board.update(file, &image.build, sent));
+                        .and_then(|board| board.update(file, &image.build, sent))
+                        .map_err(explain);
                     let _ = news.send(News::Updated(address, result));
                 });
                 continue;
@@ -126,13 +159,13 @@ pub fn carry_out(
                 thread::spawn(move || {
                     let found = Remote::new(&text).and_then(|board| {
                         let (project, info) = board.look()?;
-                        Ok((board.address(), project, info.build))
+                        Ok((board.address(), Build::on_board(&project, &info)))
                     });
                     let _ = news.send(match found {
                         Err(e) => News::Added(Err(explain(e))),
-                        Ok((address, project, build)) => News::Added(
+                        Ok((address, runs)) => News::Added(
                             store
-                                .change(|all| store::remember(all, &address, &project, &build))
+                                .change(|all| store::remember(all, &address, &runs))
                                 .map(|()| address)
                                 .map_err(|e| format!("The list was not changed: {e}.")),
                         ),

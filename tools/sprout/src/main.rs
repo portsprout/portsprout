@@ -9,8 +9,8 @@ use std::ffi::OsStr;
 use std::io::{self, BufRead, IsTerminal, Write, stderr, stdin, stdout};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use command::Command as Remote;
@@ -201,6 +201,7 @@ fn main() -> ExitCode {
     if options.web {
         return end(web::run(options, &store, &starts, &ended));
     }
+    LazyLock::force(&input::FROM_STDIN);
     let mut terminal = match ratatui::try_init() {
         Ok(t) => t,
         Err(e) => {

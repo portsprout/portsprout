@@ -1,10 +1,15 @@
 //! Waits for the person at the terminal.
 use std::io::{self, ErrorKind, IsTerminal, stdin};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use ratatui::crossterm::event::{self, Event};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::Errno;
+
+/// Whether the keys come from the standard input. Linux does not call a terminal one any
+/// more when it is gone, so this has to be asked before.
+pub static FROM_STDIN: LazyLock<bool> = LazyLock::new(|| stdin().is_terminal());
 
 /// `None` if nothing happens for so long. An error says that the terminal is gone, for
 /// example because its window was closed.
@@ -13,7 +18,7 @@ use rustix::io::Errno;
 /// the terminal was found to be there, and never to wait.
 pub fn next(patience: Duration) -> io::Result<Option<Event>> {
     // crossterm opens the terminal itself if the standard input is something else.
-    if !stdin().is_terminal() {
+    if !*FROM_STDIN {
         return event::poll(patience)?.then(event::read).transpose();
     }
     // It may hold events that it has read before, and a change of the size is no input.

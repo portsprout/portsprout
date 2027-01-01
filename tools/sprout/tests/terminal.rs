@@ -3,13 +3,24 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd};
 use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use rustix::io::{FdFlags, fcntl_setfd};
 use serialport::{SerialPort, TTYPort};
 
-fn start() -> (Child, TTYPort) {
+static STARTING: Mutex<()> = Mutex::new(());
+
+fn start(arguments: &[&str]) -> (Child, TTYPort) {
+    // Otherwise a program inherits the terminals of other tests, which then stay open.
+    let _alone = STARTING.lock();
     let (mut ours, theirs) = TTYPort::pair().unwrap();
+    for port in [&ours, &theirs] {
+        // The port stays open in this function while the descriptor is used.
+        let fd = unsafe { BorrowedFd::borrow_raw(port.as_raw_fd()) };
+        fcntl_setfd(fd, FdFlags::CLOEXEC).unwrap();
+    }
     let size = rustix::termios::Winsize {
         ws_row: 24,
         ws_col: 80,
@@ -22,8 +33,8 @@ fn start() -> (Child, TTYPort) {
     rustix::termios::tcsetwinsize(fd, size).unwrap();
     let side = || Stdio::from(File::from(fd.try_clone_to_owned().unwrap()));
     let child = Command::new(env!("CARGO_BIN_EXE_sprout"))
-        // A port that does not exist, so that no real board is looked for.
-        .args(["--port", "/nonexistent/port"])
+        .args(arguments)
+        .env("XDG_CONFIG_HOME", env!("CARGO_TARGET_TMPDIR"))
         .env("TERM", "xterm-256color")
         .env("COLORTERM", "truecolor")
         .env_remove("NO_COLOR")
@@ -34,6 +45,9 @@ fn start() -> (Child, TTYPort) {
         .unwrap();
     (child, ours)
 }
+
+// A port that does not exist, so that no real board is looked for.
+const GUIDE: [&str; 2] = ["--port", "/nonexistent/port"];
 
 /// Reads until `done` or for ten seconds.
 fn read(port: &mut TTYPort, mut done: impl FnMut(&[u8]) -> bool) -> Vec<u8> {
@@ -55,7 +69,7 @@ fn holds(all: &[u8], text: &[u8]) -> bool {
 
 #[test]
 fn it_fits_the_background_and_a_signal_restores_the_terminal() {
-    let (mut child, mut port) = start();
+    let (mut child, mut port) = start(&GUIDE);
     let first = read(&mut port, |all| holds(all, b"\x1b[c"));
     assert!(holds(&first, b"\x1b[?1049h"), "no alternate screen");
     assert!(holds(&first, b"\x1b]11;?\x07"), "no question");
@@ -78,4 +92,55 @@ fn it_fits_the_background_and_a_signal_restores_the_terminal() {
     for text in [&b"\x1b[?2004l"[..], b"\x1b[?1049l", b"\x1b[?25h"] {
         assert!(holds(&rest, text), "{text:?}");
     }
+}
+
+/// The exit code, or `None` if the program does not end by itself
+fn code(mut child: Child, patience: Duration) -> Option<i32> {
+    let end = Instant::now() + patience;
+    let mut status = None;
+    while status.is_none() && Instant::now() < end {
+        sleep(Duration::from_millis(20));
+        status = child.try_wait().unwrap();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    status.and_then(|s| s.code())
+}
+
+/// Waits until the program has drawn something.
+fn drawn(port: &mut TTYPort) {
+    read(port, |all| holds(all, b"\x1b[c"));
+    port.write_all(b"\x1b[?1;2c").unwrap();
+    // The product's name on every screen
+    assert!(holds(
+        &read(port, |all| holds(all, b"Portsprout")),
+        b"Portsprout"
+    ));
+}
+
+#[test]
+fn it_ends_when_the_terminal_is_gone() {
+    for arguments in [&GUIDE[..], &["devices"]] {
+        let (child, mut port) = start(arguments);
+        drawn(&mut port);
+        drop(port);
+        // Not the code of a panic
+        assert_eq!(
+            code(child, Duration::from_secs(10)),
+            Some(1),
+            "{arguments:?}"
+        );
+    }
+}
+
+#[test]
+fn many_keys_at_once_are_all_read_without_a_wait() {
+    let (child, mut port) = start(&["devices"]);
+    drawn(&mut port);
+    let mut keys = b"\x1b[B".repeat(200);
+    keys.push(3); // Ctrl-C
+    port.write_all(&keys).unwrap();
+    let ended = std::thread::spawn(move || code(child, Duration::from_secs(5)));
+    read(&mut port, |_| ended.is_finished());
+    assert_eq!(ended.join().unwrap(), Some(0));
 }

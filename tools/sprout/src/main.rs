@@ -2,10 +2,11 @@ mod background;
 mod command;
 mod devices;
 mod guide;
+mod input;
 mod web;
 
 use std::ffi::OsStr;
-use std::io::{self, BufRead, IsTerminal, Write, stdin, stdout};
+use std::io::{self, BufRead, IsTerminal, Write, stderr, stdin, stdout};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::Arc;
@@ -16,7 +17,7 @@ use command::Command as Remote;
 use guide::Guide;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+    DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
 };
 use ratatui::crossterm::execute;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -227,7 +228,10 @@ fn main() -> ExitCode {
         run(&mut terminal, options, theme, &store, &starts, &ended)
     };
     let _ = execute!(stdout(), DisableBracketedPaste);
-    ratatui::restore();
+    if ratatui::try_restore().is_err() {
+        // It would print an error, which is a panic if the terminal is gone.
+        std::mem::forget(terminal);
+    }
     end(result)
 }
 
@@ -245,7 +249,8 @@ fn end(result: io::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("sprout stopped: {e}");
+            // The terminal may be gone.
+            let _ = writeln!(stderr(), "sprout stopped: {e}");
             ExitCode::FAILURE
         }
     }
@@ -272,6 +277,19 @@ fn run(
     if options.private {
         guide.app.hide();
     }
+    let result = turns(terminal, &mut guide, theme, store, ended);
+    // Also without a terminal, so that a write to the board ends after a whole block
+    guide.end();
+    result
+}
+
+fn turns(
+    terminal: &mut DefaultTerminal,
+    guide: &mut Guide,
+    theme: Theme,
+    store: &Store,
+    ended: &AtomicBool,
+) -> io::Result<()> {
     let mut drawn = None;
     while !guide.quit && !ended.load(Ordering::Relaxed) {
         if guide.turn(store)? {
@@ -282,15 +300,14 @@ fn run(
             terminal.draw(|f| ui::draw(f, &state.0, theme))?;
             drawn = Some(state);
         }
-        if event::poll(Duration::from_millis(50))? {
-            if let Some(key) = key(event::read()?) {
+        if let Some(event) = input::next(Duration::from_millis(50))? {
+            if let Some(key) = key(event) {
                 let effects = guide.app.key(key);
                 guide.carry_out(effects);
             }
             drawn = None;
         }
     }
-    guide.end();
     Ok(())
 }
 

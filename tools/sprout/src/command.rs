@@ -2,8 +2,9 @@
 use std::io::{self, IsTerminal, Read, Write, stdin, stdout};
 use std::net::Ipv4Addr;
 use std::path::PathBuf;
+use std::time::Duration;
 
-use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers};
 use ratatui::crossterm::terminal::{disable_raw_mode, enable_raw_mode};
 use sprout::files;
 use sprout::flash::Release;
@@ -275,7 +276,7 @@ fn hidden() -> io::Result<Option<Secret>> {
     let mut text = Secret::with_capacity(LONGEST_PASSPHRASE);
     let mut fits = true;
     loop {
-        let Event::Key(key) = event::read()? else {
+        let Some(Event::Key(key)) = crate::input::next(Duration::from_secs(60))? else {
             continue;
         };
         if key.kind == KeyEventKind::Release {

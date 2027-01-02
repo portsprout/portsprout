@@ -12,7 +12,7 @@ on a preshared key for this.
 | Layer | Now | Against a quantum computer | Decided by |
 | --- | --- | --- | --- |
 | Tunnel, Tailscale image | [X25519 and ML-KEM-768](tailscale-client.md#post-quantum-key-exchange), no fallback | Recorded traffic stays confidential | Tailscale's protocol |
-| Tunnel, WireGuard image | X25519 and a mandatory [preshared key](wireguard-client.md#preshared-key) | Recorded traffic stays confidential while the preshared key is secret. No forward secrecy | WireGuard's protocol |
+| Tunnel, WireGuard image | X25519 and a mandatory [preshared key](wireguard-client.md#preshared-key) | Recorded traffic stays confidential while the preshared key is secret. Only classical forward secrecy, no post-quantum forward secrecy | WireGuard's protocol |
 | Identity of nodes and peers | X25519, in both images | No protection | Both protocols |
 | Control connection and relays of Tailscale | Classical | No protection. Traffic between nodes stays encrypted by the tunnel | Tailscale |
 | Signature of updates | RSA-3072, as a [build option](../guides/signed-updates.md) | No protection | This project, within the limits of the chip |

@@ -40,15 +40,50 @@ is a spare: it replaces the first without a new `sprout` in between.
 [{ "ed25519": "RW…", "slh_dsa": "U0…" }]
 ```
 
-The secret keys stay with the maintainer, never in this repository, in a workflow or on a web
-server. After step 4 below, on the maintainer's computer, with the files of the draft in one folder:
+### Who holds the keys
 
-```sh
-tools/release/release.py check "$FOLDER"
-minisign -S -s "$KEY_ED25519" -m "$FOLDER/release.json"
-minisign -S -s "$KEY_SLH_DSA" -m "$FOLDER/release.json"
-gh release upload "v$VERSION" "$FOLDER"/release.json.minisig "$FOLDER"/release.json.minisig2
-```
+The maintainers of Portsprout hold the keys of the official releases, offline:
+
+- They are created and used on a computer without a network connection. Each pair has a copy on
+  an encrypted volume in another place.
+- They never come near this repository, a workflow, a web server, or a computer that manages
+  boards.
+- The spare pair stays apart from the pair in use.
+
+Nobody else needs them. `sprout` checks signatures only for the releases of this repository. It
+installs an image that you have built, over USB or with `sprout update BOARD FILE`, without any
+key. Who publishes releases of a fork changes `REPOSITORY` in `tools/sprout/src/releases.rs`, puts
+their own pair into `keys.json` and builds `sprout`. The signature that a
+[board checks itself](../../docs/guides/signed-updates.md) uses another key, which belongs to the
+owner of the board.
+
+### Sign a release
+
+After step 4 [below](#make-a-release):
+
+1. Download the files of the draft into a folder and check them. Note the SHA-256 of the
+   description:
+
+   ```sh
+   tools/release/release.py check "$FOLDER"
+   shasum -a 256 "$FOLDER/release.json"
+   ```
+
+2. Carry `release.json`, and nothing else, to the offline computer. Compare its SHA-256, read the
+   version, and sign:
+
+   ```sh
+   minisign -S -s "$KEY_ED25519" -m release.json
+   minisign -S -s "$KEY_SLH_DSA" -m release.json
+   ```
+
+3. Carry the two signatures back, check them with the public keys, and add them to the draft:
+
+   ```sh
+   (cd "$FOLDER" && minisign -V -P "$PUBLIC_ED25519" -m release.json -x release.json.minisig)
+   (cd "$FOLDER" && minisign -V -P "$PUBLIC_SLH_DSA" -m release.json -x release.json.minisig2)
+   gh release upload "v$VERSION" "$FOLDER"/release.json.minisig "$FOLDER"/release.json.minisig2
+   ```
 
 Anyone can check a release without `sprout` and without a connection: `minisign -V -P KEY -m
 release.json`, once with each key, and `shasum -a 256` for the files.

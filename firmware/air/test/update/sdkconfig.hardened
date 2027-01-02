@@ -1,0 +1,17 @@
+# A hardened profile, for the emulator only. At its first start on a chip it would write
+# eFuses, which cannot be undone. See docs/architecture/hardened-profile.md.
+CONFIG_SECURE_BOOT=y
+# Signing is a separate step, so that no build needs the key.
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
+CONFIG_SECURE_ENABLE_SECURE_ROM_DL_MODE=y
+CONFIG_NVS_ENCRYPTION=y
+# The HMAC key of the other scheme cannot be protected from reading after secure boot.
+CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y
+CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y
+CONFIG_BOOTLOADER_APP_SECURE_VERSION=2
+# The signed bootloader only fits in front of the partition table without its messages.
+CONFIG_BOOTLOADER_LOG_LEVEL_NONE=y
+# The report of a crash contains the stack, which can hold keys.
+CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT=y

@@ -8,6 +8,8 @@
 #include "esp_system.h"
 #include "update.h"
 
+void hardened(bool is_update); // hardened.c
+
 #define SLOT 0x5c000
 typedef struct {
     char name[28]; // empty after the last one
@@ -33,7 +35,11 @@ static bool offer(const esp_partition_t *candidates, size_t at, const entry_t *e
 void app_main(void) {
     const esp_partition_t *running = esp_ota_get_running_partition();
     printf("running %s\n", running->label);
-    if (running->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_0) {
+    bool is_update = running->subtype != ESP_PARTITION_SUBTYPE_APP_OTA_0;
+#ifdef CONFIG_SECURE_BOOT
+    hardened(is_update);
+#endif
+    if (is_update) {
         printf("done\n");
         return;
     }
@@ -57,6 +63,8 @@ void app_main(void) {
             strcpy(e.name, "expected project");
             offer(candidates, at, &e);
             ESP_ERROR_CHECK(esp_ota_set_boot_partition(running));
+            // It would count as an update, and refuse all others after the next start
+            ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
             air_ota_expect(nothing);
         }
     }

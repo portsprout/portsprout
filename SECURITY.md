@@ -45,7 +45,8 @@ This image has not run on hardware.
   [lost, stolen or handed over](docs/guides/end-of-use.md) for what else can be read, and
   what to do.
 - Secure boot and flash encryption are not enabled. Whoever has the board can also
-  replace its program.
+  replace its program. A [profile](docs/architecture/hardened-profile.md) with both is a
+  proposal.
 - A factory reset erases the settings area of the flash and checks that it reads as
   empty. It is not known to resist an examination of the chip in a laboratory. It does
   not change backups on a computer.

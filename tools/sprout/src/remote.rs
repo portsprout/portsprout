@@ -1,7 +1,7 @@
 //! A board that is reached through its tunnel. The other side is
 //! `firmware/air/src/serve.rs`.
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs, UdpSocket};
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -20,6 +20,8 @@ const PIECE: usize = 4096;
 const WAITING: usize = 16 * 1024;
 /// The board returns to its previous version after ten minutes.
 const PATIENCE: Duration = Duration::from_secs(11 * 60);
+/// For a whole answer
+const ANSWER: Duration = Duration::from_secs(15);
 
 #[derive(Debug, PartialEq)]
 pub enum Trouble {
@@ -122,16 +124,37 @@ impl Remote {
 
     fn request<const N: usize>(&self, operation: u8, body: &[u8]) -> Result<[u8; N], Trouble> {
         let mut c = self.connect()?;
-        c.set_read_timeout(Some(Duration::from_secs(15)))
-            .map_err(|e| Trouble::NoAnswer(e.kind()))?;
         let mut message = Secret::with_capacity(5 + body.len());
         message.extend(&head(operation, body.len()));
         message.extend(body);
         let mut answer = [0; N];
         c.write_all(message.bytes())
-            .and_then(|()| c.read_exact(&mut answer))
+            .and_then(|()| receive(&mut c, &mut answer, Instant::now() + ANSWER))
             .map_err(unanswered)?;
         Ok(answer)
+    }
+
+    /// Reads or replaces the route of the board. The answer starts with its own length.
+    pub fn route(&self, body: &[u8]) -> Result<Vec<u8>, Trouble> {
+        let mut c = self.connect()?;
+        let message = [&head(b'R', body.len()), body].concat();
+        let mut len = [0; 2];
+        c.write_all(&message).map_err(unanswered)?;
+        let until = Instant::now() + ANSWER;
+        receive(&mut c, &mut len, until).map_err(unanswered)?;
+        let mut answer = vec![0; u16::from_be_bytes(len).into()];
+        receive(&mut c, &mut answer, until).map_err(unanswered)?;
+        Ok(answer)
+    }
+
+    /// Connects to a host behind the board. Whether this took the same way as a connection to
+    /// the board: a computer on the LAN of the host uses another address of its own.
+    pub fn reach(&self, to: SocketAddrV4) -> io::Result<bool> {
+        let c = TcpStream::connect_timeout(&to.into(), Duration::from_secs(5))?;
+        // This sends nothing. The system only chooses the address.
+        let board = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+        board.connect(self.address)?;
+        Ok(c.local_addr()?.ip() == board.local_addr()?.ip())
     }
 
     /// If this computer manages the board, this also keeps a new version.
@@ -296,6 +319,25 @@ fn head(operation: u8, len: usize) -> [u8; 5] {
     let mut out = [operation; 5];
     out[1..].copy_from_slice(&(len as u32).to_be_bytes());
     out
+}
+
+/// Like `read_exact`, but not longer than `until`, also if one byte comes at a time.
+fn receive(c: &mut TcpStream, out: &mut [u8], until: Instant) -> io::Result<()> {
+    let mut n = 0;
+    while n < out.len() {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ErrorKind::TimedOut.into());
+        }
+        c.set_read_timeout(Some(left))?;
+        match c.read(&mut out[n..]) {
+            Ok(0) => return Err(ErrorKind::UnexpectedEof.into()),
+            Ok(got) => n += got,
+            Err(e) if e.kind() == ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
 }
 
 fn unanswered(e: io::Error) -> Trouble {

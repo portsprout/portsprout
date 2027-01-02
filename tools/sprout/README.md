@@ -168,12 +168,24 @@ shows the guide through an installation and the list as a page in the browser of
 computer. It runs until Control-C is pressed. `--no-browser` only prints the file that
 leads to the page, and `--port` and `--no-reset` work as in the terminal.
 
-"Advanced" on the page of a board shows its details, adds a Wi-Fi network, shows and
-replaces the list of computers that may manage it, and takes an image from a file. The
-page then says what the image is to the version on the board, and asks before it installs it.
-"Versions" shows what is published, and on the page of a board what can be installed on it.
+The page draws the way from this computer to each board as a line, and the page of a board
+shows all of it: the VPN, the Wi-Fi network, the board and the
+[services](#share-services-of-the-lan) that others in the VPN reach through it. What works is
+lit. What does not answer is pale and says so in words as well.
 
-The page looks for a board on USB after "Connect device" is pressed, since the program on
+Below the line, the page of a board names its version and what can replace it. It also leads
+to the Wi-Fi networks, to the computers that may manage the board, and to an image from a
+file. The page then says what the image is to the version on the board, and asks before it
+installs it. "Take it to another place" gives the board the Wi-Fi network there before it is
+unplugged here. "Versions" shows what is published.
+
+Each service has a switch. Turning one on shows what others can reach then, and asks. Turning
+one off needs no question. "Add a service" starts from a kind of service, such as Home
+Assistant or a printer, fills in the usual port and says what others can do with it. It is
+offered if the program on the board can share services. The states are those of
+`sprout access`.
+
+The page looks for a board on USB after "Set up a board" is pressed, since the program on
 a board pauses while it is looked at. The installation goes on if the page is closed or
 loaded again. A WireGuard file is chosen in the browser. For an installation over USB,
 images and backups are paths on this computer. The page has no private mode.
@@ -234,6 +246,61 @@ name, which the admin console of the tailnet shows.
 
 `add-wifi` and `managers` need firmware that knows them. An older version closes the
 connection, and takes a list of several managers over USB for none.
+
+### Take a board to another place
+
+Give the board the Wi-Fi of the new place while it is still connected at the old one:
+
+```sh
+sprout add-wifi cabin
+```
+
+Then unplug it, and plug it in there. In the page of a board, **Take it to another place**
+does the same. The board tries a network only when it is there, so a wrong passphrase shows
+then. It keeps the networks it had, up to four, and joins the old one again after it was
+taken back. Name, tunnel address, keys and managers stay.
+[Shared services](#share-services-of-the-lan) belong to one network, and stay closed on
+every other one until they are shared there.
+
+## Share services of the LAN
+
+A Tailscale board can let others reach one device on its Wi-Fi network, on up to eight
+listed TCP and UDP ports. The [firmware](../../firmware/air/README.md#route-to-one-lan-host)
+has to be able to store a route. Nothing is shared until this is set.
+
+```sh
+sprout access cabin                                    # what is shared, and whether it is open
+sprout access cabin allow "$ADDRESS" 443=Web udp:53    # share, add or rename ports of a device
+sprout access cabin disable web                        # by name or port
+sprout access cabin off                                # all of them, on brings them back
+sprout access cabin verify
+```
+
+Before anything is opened, `sprout` shows the device, the ports and the network, and asks.
+`--yes` answers for scripts. Closing needs no answer and holds at once. Only `clear` asks,
+because it deletes the settings. The board restarts
+for another device, and when the first service is turned on. Another device takes the place
+of the one before. `remove` deletes services, and `clear` everything. The router of the
+network is refused as a device unless `--router` is given.
+
+The services belong to one Wi-Fi network, known by its name and its router. Elsewhere the
+board keeps them closed, also on a network with the same name, passphrase and addresses.
+To share there, confirm the network with `on` or `allow`. `--yes` does not cover this
+without `--new-network`.
+
+| `sprout access` says | Meaning |
+| --- | --- |
+| Turned off | The settings are kept, and nothing passes |
+| Waiting for approval | The route has to be [approved](../../docs/guides/air-lan-host.md) in the admin console of the VPN |
+| Closed | With the reason, such as another network or a silent VPN |
+| Open | Nothing on the board stops the listed ports. A line below tells when the device last answered through the board. Whether it works for a certain person also depends on the rules of the VPN |
+
+`verify` connects from this computer to each shared TCP port and to one port that is not
+shared, and compares the counters of the board. A port counts as reached or refused only if
+the board has seen the attempt. On the same network as the device nothing is shown, because
+the connection does not need the board. UDP ports and other devices are not tested.
+
+Turning a route off does not withdraw its approval in the admin console.
 
 ## Remove or reset a board
 
@@ -344,6 +411,8 @@ simulated boards, a server that plays GitHub and a list of its own. `tests/qemu.
 
 `python3 -m unittest discover tests/browser` opens the page in headless Chrome after
 `cargo build --bins --examples`. Other browsers and real boards were not tried with it.
+
+`sprout access` was tried with simulated boards only.
 
 `sprout reset` was tried with simulated boards and, for both services, in the emulator, not
 on a real board.

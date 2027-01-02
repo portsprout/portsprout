@@ -2,10 +2,11 @@ mod background;
 mod command;
 mod devices;
 mod guide;
+mod input;
 mod web;
 
 use std::ffi::OsStr;
-use std::io::{self, BufRead, IsTerminal, Write, stdin, stdout};
+use std::io::{self, BufRead, IsTerminal, Write, stderr, stdin, stdout};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::Arc;
@@ -16,7 +17,7 @@ use command::Command as Remote;
 use guide::Guide;
 use ratatui::DefaultTerminal;
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
+    DisableBracketedPaste, EnableBracketedPaste, Event, KeyCode, KeyEventKind, KeyModifiers,
 };
 use ratatui::crossterm::execute;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -60,8 +61,8 @@ the VPN from a board on USB. The installed program stays. It asks before it eras
 unless --yes is given. It does not remove the board from the VPN or from the list.
 
 Commands for a board that runs. BOARD is its name in this list, its tunnel address or
-its name in the tailnet, by default portsprout-air. update, add-wifi and managers need
-a computer that may manage the board:
+its name in the tailnet, by default portsprout-air. update, access, add-wifi and
+managers need a computer that may manage the board:
 
   status [BOARD]                   Show state, signal, version and memory
   versions [BOARD]                 Show the published versions, and what they are to the
@@ -70,6 +71,18 @@ a computer that may manage the board:
                                    one, local for the last build on this computer or a path
      --downgrade                   Agree to an older version
      --remove-options              Agree to lose an option of the board, such as a route
+  access [BOARD [CHANGE]]          Show or change what the board shares of its LAN. One
+                                   device, and up to eight of its ports. CHANGE is
+     allow ADDRESS PORT[=NAME]...  Share ports of a device, such as 443=Web or udp:53
+     disable | enable NAME...      Turn services off and on, by name or port
+     remove NAME...                Remove services
+     off | on                      Turn all of them off and on
+     clear                         Forget the device and the network
+     verify                        Try the services and one port that is not shared
+     --yes                         Do not ask
+     --new-network                 With --yes: agree to share on another Wi-Fi network
+                                   than before
+     --router                      Agree to share the router of the network
   add-wifi [BOARD]                 Store one more Wi-Fi network. Asks for its name and
                                    passphrase, or reads them as two lines from a file
   managers [BOARD [ADDRESS...]]    Show or replace the list of computers that may
@@ -229,7 +242,7 @@ fn main() -> ExitCode {
     if options.web {
         return end(web::run(options, &store, &releases, &starts, &ended));
     }
-    let mut terminal = match ratatui::try_init() {
+    let mut terminal = match input::watch().and_then(|()| ratatui::try_init()) {
         Ok(t) => t,
         Err(e) => {
             eprintln!("sprout cannot use this terminal: {e}");
@@ -257,7 +270,10 @@ fn main() -> ExitCode {
         run(&mut terminal, options, theme, &store, &starts, &ended)
     };
     let _ = execute!(stdout(), DisableBracketedPaste);
-    ratatui::restore();
+    if ratatui::try_restore().is_err() {
+        // It would print an error, which is a panic if the terminal is gone.
+        std::mem::forget(terminal);
+    }
     end(result)
 }
 
@@ -275,7 +291,8 @@ fn end(result: io::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("sprout stopped: {e}");
+            // The terminal may be gone.
+            let _ = writeln!(stderr(), "sprout stopped: {e}");
             ExitCode::FAILURE
         }
     }
@@ -302,6 +319,19 @@ fn run(
     if options.private {
         guide.app.hide();
     }
+    let result = turns(terminal, &mut guide, theme, store, ended);
+    // Also without a terminal, so that a write to the board ends after a whole block
+    guide.end();
+    result
+}
+
+fn turns(
+    terminal: &mut DefaultTerminal,
+    guide: &mut Guide,
+    theme: Theme,
+    store: &Store,
+    ended: &AtomicBool,
+) -> io::Result<()> {
     let mut drawn = None;
     while !guide.quit && !ended.load(Ordering::Relaxed) {
         if guide.turn(store)? {
@@ -312,15 +342,14 @@ fn run(
             terminal.draw(|f| ui::draw(f, &state.0, theme))?;
             drawn = Some(state);
         }
-        if event::poll(Duration::from_millis(50))? {
-            if let Some(key) = key(event::read()?) {
+        if let Some(event) = input::next(Duration::from_millis(50))? {
+            if let Some(key) = key(event) {
                 let effects = guide.app.key(key);
                 guide.carry_out(effects);
             }
             drawn = None;
         }
     }
-    guide.end();
     Ok(())
 }
 

@@ -182,16 +182,23 @@ fn the_page_needs_no_other_host_and_holds_no_key() {
         "/view.js",
         "/way.js",
         "/boards.js",
+        "/board.js",
         "/setup.js",
         "/versions.js",
-        "/advanced.js",
+        "/move.js",
+        "/share.js",
+        "/words.js",
     ] {
         let (status, _, script) = get(name);
         let script = String::from_utf8(script).unwrap();
         assert_eq!(status, 200, "{name}");
         assert!(!script.contains("innerHTML"));
-        // The name of a format, and a check of links
-        let known = ["'http://www.w3.org/2000/svg'", "startsWith('https://')"];
+        // The name of a format, a check of links, and the one link
+        let known = [
+            "'http://www.w3.org/2000/svg'",
+            "startsWith('https://')",
+            "'https://login.tailscale.com/admin/machines'",
+        ];
         let others = known.iter().fold(script.clone(), |s, k| s.replace(k, ""));
         assert!(!others.contains("://"), "{name}");
         found += script.matches("fetch(").count();
@@ -380,6 +387,7 @@ fn the_settings_of_a_board_change_over_the_network() {
     let (a, board) = mine.play();
     let other = Board {
         managed: false,
+        signal: -60,
         ..Board::new()
     };
     let (b, _) = other.play();
@@ -419,14 +427,16 @@ fn the_settings_of_a_board_change_over_the_network() {
         assert_eq!(ask("192.0.2.1", action, network).0, 400, "{action}");
     }
 
-    web.until("Age unknown");
+    // Only an answer of this board brings its signal.
+    web.until("−74 dBm");
     let install = |image: &[u8]| {
         let file = sprout::wireguard::base64(image);
         ask(&a, "install", &format!(r#","file":"{file}""#))
     };
     let other = board::image(board::WIREGUARD, [7; 4], 80_000);
     let mut image = board::image("portsprout_air", [7; 4], 80_000);
-    assert!(install(&other).1.contains("WireGuard"));
+    let (_, why) = install(&other);
+    assert!(why.contains("WireGuard"), "{why}");
     image[70_000] ^= 1;
     assert_eq!(install(&image).0, 400);
     assert_eq!(ask(&a, "install", r#","file":"?""#).0, 400);
@@ -535,7 +545,7 @@ fn guide(flash: Vec<u8>, behaviour: Behaviour, known: &[&str]) -> (SimulatedBoar
     assert!(web.state().contains(r#""setup":null"#));
     assert_eq!(web.say("search", "next", ""), 400);
     assert_eq!(web.post("setup", "{}").0, 200);
-    web.until("How would you like to connect?");
+    web.until("How do you want to reach it?");
     (board, web)
 }
 
@@ -594,11 +604,11 @@ fn a_new_board_is_set_up() {
     let state = web.until("Not reachable yet.");
     assert!(state.contains("Signed in") && state.contains("Open Tailscale on this computer"));
     assert!(state.contains(r#""address":"127.0.0.1","name":"Living room""#));
-    assert!(!state.contains("You’re connected."));
+    assert!(!state.contains("Living room is connected."));
     // The next answer changes it.
     air.lock().unwrap().silent = false;
     web.post("add", r#"{"name":"127.0.0.1"}"#);
-    let state = web.until("You’re connected.");
+    let state = web.until("Living room is connected.");
     assert!(!state.contains("example-1") && !state.contains("not a secret"));
     let flash = board.flash.lock().unwrap();
     assert!(
@@ -612,7 +622,7 @@ fn a_new_board_is_set_up() {
     assert_eq!(web.post("leave", "{}").0, 200);
     assert!(web.state().contains(r#""setup":null"#));
     web.post("setup", "{}");
-    web.until("How would you like to connect?");
+    web.until("How do you want to reach it?");
     web.say("firmware", "next", r#","at":"0""#);
     assert!(web.state().contains("Stays on example-wifi."));
 }
@@ -645,12 +655,12 @@ fn a_board_changes_to_wireguard_after_a_backup() {
     assert!(state.contains("198.51.100.2 to vpn.example.com"));
     assert!(fs::read(&copy).unwrap() == flash);
     web.say("review", "next", "");
-    let state = web.until("Connect your WireGuard server.");
+    let state = web.until("Tell your server about it.");
     assert!(state.contains(r"[Peer]\u000aPublicKey = "));
     assert!(state.contains(r"\u000aAllowedIPs = 198.51.100.2/32"));
     let shared = sprout::wireguard::base64(&board::PRESHARED);
     let state = web.until("The server answers");
-    assert!(!state.contains("You’re connected.") && !state.contains(&shared));
+    assert!(!state.contains("Reaches it") && !state.contains(&shared));
     web.until("Turn on the WireGuard tunnel on this computer.");
 }
 
@@ -723,4 +733,82 @@ fn a_published_version_is_installed() {
     github.answer(&path, github::Answer::Body(good));
     assert_eq!(ask(r#","version":"0.1.0","agreed":"older""#).0, 200);
     web.until(r#""version":"Version 0.1.0""#);
+}
+
+/// The page shows a change before the board gets it, unless it takes something away.
+#[test]
+fn a_service_is_shared_only_after_agreement() {
+    let shares = || Board {
+        version: Some(("0.2.0".into(), 1, 8)),
+        route: Some(network::Route::new()),
+        ..Board::new()
+    };
+    let ((a, board), (b, _)) = (shares().play(), Board::new().play());
+    let web = Web::start(&[&a, &b], &[]);
+    let state = web.until(r#""shares":true"#);
+    assert_eq!(state.matches(r#""shares":true"#).count(), 1);
+    let ask = |action: &str, more: &str| {
+        let body = format!(r#"{{"address":"{a}"{more}}}"#);
+        web.post(action, &body)
+    };
+    let stored = || board.lock().unwrap().route.as_ref().unwrap().record.len() > 4;
+    let host = std::net::Ipv4Addr::new(10, 0, 0, 20);
+    let allow = |port: &str| {
+        let more = format!(r#","do":"allow","host":"{host}","port":"{port}","name":"Web""#);
+        ask("share", &more)
+    };
+    let id = || {
+        let (status, text) = ask("plan", "");
+        assert_eq!(status, 200, "{text}");
+        text.split('"').nth(3).unwrap().to_owned()
+    };
+    let agree = |id: &str| ask("agree", &format!(r#","id":"{id}""#));
+
+    assert!(ask("access", "").1.contains(r#""word":"None""#));
+    assert_eq!(ask("plan", "").0, 400);
+    for bad in ["", "0", "80=x", "80, 443", "80-90"] {
+        assert_eq!(allow(bad).0, 400, "{bad}");
+    }
+    for bad in [
+        "",
+        r#","do":"open""#,
+        r#","do":"allow","host":"x","port":"80""#,
+    ] {
+        assert_eq!(ask("share", bad).0, 400, "{bad}");
+    }
+    assert_eq!(allow("80").1, r#"{"asks":true}"#);
+    let first = id();
+    assert_eq!(allow("443").0, 200);
+    let second = id();
+    // Only the change that was shown last, and only for its board
+    assert!(!stored() && first != second);
+    for wrong in ["", &first] {
+        assert_eq!(agree(wrong).0, 400);
+    }
+    let other = format!(r#"{{"address":"{b}","id":"{second}"}}"#);
+    assert_eq!(web.post("agree", &other).0, 400);
+    assert!(!stored());
+    // The board refuses it, and the question stays.
+    board.lock().unwrap().route.as_mut().unwrap().refuses = 14;
+    let (status, why) = agree(&second);
+    assert!(status == 400 && why.contains("Only the command"), "{why}");
+    board.lock().unwrap().route.as_mut().unwrap().refuses = 0;
+    let (status, why) = agree(&second);
+    assert_eq!(status, 200, "{why}");
+    let (_, now) = ask("access", "");
+    assert!(now.contains(r#""word":"Open""#) && now.contains("Nothing has come from"));
+    assert!(now.contains(r#""id":"tcp:443""#) && !now.contains(r#""id":"tcp:80""#));
+    assert_eq!(agree(&second).0, 400);
+
+    // Less access holds at once. More needs an answer again.
+    let one = r#","do":"disable","service":"tcp:443""#;
+    let now = ask("share", one).1;
+    assert!(now.contains(r#""word":"Turned off""#), "{now}");
+    assert_eq!(ask("access", "").1, now);
+    let (_, asks) = ask("share", r#","do":"on""#);
+    assert_eq!(asks, r#"{"asks":true}"#);
+    assert!(ask("access", "").1.contains(r#""word":"Turned off""#));
+    assert_eq!(ask("share", r#","do":"clear""#).1, r#"{"asks":true}"#);
+    assert_eq!(agree(&id()).0, 200);
+    assert!(!stored());
 }

@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   build:
     runs-on: ubuntu-latest
-    container: espressif/idf:v6.1.1
+    container: espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
     permissions:
       contents: read
     defaults:
@@ -28,9 +28,8 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
       - name: Build
         run: |
-          curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init -o /tmp/rustup-init
-          curl -fsSL https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init.sha256 -o /tmp/rustup-init.sha256
-          echo "$(cut -d' ' -f1 /tmp/rustup-init.sha256)  /tmp/rustup-init" | sha256sum --check
+          curl -fsSL https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init -o /tmp/rustup-init
+          echo "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13  /tmp/rustup-init" | sha256sum --check
           chmod +x /tmp/rustup-init
           /tmp/rustup-init -y --profile minimal --default-toolchain none
           . "$HOME/.cargo/env"

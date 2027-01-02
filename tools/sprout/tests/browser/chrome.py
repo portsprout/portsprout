@@ -118,7 +118,8 @@ class Page:
 
     @property
     def title(self):
-        return self.run("document.querySelector('h1')?.textContent")
+        # The page keeps some words together with a mark that nobody sees.
+        return self.run(r"document.querySelector('h1')?.textContent.replaceAll('\u2060', '')")
 
     @property
     def text(self):
@@ -138,12 +139,19 @@ class Page:
             time.sleep(0.03)
         raise AssertionError(f"waited for {title!r}, got:\n{self.text}\n{self.messages}")
 
+    def wait_text(self, text, seconds=15):
+        end = time.monotonic() + seconds
+        while text not in self.text:
+            if time.monotonic() > end:
+                raise AssertionError(f"waited for {text!r}, got:\n{self.text}\n{self.messages}")
+            time.sleep(0.03)
+
     def press(self, label):
         """Clicks in the middle of what has this text or name, when it can be used."""
         name = json.dumps(label)
         find = f"""(() => {{
             const all = [...document.querySelectorAll('a, button, summary, label.choice')];
-            const e = all.find((e) => !e.disabled
+            const e = all.find((e) => e.ariaDisabled !== 'true'
                 && [e.textContent, e.querySelector('b')?.textContent, e.ariaLabel].includes({name}));
             if (!e) return null;
             e.scrollIntoView({{ block: 'nearest', behavior: 'instant' }});

@@ -13,9 +13,10 @@ minutes.
 | `TestHost…` | `WGTEST_NODE` | The program `loopback_node`, which runs the protocol part on the computer |
 | `TestBoard…` | `WGTEST_QEMU` | [Espressif's QEMU](https://github.com/espressif/qemu), `qemu-system-riscv32` |
 | | `WGTEST_BUILD` | Build directory of an image for the emulator |
-| `TestBoardChange…` | `WGTEST_TAILSCALE_BUILD` | Build directory of a Tailscale image for the emulator |
+| `TestBoardChange…`, `TestBoardStoredRoute`, `TestBoardSproutAccess` | `WGTEST_TAILSCALE_BUILD` | Build directory of a Tailscale image for the emulator |
 | `TestBoardChanged` | `WGTEST_NVS` | A Python with `esp_idf_nvs_partition_gen`, such as that of ESP-IDF |
 | `TestBoardAirctl` | `WGTEST_AIRCTL` | The program `airctl` |
+| `TestBoardSproutAccess` | `WGTEST_SPROUT` | The program `sprout` |
 
 ```sh
 host=$(rustc -vV | sed -n 's/^host: //p')

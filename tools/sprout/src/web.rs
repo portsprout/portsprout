@@ -1,6 +1,7 @@
 //! The page in the browser. This computer serves it to itself: the list of boards,
 //! their updates and settings, and the guide through an installation.
 mod http;
+mod share;
 
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
@@ -13,7 +14,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use http::{Guard, Request, Response, refusal};
-use sprout::app::{Listed, Sign, WEAK, image_error};
+use sprout::app::{Listed, Sign, image_error};
 use sprout::files;
 use sprout::flash::Release;
 use sprout::fleet::{Card, Choice, Effect, Fleet, Mark, News, span};
@@ -44,20 +45,21 @@ macro_rules! design {
         include_bytes!(concat!("../../../design/", $name))
     };
 }
-const FILES: [(&str, &str, &[u8]); 18] = [
+const FILES: [(&str, &str, &[u8]); 19] = [
     ("/", HTML, include_bytes!("../web/index.html")),
     ("/style.css", CSS, include_bytes!("../web/style.css")),
     ("/app.js", SCRIPT, include_bytes!("../web/app.js")),
-    ("/advanced.js", SCRIPT, include_bytes!("../web/advanced.js")),
     ("/api.js", SCRIPT, include_bytes!("../web/api.js")),
+    ("/board.js", SCRIPT, include_bytes!("../web/board.js")),
     ("/boards.js", SCRIPT, include_bytes!("../web/boards.js")),
     ("/setup.js", SCRIPT, include_bytes!("../web/setup.js")),
+    ("/move.js", SCRIPT, include_bytes!("../web/move.js")),
+    ("/share.js", SCRIPT, include_bytes!("../web/share.js")),
     ("/versions.js", SCRIPT, include_bytes!("../web/versions.js")),
     ("/view.js", SCRIPT, include_bytes!("../web/view.js")),
     ("/way.js", SCRIPT, include_bytes!("../web/way.js")),
+    ("/words.js", SCRIPT, include_bytes!("../web/words.js")),
     ("/mark.svg", SVG, design!("mark.svg")),
-    ("/logo.svg", SVG, design!("logo.svg")),
-    ("/logo-inverse.svg", SVG, design!("logo-inverse.svg")),
     ("/sans.ttf", FONT, design!("SpaceGrotesk_400Regular.ttf")),
     ("/sans-bold.ttf", FONT, design!("SpaceGrotesk_700Bold.ttf")),
     ("/mono.ttf", FONT, design!("DMMono_400Regular.ttf")),
@@ -84,6 +86,8 @@ struct State {
     guide: Option<Guide>,
     /// The last guide still has the port open.
     leaving: bool,
+    /// The change of shared services that waits for an answer
+    question: Option<share::Question>,
 }
 
 pub fn run(
@@ -122,6 +126,7 @@ pub fn run(
         starts: starts.to_vec(),
         guide: None,
         leaving: false,
+        question: None,
     };
     state.carry_out(effects);
     let state = Arc::new(Mutex::new(state));
@@ -225,12 +230,15 @@ fn act(state: &Mutex<State>, action: &str, fields: &Fields) -> Result<Answer, St
         let missing = || format!("The field {name} is missing.");
         fields.text(name).ok_or_else(missing)
     };
-    if !matches!(action, "setup" | "answer" | "leave") {
+    // The page asks for services on its own, and a notice stays meanwhile.
+    if !matches!(action, "setup" | "answer" | "leave" | "access" | "plan") {
         state.lock().unwrap().fleet.seen();
     }
     match action {
         "leave" => return leave(state),
-        "add-wifi" | "managers" => return ask_board(state, action, field("address")?, fields),
+        "add-wifi" | "managers" | "access" | "share" | "plan" | "agree" | "verify" => {
+            return ask_board(state, action, field("address")?, fields);
+        }
         _ => {}
     }
     let mut state = state.lock().unwrap();
@@ -312,6 +320,9 @@ fn ask_board(
         card.ok_or("The board is not in the list.")?.line.name
     };
     let board = Remote::new(address).map_err(explain)?;
+    if let Some(answer) = share::act(state, action, address, &board, fields) {
+        return answer;
+    }
     if action == "managers" {
         let list = remote::addresses(fields.text("list").unwrap_or_default());
         let list = list.ok_or("Enter up to four IPv4 addresses with commas between them.")?;
@@ -511,8 +522,15 @@ fn card(c: Card) -> Json {
         ("networks", d.networks.clone().into()),
         ("sign", sign.into()),
         ("state", c.line.state.into()),
-        ("signal", c.line.signal.map(|s| s.1).into()),
-        ("weak", c.info.is_some_and(|i| i.signal < WEAK).into()),
+        ("signal", c.line.signal.clone().map(|s| s.1).into()),
+        (
+            "shares",
+            c.info
+                .is_some_and(|i| sprout::access::able(i.options))
+                .into(),
+        ),
+        // Of four. Less than three is weak.
+        ("bars", c.line.signal.map(|s| s.0).into()),
         ("uptime", c.info.map(|i| span(i.uptime)).into()),
         ("free", c.info.map(|i| kilobytes(i.free)).into()),
         ("lowest", c.info.map(|i| kilobytes(i.lowest)).into()),

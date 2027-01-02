@@ -1,4 +1,4 @@
-//! Simulated boards to try `sprout web` without hardware: one on USB and five that are
+//! Simulated boards to try `sprout web` without hardware: one on USB and six that are
 //! reached through a tunnel, with a server that plays GitHub. It prints the command that
 //! uses them and nothing else:
 //!
@@ -39,13 +39,14 @@ fn main() {
     }
     github.list(&releases.map(|r| r.0));
     let store = Store::at(folder.join("portsprout/devices"));
-    let note = |name: &str, signal, old: [u8; 4], version: Option<(&str, u32)>| {
+    let note = |name: &str, signal, old: [u8; 4], version: Option<(&str, u32)>, route| {
         let (address, _) = network::Board {
             build: old,
             version: version.map(|(v, options)| (v.to_owned(), 1, options)),
             restart: Duration::from_secs(5),
             signal,
             block: Duration::from_millis(400),
+            route,
             ..network::Board::new()
         }
         .play();
@@ -56,11 +57,14 @@ fn main() {
         });
         change.unwrap();
     };
-    note("Home", -52, releases[1].2, Some(("0.2.0", 0)));
-    note("Garage", -74, old, Some(("0.1.0", 0)));
+    note("Home", -52, releases[1].2, Some(("0.2.0", 0)), None);
+    note("Garage", -74, old, Some(("0.1.0", 0)), None);
     // One from before versions, and one with a route to a LAN host
-    note("Office", -61, old, None);
-    note("Cabin", -58, old, Some(("0.1.0", 1)));
+    note("Office", -61, old, None, None);
+    note("Cabin", -58, old, Some(("0.1.0", 1)), None);
+    // One that can store a route, and has none yet
+    let route = Some(network::Route::new());
+    note("Workshop", -57, releases[1].2, Some(("0.2.0", 8)), route);
     let usb = board::example(&args);
     // The board on USB says that this is its address.
     usb.behaviour.lock().unwrap().address = Some([127, 0, 0, 1]);

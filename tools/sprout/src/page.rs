@@ -1,4 +1,6 @@
 //! A page of the guide as data, which the browser lays out.
+use std::cmp::Ordering;
+
 use crate::json::Json;
 
 /// How sure or how good a value is
@@ -24,6 +26,14 @@ pub struct Field {
     pub hidden: bool,
 }
 
+/// One part of a long task
+#[derive(Clone, Debug, PartialEq)]
+pub struct Phase {
+    pub name: String,
+    /// How far it has come
+    pub note: String,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
     Text(String),
@@ -42,11 +52,15 @@ pub enum Item {
         done: u32,
         total: u32,
     },
+    /// The parts of a task, and the one that goes on
+    Phases(Vec<Phase>, usize),
     Fact {
         name: &'static str,
         sign: Option<Sign>,
         value: String,
         note: String,
+        /// A button copies the note, or the value if there is none.
+        copy: bool,
     },
     Choice {
         name: String,
@@ -121,11 +135,28 @@ impl From<Item> for Json {
                 ("done", done.into()),
                 ("total", total.into()),
             ],
+            Item::Phases(list, now) => {
+                let state = |i: usize| match i.cmp(&now) {
+                    Ordering::Less => "done",
+                    Ordering::Equal => "now",
+                    Ordering::Greater => "later",
+                };
+                let phase = |(i, p): (usize, Phase)| {
+                    Self::Object(vec![
+                        ("name", p.name.into()),
+                        ("note", p.note.into()),
+                        ("state", state(i).into()),
+                    ])
+                };
+                let list: Vec<_> = list.into_iter().enumerate().map(phase).collect();
+                vec![("kind", "phases".into()), ("list", list.into())]
+            }
             Item::Fact {
                 name,
                 sign,
                 value,
                 note,
+                copy,
             } => {
                 let sign = sign.map(|s| match s {
                     Sign::Ok => "ok",
@@ -134,10 +165,13 @@ impl From<Item> for Json {
                     Sign::Bad => "bad",
                     Sign::Wait => "wait",
                 });
+                let text = if note.is_empty() { &value } else { &note };
+                let copied = copy.then(|| text.clone());
                 vec![
                     ("kind", "fact".into()),
                     ("name", name.into()),
                     ("sign", sign.into()),
+                    ("copy", copied.into()),
                     ("value", value.into()),
                     ("note", filled(note)),
                 ]

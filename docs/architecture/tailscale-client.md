@@ -78,8 +78,10 @@ and [wireguard-go](https://github.com/tailscale/wireguard-go).
 
 ## Route to one LAN host
 
-An option, off by default, lets peers reach one IPv4 address on the LAN. The
-[guide](../guides/air-lan-host.md) describes its use.
+The client can let peers reach one IPv4 address on the LAN. The address, the ports and the
+network come from a [record](../../firmware/air/README.md#record-of-the-route) in flash.
+Without one that is on, the router has no address and is not connected to the network
+interfaces. The [guide](../guides/air-lan-host.md) describes its use.
 
 MicroLink's own subnet router turns on IP forwarding and NAPT in lwIP. For a single
 host that forwards too much (from the source of ESP-IDF 6.1.1 and MicroLink):
@@ -88,11 +90,14 @@ host that forwards too much (from the source of ESP-IDF 6.1.1 and MicroLink):
 - There is no port list and no limit per peer. The table takes 16 KB of heap.
 - Open connections continue after the packet filter or the route changes.
 
-The option leaves both off and tracks connections itself:
+The router leaves both off and tracks connections itself:
 
 - A packet is forwarded only if its port is in the local list, the control plane has
   approved the route and was heard from within 300 seconds, and the packet filter has a
   rule for it. This applies to every packet of a connection, in both directions.
+- The gateway of the board's network must have the hardware address in the record. The
+  router looks it up in lwIP's ARP table for every packet. While it is unknown, the router
+  asks for it at most once a second and forwards nothing.
 - The address must be on the board's own network and must not be the board's.
 - The LAN cannot open connections. Replies need a tracked connection.
 - The source address is the board's. A connection belongs to one peer and ends when the
@@ -102,13 +107,13 @@ The option leaves both off and tracks connections itself:
 - ICMP, fragments, IP options and UDP replies over 1,280 bytes are dropped. The TCP
   segment size is limited to 1,240 bytes.
 
-| Build | Static RAM | Flash |
-| --- | --- | --- |
-| Option on, 32 connections | +848 bytes, of which 20 per connection | +5.3 KB |
-| Option off | None | +64 bytes |
+The address is announced at the start of the client. Ports change while it runs, and
+closing ends all connections. A connection to Wi-Fi that ends stops the router until the
+main task has compared the next network with the record.
 
-Measured from the linked images against the same revision without the option. It uses no
-heap of its own.
+The router and the record add 960 bytes of static RAM, of which 20 for each of the 32
+connections, and 10.2 KB to the image. This was measured from the linked images against
+the version without the router. It uses no heap of its own.
 
 This is stricter than Tailscale's own client, whose filter accepts every TCP segment
 that does not open a connection
@@ -128,8 +133,12 @@ lwIP on an emulated ESP32-C3.
 - The nearest relay region is a build option.
 - A port denied by the tailnet policy has not been tested from a real peer.
 - Handshake time and stack use have not been measured on the board.
-- The route to a LAN host has had a short test on one board in a tailnet: 23 of 23 HTTP
+- The route to a LAN host has had a short test on one board in a tailnet, in an earlier
+  version that had the address built in and did not check the network: 23 of 23 HTTP
   requests to the listed port succeeded, and 3 of 3 connections to an open port that is
   not listed got no answer. Withdrawn access, connection attempts from the LAN and use
-  over a longer time have not been tested there.
+  over a longer time have not been tested there. The stored route has not run on hardware.
+- lwIP's ARP table has ten entries. If the one of the gateway is replaced, the route pauses
+  until the gateway answers. A false ARP answer for the gateway closes the route.
+- The name of a hidden Wi-Fi network has not been tested.
 - A device that takes over the address of the LAN host receives its traffic.

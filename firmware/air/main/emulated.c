@@ -1,7 +1,7 @@
 // MIT. For tests in QEMU, which has no radio and no USB port. The linker replaces
 // the functions of bridge.c with these, so that the code under test is unchanged.
 //
-// The build adds "_qemu" to the name of the image. A board refuses such an update,
+// The build adds "_qemu" or "_hard" to the name of the image. A board refuses such an update,
 // and airctl reports the name.
 #include <string.h>
 #include "esp_eth.h"
@@ -15,6 +15,7 @@
 #include "freertos/task.h"
 #include "hal/uart_ll.h"
 #include "lwip/dns.h"
+#include "soc/gpio_reg.h"
 
 static bool got_ip;
 static uint32_t network_changes;
@@ -71,6 +72,8 @@ bool __wrap_air_wifi_start(const uint8_t *ssid, size_t ssid_len, const uint8_t *
     ESP_ERROR_CHECK(esp_timer_create(&every, &timer));
     return esp_timer_start_periodic(timer, 10 * 1000000) == ESP_OK;
 }
+// There is no button. An unused strapping pin, GPIO8, takes its place: high means pressed.
+bool __wrap_air_button(void) { return REG_READ(GPIO_STRAP_REG) & BIT(2); }
 bool __wrap_air_wifi_up(void) { return got_ip; }
 int __wrap_air_rssi(void) { return 0; }
 uint32_t __wrap_air_network_changes(void) { return network_changes; }

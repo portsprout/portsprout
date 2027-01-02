@@ -56,22 +56,21 @@ const SERVICES: [Service; 2] = [
         areas: &[WIREGUARD],
     },
 ];
-/// An image for the emulator has this at the end of its name.
-const EMULATED: &str = "_qemu";
+/// At the end of the name of an image for the emulator, and of one with the hardened profile
+const SUFFIXES: [&str; 2] = ["_qemu", "_hard"];
 
-/// The service of an image, and whether it is for the emulator.
-fn service(name: &Name) -> Option<(&'static Service, bool)> {
+/// The service of an image, and its suffix. Images with different ones do not replace each
+/// other.
+fn service(name: &Name) -> Option<(&'static Service, &'static str)> {
     let len = name.iter().position(|&b| b == 0)?;
     let text = core::str::from_utf8(&name[..len]).ok()?;
     if name[len..].iter().any(|&b| b != 0) {
         return None;
     }
-    let (image, emulated) = match text.strip_suffix(EMULATED) {
-        Some(image) => (image, true),
-        None => (text, false),
-    };
+    let suffix = SUFFIXES.iter().find(|s| text.ends_with(**s)).unwrap_or(&"");
+    let image = text.strip_suffix(suffix)?;
     let service = SERVICES.iter().find(|s| s.image == image)?;
-    Some((service, emulated))
+    Some((service, suffix))
 }
 
 /// Erases all that these services stored, also after a failure.
@@ -150,8 +149,8 @@ pub fn prepare(own: &Name, body: &[u8], store: &mut impl Store) -> Option<(Name,
     let (record, settings) = body.split_at_checked(RECORD_LEN)?;
     let name: Name = record[..NAME_LEN].try_into().ok()?;
     let peer = u32::from_be_bytes(record[NAME_LEN..].try_into().ok()?);
-    let ((next, emulated), (current, same)) = (service(&name)?, service(own)?);
-    if next.image == current.image || emulated != same {
+    let ((next, suffix), (current, same)) = (service(&name)?, service(own)?);
+    if next.image == current.image || suffix != same {
         return None;
     }
     let settings = Settings::parse(next, Ipv4Addr::from_bits(peer), settings)?;

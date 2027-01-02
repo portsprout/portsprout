@@ -3,7 +3,8 @@ use super::managers::{self, Managers};
 use super::networks::{self, Networks};
 use super::route::{self, Rule};
 use super::serve::{Client, serve};
-use super::{Request, parse_wifi, slip, usb_buffers};
+use super::usb::{self, Stage};
+use super::{Request, kind, parse_wifi, slip, usb_buffers};
 use core::ffi::CStr;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -102,6 +103,27 @@ fn usb_buffers_hold_the_largest_frame() {
     assert!(rx > frame(route::MAX_LEN as u32) && tx > frame(route::MAX_ANSWER as u32));
     let (rx, tx) = usb_buffers(false);
     assert!(rx > frame(1500) && tx > frame(1500));
+}
+
+#[test]
+fn a_closed_board_accepts_only_the_reset_and_only_with_the_button() {
+    for kind in 0..=u8::MAX {
+        for button in [false, true] {
+            let accepts = |stage| usb::accepts(kind, stage, || button);
+            let reset = kind == kind::FORGET && button;
+            assert_eq!(accepts(Stage::Closed), reset);
+            assert_eq!(accepts(Stage::Setup), reset || kind == kind::PACKET_IN);
+            let setup = ![kind::FORGET, kind::ROUTE].contains(&kind);
+            assert_eq!(accepts(Stage::Empty), reset || setup);
+        }
+    }
+}
+
+#[test]
+fn a_closed_board_shows_only_its_state() {
+    let mut expected = [0; 18];
+    expected[0] = 4;
+    assert_eq!(usb::state_only(&[4; 18]), expected);
 }
 
 #[test]
@@ -668,6 +690,18 @@ fn invalid_settings_change_nothing() {
     let body = settings("portsprout_air_wireguard_qemu", TUNNEL_PEER, &tunnel());
     let mut m = running(TAILSCALE);
     assert!(change::prepare(&name("portsprout_air_qemu"), &body, &mut m).is_some());
+    // Each profile stays with itself.
+    let hardened = settings("portsprout_air_wireguard_hard", TUNNEL_PEER, &tunnel());
+    for (own, body, possible) in [
+        ("portsprout_air_hard", &hardened, true),
+        ("portsprout_air_hard", &body, false),
+        ("portsprout_air_qemu", &hardened, false),
+        (TAILSCALE, &hardened, false),
+    ] {
+        let mut m = running(TAILSCALE);
+        let name = change::prepare(&name(own), body, &mut m);
+        assert_eq!(name.is_some(), possible, "{own}");
+    }
 }
 
 #[test]

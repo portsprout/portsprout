@@ -16,6 +16,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/freertos_debug.h"
 #include "freertos/task.h"
+#include "hardened.h"
 #include "listen.h"
 #include "lwip/dns.h"
 #include "lwip/ip4_addr.h"
@@ -29,9 +30,10 @@
 #ifndef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
 #error "An update that does not work would stay: turn on BOOTLOADER_APP_ROLLBACK_ENABLE"
 #endif
-// These options write eFuses at the first start, which cannot be undone.
-#if defined(CONFIG_SECURE_BOOT) || defined(CONFIG_SECURE_FLASH_ENC_ENABLED) || \
-    defined(CONFIG_NVS_ENCRYPTION) || defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK)
+// These options write eFuses at the first start, which cannot be undone. Only the emulator
+// may have them.
+#if !defined(AIR_EMULATED) && (defined(CONFIG_SECURE_BOOT) || defined(CONFIG_SECURE_FLASH_ENC_ENABLED) || \
+    defined(CONFIG_NVS_ENCRYPTION) || defined(CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK))
 #error "This build would permanently change the chip: turn off secure boot, flash and NVS encryption, and anti-rollback"
 #endif
 
@@ -256,8 +258,12 @@ bool air_spawn_server(void) { return xTaskCreate(server_task, "service", 6144, N
 
 void app_main(void) {
     heap_caps_register_failed_alloc_callback(on_allocation_failure);
+#ifdef CONFIG_NVS_ENCRYPTION
+    air_hardened_start();
+#else
     // Never erase on error: the node identity lives here.
     ESP_ERROR_CHECK(nvs_flash_init());
+#endif
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     air_main();

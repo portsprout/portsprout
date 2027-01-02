@@ -1,2 +1,4 @@
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.hardened.csv"
 CONFIG_BOOTLOADER_APP_SECURE_VERSION=2
+# The script looks for some of the messages.
+CONFIG_LOG_DEFAULT_LEVEL_INFO=y

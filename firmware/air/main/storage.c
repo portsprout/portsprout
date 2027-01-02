@@ -1,5 +1,5 @@
-// MIT. Settings in flash, for a start without USB. The passphrase is stored
-// unencrypted, like the keys of the services. NVS only marks a value as erased unless it is
+// MIT. Settings in flash, for a start without USB. Outside the hardened profile the
+// passphrase is stored unencrypted, like the keys of the services. NVS only marks a value as erased unless it is
 // told to purge: it would stay readable until its page is reused. A loss of power leaves
 // each value old or new, but nvs_commit() does not join several values.
 #include "storage.h"

@@ -40,11 +40,14 @@ func TestWireGuardFile(t *testing.T) {
 
 func TestWireGuardFileErrors(t *testing.T) {
 	zero := base64.StdEncoding.EncodeToString(make([]byte, 32))
+	long := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{9}, 33))
 	for name, change := range map[string][2]string{
 		"private key":          {"Address", "PrivateKey = " + testSecret + "\nAddress"},
 		"no preshared key":     {"PresharedKey = " + testSecret, ""},
 		"zero preshared key":   {testSecret, zero},
 		"short preshared key":  {testSecret, testSecret[4:]},
+		"long preshared key":   {testSecret, long},
+		"not base64":           {testSecret, testSecret[:40] + "CQk!"},
 		"no public key":        {"publickey=" + testKey, ""},
 		"zero public key":      {testKey, zero},
 		"no address":           {"Address = 198.51.100.2/32", ""},

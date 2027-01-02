@@ -272,6 +272,32 @@ fn a_tunnel_is_described_without_its_keys() {
 }
 
 #[test]
+fn a_tunnel_needs_a_preshared_key() {
+    let mut i = with_releases();
+    let (good, key) = (file(), base64(&[9; 32]));
+    for (bad, reason) in [
+        (
+            good.replace("PresharedKey", "# PresharedKey"),
+            "PresharedKey is missing.",
+        ),
+        (good.replace(&key, ""), "PresharedKey is not"),
+        (good.replace(&key, &base64(&[0; 32])), "PresharedKey is not"),
+        (good.replace(&key, &key[4..]), "PresharedKey is not"),
+        (good.replace(&key, &base64(&[9; 33])), "PresharedKey is not"),
+        (
+            good.replace(&key, &key.replace('=', "!")),
+            "PresharedKey is not",
+        ),
+    ] {
+        let said = i.tunnel(bad.as_bytes());
+        assert!(said.starts_with(&format!("error {reason}")), "{said}");
+        assert!(!said.contains(&key[4..20]), "{said}");
+        let said = i.talk(1, b"Example Home", b"not a secret");
+        assert_eq!(said, "error network\n");
+    }
+}
+
+#[test]
 fn a_network_that_no_board_accepts_is_not_sent() {
     let mut i = with_releases();
     for (name, passphrase) in [

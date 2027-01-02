@@ -15,6 +15,7 @@ minutes.
 | | `WGTEST_BUILD` | Build directory of an image for the emulator |
 | `TestBoardChange…`, `TestBoardStoredRoute`, `TestBoardSproutAccess` | `WGTEST_TAILSCALE_BUILD` | Build directory of a Tailscale image for the emulator |
 | `TestBoardChanged` | `WGTEST_NVS` | A Python with `esp_idf_nvs_partition_gen`, such as that of ESP-IDF |
+| `TestBoardStores` | `WGTEST_FLASH` | Set by `firmware/air/test/hardened.py --vpn`, which runs this test |
 | `TestBoardAirctl` | `WGTEST_AIRCTL` | The program `airctl` |
 | `TestBoardSproutAccess` | `WGTEST_SPROUT` | The program `sprout` |
 

@@ -24,6 +24,8 @@ mod serve;
 mod slip;
 #[cfg(test)]
 mod tests;
+#[cfg_attr(not(feature = "hardened"), allow(dead_code))]
+mod usb;
 
 fn wipe(secret: &mut [u8]) {
     for b in secret {

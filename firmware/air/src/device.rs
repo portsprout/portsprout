@@ -1,6 +1,7 @@
 use super::managers::{self, Managers};
 use super::networks::{self, Networks};
 use super::serve::{Client, serve};
+use super::usb::{self, Stage};
 use super::{change, kind, parse_wifi, route, service, slip, usb_buffers, wipe};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
@@ -8,6 +9,10 @@ unsafe extern "C" {
     fn air_usb_start(rx: u32, tx: u32);
     fn air_usb_read(buf: *mut u8, len: usize, ms: u32) -> c_int;
     fn air_usb_write(buf: *const u8, len: usize, ms: u32) -> bool;
+    // Only in an image with the hardened profile. See main/hardened.h.
+    fn air_blocked() -> c_int;
+    fn air_button() -> bool;
+    fn air_hardened_reset();
     fn air_wifi_start(ssid: *const u8, ssid_len: usize, pass: *const u8, pass_len: usize) -> bool;
     fn air_wifi_use(ssid: *const u8, ssid_len: usize, pass: *const u8, pass_len: usize) -> bool;
     fn air_wifi_up() -> bool;
@@ -47,6 +52,7 @@ unsafe extern "C" {
     fn abort() -> !;
 }
 
+const HARDENED: bool = cfg!(feature = "hardened");
 const NEEDS_LOGIN: c_int = 8;
 const CONNECTED: c_int = 4;
 pub const PORT: u16 = 7777;
@@ -61,7 +67,8 @@ fn frame(kind: u8, body: &[u8]) {
     }
 }
 
-/// Whoever has the board in hand can also replace its program, so this is not restricted.
+/// Whoever has the board in hand can also replace its program, so this is not restricted. On a
+/// hardened board `usb::accepts` decides.
 #[inline(never)]
 fn route_over_usb(request: &[u8]) {
     let mut out = [0; route::MAX_ANSWER];
@@ -202,10 +209,18 @@ extern "C" fn air_main() -> ! {
     };
     let (rx, tx) = usb_buffers(n > 0);
     unsafe { air_usb_start(rx, tx) };
-    if n > 0 {
+    let blocked = if HARDENED {
+        unsafe { air_blocked() }
+    } else {
+        0
+    };
+    if blocked != 0 {
+        phase = Phase::Failed;
+    } else if n > 0 {
         phase = join(&buf[..n], true);
         wipe(&mut buf);
     }
+    let closed = HARDENED && (n > 0 || blocked != 0);
     loop {
         let n = unsafe { air_usb_read(buf.as_mut_ptr(), buf.len(), 20) }.max(0) as usize;
         let mut secret = false;
@@ -214,7 +229,16 @@ extern "C" fn air_main() -> ! {
                 continue;
             };
             let (&mut kind, body) = received.split_first_mut().unwrap();
+            let stage = match phase {
+                _ if closed => Stage::Closed,
+                Phase::Unprovisioned => Stage::Empty,
+                _ => Stage::Setup,
+            };
+            if HARDENED && !usb::accepts(kind, stage, || unsafe { air_button() }) {
+                continue;
+            }
             match kind {
+                kind::FORGET if HARDENED => unsafe { air_hardened_reset() },
                 kind::PACKET_IN if phase == Phase::Online => unsafe {
                     air_uplink_input(body.as_ptr(), body.len())
                 },
@@ -282,6 +306,7 @@ extern "C" fn air_main() -> ! {
         idle += if n == 0 { 20 } else { 1 };
         let state = match phase {
             Phase::Online => service::state(),
+            Phase::Failed if blocked != 0 => blocked,
             Phase::Failed => 255,
             _ => 254,
         };
@@ -292,13 +317,15 @@ extern "C" fn air_main() -> ! {
         unsafe { air_rollback_if_unreachable() };
         if phase == Phase::Unprovisioned {
             frame(kind::READY, service::READY);
+        } else if closed {
+            frame(kind::STATUS, &usb::state_only(&status(state)));
         } else {
             frame(kind::STATUS, &status(state));
             if let Some(key) = service::public_key() {
                 frame(kind::PUBLIC_KEY, &key);
             }
         }
-        if state == NEEDS_LOGIN && last != state {
+        if state == NEEDS_LOGIN && last != state && !closed {
             let mut url = [0; 256];
             let len = service::login_url(&mut url);
             if len > 0 {

@@ -1,0 +1,7 @@
+# The signed bootloader has the first 64 KiB. nvs_keys belongs to the encryption of nvs. The
+# applications have the same places as in the standard profile.
+nvs_keys, data, nvs_keys, 0x11000,  0x1000, encrypted,
+otadata,  data, ota,      0x12000,  0x2000,
+nvs,      data, nvs,      0x14000,  0x6000,
+ota_0,    app,  ota_0,    0x20000,  0x1e0000,
+ota_1,    app,  ota_1,    0x200000, 0x1e0000,

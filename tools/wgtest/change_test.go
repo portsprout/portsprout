@@ -296,6 +296,30 @@ func TestBoardNetwork(t *testing.T) {
 	s.peer.reaches(t, 5*time.Second)
 }
 
+// TestBoardStores leaves a flash with the secrets that only arrive through the VPN. The firmware's
+// test/hardened.py prepares the board, and looks for them afterwards.
+func TestBoardStores(t *testing.T) {
+	path := environment(t, "WGTEST_FLASH")
+	s := newBoardSetup(t, hostAddress)
+	s.reports(stateConnected, time.Minute)
+	s.answers('I', 26)
+	body := append([]byte{9}, "network 1example passphrase 1"...)
+	b, err := s.peer.request('W', uint32(len(body)), body, 1)
+	check(t, err)
+	if b[0] != 1 {
+		t.Fatal("refused the network")
+	}
+	tailnetPeer := netip.MustParseAddr("100.64.0.0")
+	if s.change(changeTo(tailscaleName, tailnetPeer, []byte(exampleKey))) {
+		t.Fatal("accepted an image of another profile")
+	}
+	if !s.change(changeTo("portsprout_air_hard", tailnetPeer, []byte(exampleKey))) {
+		t.Fatal("refused the settings of the other service")
+	}
+	s.stop()
+	check(t, os.Rename(s.flash, path))
+}
+
 func TestBoardManagers(t *testing.T) {
 	s := newBoardSetup(t, hostAddress)
 	s.reports(stateConnected, 30*time.Second)

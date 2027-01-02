@@ -12,6 +12,7 @@ crate-type = ["staticlib"]
 default = ["tailscale"]
 # One service per image, selected by AIR_SERVICE in CMake
 tailscale = ["dep:pq-handshake"]
+hardened = []
 wireguard = []
 
 [dependencies]

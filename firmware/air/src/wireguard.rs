@@ -2,6 +2,7 @@
 //! in `wg-node`, the network interface and the storage in `main/wireguard.c`.
 use super::change::{self, CONFIG, KEY, LIMIT, Store, WIREGUARD};
 use super::device::{Flash, PORT};
+use super::serve::Protocol;
 use super::wipe;
 use core::ffi::{CStr, c_int};
 use core::net::{Ipv4Addr, SocketAddrV4};
@@ -149,6 +150,14 @@ pub fn state() -> c_int {
 }
 pub fn ip() -> u32 {
     ADDRESS.load(Relaxed)
+}
+/// The board has one peer, and no configuration without a preshared key.
+pub fn tunnel(_: u32) -> [Protocol; 2] {
+    let session = match STATE.load(Relaxed) {
+        CONNECTED => Protocol::PresharedKey,
+        _ => Protocol::None,
+    };
+    [session, Protocol::PresharedKey]
 }
 pub fn login_url(_: &mut [u8]) -> usize {
     0

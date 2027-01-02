@@ -85,6 +85,8 @@ enum Request {
     Name,
     /// Report the version, the security version and the options of the image.
     Version,
+    /// Report how the tunnel to this client is protected. See `tunnel`.
+    Tunnel,
     /// Receive a new application of this many bytes, managers only.
     Update(u32),
     /// Receive the settings of another service, managers only. The board
@@ -116,6 +118,7 @@ impl Request {
             b'M' => Some(Self::Memory),
             b'N' => Some(Self::Name),
             b'V' => Some(Self::Version),
+            b'T' => Some(Self::Tunnel),
             b'U' => Some(Self::Update(n)),
             b'C' => Some(Self::Change(n)),
             b'W' => Some(Self::Network(n)),

@@ -115,8 +115,9 @@ require a [signature](../../docs/guides/signed-updates.md).
 
 The test service listens on TCP port 7777 of the tailnet address. A request is one
 byte and a 32-bit big-endian count: `S` returns that many bytes, `D` accepts them and
-answers with the count, `I` returns the state of the board, `N` the name of its image and
-`V` its version. A version from before `V` closes the connection instead. Managers only: `M`
+answers with the count, `I` returns the state of the board, `N` the name of its image, `V`
+its version and `T` the [protection of the tunnel](#protection-of-the-tunnel). A version from
+before `V` or `T` closes the connection instead. Managers only: `M`
 returns the memory report, `U` receives an image, `W` a Wi-Fi network, `P` a list of
 managers, `R` the [record of a route](#record-of-the-route) and `C` the settings of
 [another service](#change-the-service). The service has one client at a time and disconnects
@@ -136,6 +137,24 @@ fields at the end, which a client skips.
 An image holds its own options after its security version. One that lacks an option of
 the running version takes it away. A client keeps bits that it does not know, and treats
 each as an option that it cannot name.
+
+### Protection of the tunnel
+
+The answer to `T` starts with one byte, the number of bytes that follow: how the session with
+the client got its keys, and the only way that the board accepts. Later versions may add
+fields at the end.
+
+| Value | Key exchange |
+| --- | --- |
+| 0 | The board has no session with the address of the client |
+| 1 | Hybrid: X25519 and ML-KEM-768. Tailscale calls this protocol `wg-v1-ts-pqh-v1` |
+| 2 | Standard WireGuard: X25519 and a preshared key |
+
+The first value is what the board sees at that moment, and the second one is fixed in the
+image. The Tailscale image reports the session with the tailnet address of the client. The
+WireGuard image reports the one with its only peer. If the client is another computer behind
+that peer, its own tunnel can differ. Neither value says anything about the way from the board
+to a host on its LAN, which is not encrypted by the board.
 
 ## Factory reset
 

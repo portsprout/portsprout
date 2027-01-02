@@ -2,7 +2,7 @@ use super::change::{self, Name, Store};
 use super::managers::{self, Managers};
 use super::networks::{self, Networks};
 use super::route::{self, Rule};
-use super::serve::{Client, serve};
+use super::serve::{Client, Protocol, serve};
 use super::{Request, parse_wifi, slip, usb_buffers};
 use core::ffi::CStr;
 use std::cell::RefCell;
@@ -177,6 +177,9 @@ impl Client for Script {
     fn version(&self) -> [u8; 41] {
         [5; 41]
     }
+    fn tunnel(&self) -> [Protocol; 2] {
+        [Protocol::None, Protocol::Hybrid]
+    }
     fn confirm(&mut self) {
         self.log.push("confirm");
     }
@@ -235,9 +238,9 @@ fn upload(size: u32, sent: usize) -> Vec<u8> {
 }
 
 #[test]
-fn everyone_can_ask_for_the_name_and_the_version() {
-    let c = run(Script::default(), b"N\0\0\0\0V\0\0\0\0");
-    assert_eq!(c.output, [&[8; 32][..], &[5; 41]].concat());
+fn everyone_can_ask_for_the_name_the_version_and_the_tunnel() {
+    let c = run(Script::default(), b"N\0\0\0\0V\0\0\0\0T\0\0\0\0");
+    assert_eq!(c.output, [&[8; 32][..], &[5; 41], &[2, 0, 1]].concat());
     assert!(c.log.is_empty());
 }
 

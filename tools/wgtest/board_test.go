@@ -388,6 +388,9 @@ func TestBoardExchange(t *testing.T) {
 	if got := string(bytes.TrimRight(name, "\x00")); got != "portsprout_air_wireguard_qemu" {
 		t.Errorf("name %q", got)
 	}
+	if tunnel, err := s.peer.request('T', 0, nil, 3); err != nil || !bytes.Equal(tunnel, []byte{2, 2, 2}) {
+		t.Errorf("session and policy %v %v", tunnel, err)
+	}
 
 	s.peer.bind.drop.Store(true)
 	t.Logf("loss of the peer reported after %s", s.reports(5, 5*time.Minute).Round(time.Second))

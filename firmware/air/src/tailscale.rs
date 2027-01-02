@@ -2,6 +2,7 @@
 use super::change::{AUTH_KEY, MAX_AUTH_KEY, Store, TAILSCALE};
 use super::device::Flash;
 use super::route;
+use super::serve::Protocol;
 use core::ffi::c_int;
 use core::ptr::addr_of_mut;
 use core::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
@@ -12,6 +13,7 @@ unsafe extern "C" {
     fn air_ts_start(priority_peer: u32, auth_key: *const u8, host_route: u32) -> bool;
     fn air_ts_state() -> c_int;
     fn air_ts_ip() -> u32;
+    fn air_ts_session(peer: u32) -> bool;
     fn air_ts_url(buf: *mut u8, len: usize) -> usize;
     fn air_network_changes() -> u32;
     fn air_ts_lock();
@@ -67,6 +69,14 @@ pub fn state() -> c_int {
 }
 pub fn ip() -> u32 {
     unsafe { air_ts_ip() }
+}
+/// MicroLink has no other handshake, so every session is a hybrid one.
+pub fn tunnel(peer: u32) -> [Protocol; 2] {
+    let session = match unsafe { air_ts_session(peer) } {
+        true => Protocol::Hybrid,
+        false => Protocol::None,
+    };
+    [session, Protocol::Hybrid]
 }
 pub fn login_url(buf: &mut [u8]) -> usize {
     unsafe { air_ts_url(buf.as_mut_ptr(), buf.len()) }

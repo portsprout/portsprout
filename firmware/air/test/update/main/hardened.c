@@ -1,5 +1,4 @@
-// MIT. What a chip with all protections does at its first starts. For the emulator only:
-// on a chip this program would write eFuses, which cannot be undone.
+// MIT. What a chip with all protections does at its first starts.
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,18 +8,22 @@
 #include "esp_ota_ops.h"
 #include "esp_secure_boot.h"
 #include "esp_system.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "nvs.h"
 #include "nvs_flash.h"
 
 static const char SECRET[] = "a value that only the board may know";
 
 void hardened(bool is_update) {
-    esp_efuse_block_t key;
-    assert(esp_secure_boot_enabled());
-    assert(esp_get_flash_encryption_mode() == ESP_FLASH_ENC_MODE_RELEASE);
-    assert(esp_efuse_find_purpose(ESP_EFUSE_KEY_PURPOSE_XTS_AES_128_KEY, &key) && esp_efuse_get_key_dis_read(key));
-    assert(esp_efuse_read_field_bit(ESP_EFUSE_ENABLE_SECURITY_DOWNLOAD));
-    assert(esp_efuse_read_field_bit(ESP_EFUSE_DIS_PAD_JTAG) && esp_efuse_read_field_bit(ESP_EFUSE_DIS_USB_JTAG));
+    if (!esp_efuse_read_field_bit(ESP_EFUSE_DIS_DOWNLOAD_MODE)) {
+        // The computer has not finished. Nothing is stored in this state.
+        printf("starts, download mode open\n");
+        while (true) vTaskDelay(1000);
+    }
+    // ESP-IDF knows every eFuse that belongs to these two, and names the missing ones.
+    assert(esp_secure_boot_cfg_verify_release_mode());
+    assert(esp_flash_encryption_cfg_verify_release_mode());
     // The two keys that have signed the bootloader. Nobody can add a third one.
     assert(!esp_efuse_get_digest_revoke(0) && !esp_efuse_get_digest_revoke(1) && esp_efuse_get_digest_revoke(2));
     printf("protected, eFuse version %lu\n", esp_efuse_read_secure_version());

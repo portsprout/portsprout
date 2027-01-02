@@ -1,7 +1,5 @@
 nvs,        data, nvs,   0x9000,   0x6000,
 otadata,    data, ota,   0x10000,  0x2000,
-# Only the hardened build uses it. It lies in a gap of the table of the firmware.
-nvs_keys,   data, nvs_keys, 0x12000, 0x1000, encrypted,
 ota_0,      app,  ota_0, 0x20000,  0x80000,
 ota_1,      app,  ota_1, 0xa0000,  0x80000,
 candidates, data, 0x40,  0x120000, 0x2e0000,

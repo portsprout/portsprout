@@ -267,8 +267,9 @@ idf.py -B build-wireguard -p "$PORT" flash
 ```
 
 Write a configuration in the format of `wg-quick`, without a private key. The preshared
-key is mandatory. Create it with `wg genpsk` on the peer and transfer it over a channel
-that you trust.
+key is mandatory: the tools and the board refuse a configuration without a valid one. Create
+a separate key for each board with `umask 077; wg genpsk > board.psk` on the peer. Transfer it
+offline or over a channel with its own post-quantum protection.
 
 ```ini
 [Interface]
@@ -292,7 +293,12 @@ Then store it on the board, with the tunnel address that may update it:
 The board creates its private key on the first start and never sends it. `airctl`
 prints the public key. Add it to the peer with the same preshared key and the address
 of the board as allowed address. The board then reports `state=connected`. Delete
-`tunnel.conf` afterwards.
+`tunnel.conf` and `board.psk` afterwards. With a different preshared key on one side the
+board stays at `state=connecting`.
+
+To replace a preshared key, erase the settings over USB and provision the board again with a
+new one. This also gives it a new private key. If a board is lost, remove its public key from
+the peer first: its flash contains both keys unencrypted.
 
 `airctl -board` and `-update` work as above, with
 `build-wireguard/portsprout_air_wireguard.bin`. `-erase-settings` also erases the private key.

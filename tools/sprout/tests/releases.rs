@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime};
 use github::{Answer, GitHub, LIST, asset};
 use sprout::github::Releases;
 use sprout::releases::{self, Catalog};
+use sprout::signature::{self, Pair};
 
 const A: [u8; 4] = [1; 4];
 const B: [u8; 4] = [2; 4];
@@ -350,6 +351,7 @@ fn a_strange_release_is_left_out() {
         ),
         (r#""format":1"#, r#""format":"1""#, "damaged"),
         (r#""version":"0.2.0""#, r#""version":"0.3.0""#, "damaged"),
+        (r#""portsprout-air""#, r#""portsprout-key""#, "damaged"),
         ("2027-02-20", "<b>soon</b>", "damaged"),
         ("portsprout_air-0.2.0.bin", "../../x", "damaged"),
         ("portsprout_air-0.2.0.bin", ".x", "damaged"),
@@ -391,6 +393,77 @@ fn a_strange_release_is_left_out() {
     let c = folder.releases(&github, false).look(true);
     assert_eq!(problem(&c), "The description of version 0.2.0 is damaged.");
     assert_eq!(versions(&c), ["0.1.0"]);
+}
+
+/// With keys of the project a release has to be signed, on the way and in the cache.
+#[test]
+fn only_signed_releases_are_offered() {
+    let example = |name: &str| fs::read(format!("../release/examples/{name}")).unwrap();
+    let keys = String::from_utf8(example("signatures/keys.json")).unwrap();
+    let trusted = signature::pairs(&keys).unwrap();
+    let (github, folder) = (GitHub::start(), Folder::new("signed"));
+    let put = |file: &str, name: &str| {
+        github.answer(&asset("0.2.0", file), Answer::Body(example(name)));
+    };
+    let look = |trusted: &[Pair]| {
+        let _ = fs::remove_file(folder.0.join("tried"));
+        let releases = folder.releases(&github, false).trusting(trusted.to_vec());
+        releases.look(true)
+    };
+    let refused = |trusted: &[Pair], why: &str| {
+        let c = look(trusted);
+        assert!(c.images.is_empty(), "{why}");
+        assert!(problem(&c).contains(why), "{}", problem(&c));
+    };
+    github.publish("0.1.0", "2027-01-15", A, 1);
+    put("release.json", "release.json");
+    github.list(&["0.1.0", "0.2.0"]);
+    // This is how it is until the project has keys.
+    assert_eq!(versions(&look(&[])), ["0.2.0", "0.1.0"]);
+    // Nothing is signed yet.
+    refused(&trusted, "Version 0.2.0 is not signed.");
+
+    put("release.json.minisig", "signatures/first.minisig");
+    put("release.json.minisig2", "signatures/second.minisig2");
+    github.list(&["0.2.0"]);
+    refused(&trusted, "does not match its signature");
+    put("release.json.minisig2", "signatures/first.minisig2");
+    refused(&trusted[1..], "keys that this sprout does not know");
+    let c = look(&trusted);
+    assert_eq!((versions(&c), problem(&c)), (vec!["0.2.0"], ""));
+
+    // What came before the keys costs neither a message nor a request. Something newer does.
+    github.list(&["0.1.0", "0.2.0"]);
+    let before = github.count();
+    let c = look(&trusted);
+    assert_eq!((versions(&c), problem(&c)), (vec!["0.2.0"], ""));
+    assert_eq!(github.count(), before + 1);
+    github.publish("0.3.0", "2027-03-01", A, 1);
+    github.list(&["0.1.0", "0.2.0", "0.3.0"]);
+    let c = look(&trusted);
+    assert_eq!(versions(&c), ["0.2.0"]);
+    assert!(problem(&c).contains("Version 0.3.0 is not signed."));
+    github.list(&["0.2.0"]);
+
+    // The signatures are kept, and what lies in the cache is checked again without the network.
+    let offline = folder.releases(&github, true).trusting(trusted.clone());
+    assert_eq!(versions(&offline.known()), ["0.2.0"]);
+    let before = github.count();
+    look(&trusted);
+    assert_eq!(github.count(), before + 1);
+    let path = folder.0.join("0.2.0/release.json.minisig2");
+    fs::write(&path, example("signatures/second.minisig2")).unwrap();
+    let c = offline.known();
+    assert!(c.images.is_empty() && problem(&c).contains("does not match"));
+    fs::remove_file(&path).unwrap();
+    assert!(problem(&offline.known()).contains("could not be read"));
+    // It is loaded again.
+    assert_eq!(versions(&look(&trusted)), ["0.2.0"]);
+
+    // Who can publish can also change the digest that GitHub gives.
+    github.change("0.2.0", r#""security": 1"#, r#""security": 2"#, &["0.2.0"]);
+    refused(&trusted, "does not match its signature");
+    assert_eq!(versions(&look(&[])), ["0.2.0"]);
 }
 
 /// The examples are shared with the tool that makes releases and the installer page.

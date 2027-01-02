@@ -98,6 +98,10 @@ class Release(unittest.TestCase):
         self.refused("additional", release.check, self.out)
         (self.out / "more.txt").unlink()
         self.assertEqual(release.check(self.out), "0.2.0")
+        (self.out / "release.json.minisig").write_text("")
+        self.refused("additional", release.check, self.out)
+        (self.out / "release.json.minisig2").write_text("")
+        self.assertEqual(release.check(self.out), "0.2.0")
 
         main = self.out / "release.json"
         text = main.read_text()
@@ -105,6 +109,7 @@ class Release(unittest.TestCase):
         for old, new, why in [('"security": 1', '"security": 2', "says"),
                               ('"build": "', '"build": "0', "says"),
                               ('"format": 1', '"format": 2', "format"),
+                              ('"portsprout-air"', '"portsprout"', "product"),
                               (made["date"], made["date"].replace("-", ""), "date"),
                               ("releases/tag/v", "releases/tag/", "notes")]:
             main.write_text(text.replace(old, new, 1))

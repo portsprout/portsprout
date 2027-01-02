@@ -43,14 +43,17 @@ fn what_the_board_would_not_follow_is_refused() {
     let public = base64(&[7; 32]);
     let secret = base64(&PRESHARED);
     let zero = base64(&[0; 32]);
+    let long = base64(&[9; 33]);
     let preshared = format!("PresharedKey = {secret}");
     let private = format!("PrivateKey = {secret}\nAddress");
     let two = "Address = 198.51.100.2/32\nAddress = 198.51.100.4/32";
-    let cases: [(&str, &str, &str, Option<usize>); 33] = [
+    let cases: [(&str, &str, &str, Option<usize>); 35] = [
         ("private key", "Address", &private, Some(2)),
         ("no preshared key", &preshared, "", None),
         ("zero preshared key", &secret, &zero, Some(6)),
         ("short preshared key", &secret, &secret[4..], Some(6)),
+        ("long preshared key", &secret, &long, Some(6)),
+        ("not base64", &secret[40..], "CQk!", Some(6)),
         ("preshared key alone", &preshared, &secret[..43], Some(6)),
         ("no public key", &format!("publickey={public}"), "", None),
         ("zero public key", &public, &zero, Some(5)),

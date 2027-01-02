@@ -639,6 +639,7 @@ fn invalid_settings_change_nothing() {
         (TAILSCALE, name(WIREGUARD).to_vec()),
         (TAILSCALE, wireguard(TUNNEL_PEER, b"")),
         (TAILSCALE, wireguard(TUNNEL_PEER, &without_key)),
+        (TAILSCALE, wireguard(TUNNEL_PEER, &tunnel()[..68])), // a part of the key
         // Nobody could confirm: no peer, one outside the tunnel, the board
         (TAILSCALE, wireguard([0; 4], &tunnel())),
         (TAILSCALE, wireguard([203, 0, 113, 1], &tunnel())),

@@ -42,7 +42,8 @@ The method, the variation and the limitations are in
 
 ## Documentation
 
-- Architecture: [Tailscale client](docs/architecture/tailscale-client.md),
+- Architecture: [post-quantum cryptography](docs/architecture/post-quantum.md),
+  [Tailscale client](docs/architecture/tailscale-client.md),
   [WireGuard client](docs/architecture/wireguard-client.md),
   [runtime selection](docs/architecture/runtime-selection.md)
 - Benchmarks: [Tailscale on the ESP32-C3](docs/benchmarks/air-tailscale.md),

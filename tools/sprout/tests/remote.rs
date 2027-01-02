@@ -4,7 +4,7 @@ mod github;
 mod network;
 
 use std::io::{ErrorKind, Write};
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -114,11 +114,10 @@ fn settings_are_sent_and_answered() {
 
 #[test]
 fn nobody_answers() {
-    let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // The port of a connection: nobody listens there, and no other test can get it meanwhile.
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let taken = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let port = taken.local_addr().unwrap().port();
     let r = Remote::new(&format!("127.0.0.1:{port}")).unwrap();
     assert_eq!(
         r.info(),

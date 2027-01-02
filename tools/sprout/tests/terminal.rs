@@ -82,10 +82,15 @@ fn it_fits_the_background_and_a_signal_restores_the_terminal() {
     let pid = child.id().to_string();
     assert!(Command::new("kill").arg(pid).status().unwrap().success());
     let mut status = None;
-    let rest = read(&mut port, |_| {
+    let mut rest = read(&mut port, |_| {
         status = child.try_wait().unwrap();
         status.is_some()
     });
+    // What it wrote after the last look and before its end
+    let mut buf = [0; 4096];
+    while let Ok(n @ 1..) = port.read(&mut buf) {
+        rest.extend(&buf[..n]);
+    }
     let _ = child.kill();
     assert!(status.is_some_and(|s| s.success()), "{status:?}");
     // Paste mode off, normal screen, visible cursor

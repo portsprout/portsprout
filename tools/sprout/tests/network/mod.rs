@@ -11,6 +11,8 @@ pub struct Board {
     pub build: [u8; 4],
     /// Version, security version and options. An early board does not know the question.
     pub version: Option<(String, u32, u32)>,
+    /// Session and policy. An earlier board does not know the question.
+    pub tunnel: Option<[u8; 2]>,
     /// The build after a restart, if it is not the one of the image
     pub next: Option<[u8; 4]>,
     /// How long a restart takes
@@ -152,6 +154,7 @@ impl Board {
             project: "portsprout_air",
             build: [1; 4],
             version: None,
+            tunnel: None,
             next: None,
             restart: Duration::ZERO,
             silent: false,
@@ -207,6 +210,11 @@ impl Board {
                 b[37..41].copy_from_slice(&options.to_be_bytes());
                 c.write_all(&b)
             }
+            b'T' => match self.tunnel {
+                // One more field than today here as well
+                Some([session, policy]) => c.write_all(&[3, session, policy, 9]),
+                None => Ok(()),
+            },
             _ if !self.managed => Ok(()),
             b'W' => {
                 self.network = body;

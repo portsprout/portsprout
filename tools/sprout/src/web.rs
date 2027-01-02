@@ -532,6 +532,14 @@ fn card(c: Card) -> Json {
         // Of four. Less than three is weak.
         ("bars", c.line.signal.map(|s| s.0).into()),
         ("uptime", c.info.map(|i| span(i.uptime)).into()),
+        ("tunnel", c.tunnel.map(str::to_owned).into()),
+        (
+            "accepts",
+            c.info
+                .and_then(|i| i.tunnel.policy())
+                .map(str::to_owned)
+                .into(),
+        ),
         ("free", c.info.map(|i| kilobytes(i.free)).into()),
         ("lowest", c.info.map(|i| kilobytes(i.lowest)).into()),
         ("answered", answered.into()),

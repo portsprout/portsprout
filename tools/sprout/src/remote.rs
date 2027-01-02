@@ -41,6 +41,52 @@ pub enum Trouble {
     Silent,
 }
 
+/// How the two ends of a tunnel agree on its keys
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KeyExchange {
+    /// Tailscale with X25519 and ML-KEM-768
+    Hybrid,
+    /// Standard WireGuard
+    PresharedKey,
+}
+
+impl KeyExchange {
+    /// The number that a board sends, see `firmware/air/src/serve.rs`.
+    fn of(number: u8) -> Option<Self> {
+        match number {
+            1 => Some(Self::Hybrid),
+            2 => Some(Self::PresharedKey),
+            _ => None,
+        }
+    }
+}
+
+/// What a board says about the tunnel to this computer, or to its only peer. An earlier
+/// version says nothing, and nothing is concluded from that.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tunnel {
+    /// The session that the question came through
+    pub session: Option<KeyExchange>,
+    /// The only one that the board accepts
+    pub policy: Option<KeyExchange>,
+}
+
+impl Tunnel {
+    pub fn session(&self) -> &'static str {
+        match self.session {
+            Some(KeyExchange::Hybrid) => "Hybrid (X25519 and ML-KEM-768)",
+            Some(KeyExchange::PresharedKey) => "X25519 with a preshared key",
+            None => "Key exchange not known",
+        }
+    }
+    pub fn policy(&self) -> Option<&'static str> {
+        self.policy.map(|p| match p {
+            KeyExchange::Hybrid => "Only hybrid key exchange",
+            KeyExchange::PresharedKey => "Only with the preshared key",
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Info {
     pub report: Report,
@@ -53,6 +99,7 @@ pub struct Info {
     pub version: String,
     pub security: Option<u32>,
     pub options: Option<u32>,
+    pub tunnel: Tunnel,
 }
 
 /// The tailnet address of this computer. No packet is sent: the system only looks up
@@ -172,6 +219,7 @@ impl Remote {
             version: String::new(),
             security: None,
             options: None,
+            tunnel: Tunnel::default(),
         })
     }
 
@@ -187,6 +235,18 @@ impl Remote {
         match b.split_first() {
             Some((&n, known)) if usize::from(n) >= known.len() => Ok(known.try_into().unwrap()),
             _ => Err(Trouble::Strange),
+        }
+    }
+
+    fn tunnel(&self) -> Result<Tunnel, Trouble> {
+        match self.request(b'T', &[]) {
+            Ok([n, session, policy]) if n >= 2 => Ok(Tunnel {
+                session: KeyExchange::of(session),
+                policy: KeyExchange::of(policy),
+            }),
+            Ok(_) => Err(Trouble::Strange),
+            Err(Trouble::NotAllowed) => Ok(Tunnel::default()),
+            Err(e) => Err(e),
         }
     }
 
@@ -207,6 +267,7 @@ impl Remote {
                 info.version = text(&b[..32]);
                 info.security = Some(number(32));
                 info.options = Some(number(36));
+                info.tunnel = self.tunnel()?;
             }
         }
         Ok((project, info))

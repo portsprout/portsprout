@@ -43,6 +43,8 @@ fn main() {
         let (address, _) = network::Board {
             build: old,
             version: version.map(|(v, options)| (v.to_owned(), 1, options)),
+            // An earlier one does not say how its tunnel is protected.
+            tunnel: version.filter(|(v, _)| *v == "0.2.0").map(|_| [1, 1]),
             restart: Duration::from_secs(5),
             signal,
             block: Duration::from_millis(400),

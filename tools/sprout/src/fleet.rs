@@ -128,6 +128,8 @@ pub struct Card<'a> {
     pub line: Line,
     /// What the board answered last, unless it is silent or gets an update
     pub info: Option<&'a Info>,
+    /// How the tunnel to the board gets its keys, unless that is being asked
+    pub tunnel: Option<&'static str>,
     /// What the board runs, as a person tells it apart
     pub version: String,
     /// The newer release, if there is one
@@ -712,6 +714,11 @@ impl Fleet {
                 State::Known(info) => Some(info),
                 _ => None,
             },
+            tunnel: match &r.state {
+                State::Known(info) => Some(info.tunnel.session()),
+                State::Silent => Some(DISCONNECTED),
+                _ => None,
+            },
             version: match &r.device.build[..] {
                 "" => String::new(),
                 _ => r.device.runs().name(),
@@ -972,22 +979,31 @@ impl Fleet {
                 let (_, signal) = signal(i.signal);
                 let text = format!("{}, signal {signal}", span(i.uptime));
                 body.push(Block::Fact("Running for", text));
+                body.push(Block::Fact("Tunnel", i.tunnel.session().into()));
+                if let Some(policy) = i.tunnel.policy() {
+                    body.push(Block::Fact("Accepts", policy.into()));
+                }
                 let (free, lowest) = (i.free / 1024, i.lowest / 1024);
                 body.push(Block::Fact(
                     "Memory",
                     format!("{free} KB free, {lowest} KB at the lowest"),
                 ));
             }
-            State::Silent if r.device.seen > 0 => {
-                let ago = store::now().saturating_sub(r.device.seen);
-                let ago = span(Duration::from_secs(ago));
-                body.push(Block::Fact("Last answer", format!("{ago} ago")));
+            State::Silent => {
+                if r.device.seen > 0 {
+                    let ago = store::now().saturating_sub(r.device.seen);
+                    let ago = span(Duration::from_secs(ago));
+                    body.push(Block::Fact("Last answer", format!("{ago} ago")));
+                }
+                body.push(Block::Fact("Tunnel", DISCONNECTED.into()));
             }
             _ => {}
         }
         body
     }
 }
+
+const DISCONNECTED: &str = "Not connected";
 
 const RETURNS: &str = "Networks, computers and the identity of a board stay. It is offline for \
                        about half a minute. If its new version cannot be reached, it returns to \

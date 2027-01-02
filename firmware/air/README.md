@@ -150,7 +150,8 @@ fields at the end.
 | 1 | Hybrid: X25519 and ML-KEM-768. Tailscale calls this protocol `wg-v1-ts-pqh-v1` |
 | 2 | Standard WireGuard: X25519 and a preshared key |
 
-The first value is what the board sees at that moment, and the second one is fixed in the
+The first value is what the board sees at that moment: a session counts until 180 seconds
+after its handshake, when WireGuard stops accepting its keys. The second one is fixed in the
 image. The Tailscale image reports the session with the tailnet address of the client. The
 WireGuard image reports the one with its only peer. If the client is another computer behind
 that peer, its own tunnel can differ. Neither value says anything about the way from the board

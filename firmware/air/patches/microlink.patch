@@ -10920,10 +10920,10 @@ index 0000000..4abb18e
 +}
 diff --git a/test/host/test_peer_slots.c b/test/host/test_peer_slots.c
 new file mode 100644
-index 0000000..a37605b
+index 0000000..9ac586b
 --- /dev/null
 +++ b/test/host/test_peer_slots.c
-@@ -0,0 +1,1654 @@
+@@ -0,0 +1,1665 @@
 +/*
 + * More peers in the tailnet than WireGuard slots: which of them get a slot, and
 + * what is left behind when one loses it. The real peer manager (ml_wg_mgr.c is
@@ -11490,6 +11490,17 @@ index 0000000..a37605b
 +	CHECK(ml_wg_mgr_post_request(ml, ML_PEER_REQ_HANDSHAKE, IP(6)) == ESP_OK);
 +	settle();
 +	CHECK(slot(6) >= 0 && up(6));
++	CHECK(ml_wg_mgr_peer_is_up(ml, IP(6)));
++	/* This ends with the session, if the peer does not answer any more */
++	clock_ms += 170000;
++	run();
++	CHECK(ml_wg_mgr_peer_is_up(ml, IP(6)));
++	clock_ms += 11000;
++	run();
++	CHECK(!ml_wg_mgr_peer_is_up(ml, IP(6)) && !ml_wg_mgr_peer_is_up(ml, IP(9)));
++	/* And it comes back with the next one */
++	CHECK(ml_wg_mgr_post_request(ml, ML_PEER_REQ_HANDSHAKE, IP(6)) == ESP_OK);
++	settle();
 +	CHECK(ml_wg_mgr_peer_is_up(ml, IP(6)));
 +	/* Not to addresses that nobody has */
 +	CHECK(send_ip(ml->wg_netif, SELF_IP, IP(9)) == ERR_RTE);
@@ -13531,10 +13542,10 @@ index 0000000..014cd84
 +}
 diff --git a/test/host/test_wg_hybrid.c b/test/host/test_wg_hybrid.c
 new file mode 100644
-index 0000000..cd9be16
+index 0000000..3be378d
 --- /dev/null
 +++ b/test/host/test_wg_hybrid.c
-@@ -0,0 +1,513 @@
+@@ -0,0 +1,518 @@
 +/*
 + * The hybrid-only handshake around the Rust library: policy, retry bit, DERP
 + * paths, replay and rate limits, cookies, and running out of memory.
@@ -13963,10 +13974,15 @@ index 0000000..cd9be16
 +	wireguardif_periodic(&b.netif);
 +	CHECK(pa->curr_keypair.valid && ERASED(pa->prev_keypair));
 +	CHECK(pb->curr_keypair.valid && ERASED(pb->prev_keypair));
++	CHECK(state(&a) == WIREGUARDIF_PEER_HYBRID_ESTABLISHED && state(&b) == WIREGUARDIF_PEER_HYBRID_ESTABLISHED);
 +	clock_ms += 60000;
++	/* No session is reported from then on, also before the keys are erased */
++	CHECK(pa->curr_keypair.valid && state(&a) == WIREGUARDIF_PEER_IDLE);
++	CHECK(pb->curr_keypair.valid && state(&b) == WIREGUARDIF_PEER_IDLE);
 +	a.sent = b.sent = 0;
 +	wireguardif_periodic(&a.netif);
 +	wireguardif_periodic(&b.netif);
++	CHECK(state(&a) == WIREGUARDIF_PEER_IDLE && state(&b) == WIREGUARDIF_PEER_IDLE);
 +	CHECK(ERASED(pa->curr_keypair) && ERASED(pa->prev_keypair) && ERASED(pa->next_keypair));
 +	CHECK(ERASED(pb->curr_keypair) && ERASED(pb->prev_keypair) && ERASED(pb->next_keypair));
 +	/* The peers find each other again, where they were */

@@ -1,0 +1,19 @@
+# The protections of docs/architecture/hardened-profile.md. Only the emulator runs them.
+CONFIG_SECURE_BOOT=y
+# Signing is a separate step, so that no build needs the key.
+CONFIG_SECURE_BOOT_BUILD_SIGNED_BINARIES=n
+CONFIG_SECURE_FLASH_ENC_ENABLED=y
+CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
+# Not open on the board: the computer closes the download mode after a successful start, as
+# the last step. With the other choices the program would do this itself.
+CONFIG_SECURE_INSECURE_ALLOW_DL_MODE=y
+CONFIG_NVS_ENCRYPTION=y
+# The other scheme needs one more key in the eFuses.
+CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y
+CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y
+# The bootloader cannot be replaced later, and it is twice as large as the ordinary one.
+# run.py checks how much of the 64 KiB in front of the table stays free.
+CONFIG_PARTITION_TABLE_OFFSET=0x10000
+CONFIG_BOOTLOADER_LOG_LEVEL_ERROR=y
+# The report of a crash contains the stack, which can hold keys.
+CONFIG_ESP_SYSTEM_PANIC_SILENT_REBOOT=y

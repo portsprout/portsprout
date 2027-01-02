@@ -40,9 +40,11 @@ for s in tailscale wireguard; do
 done
 ```
 
-`firmware/air/test/update/run.py` needs the emulator too and is part of the workflow. The
-tests of [wgtest](../tools/wgtest/README.md) that start with `TestBoard` run in the emulator,
-in spite of their name. Neither they nor the commands above are part of the workflow.
+`firmware/air/test/update/run.py` needs the emulator too and is part of the workflow. Its
+option `--hardened` tests the [hardened profile](architecture/hardened-profile.md), which no
+release has. The tests of [wgtest](../tools/wgtest/README.md) that start with `TestBoard` run in
+the emulator, in spite of their name. Neither they nor the commands above are part of the
+workflow.
 
 For the first test on a board, use one without settings that are needed. The test
 erases it. `wifi.txt` holds a name and a passphrase in two lines and stays outside the
@@ -109,7 +111,8 @@ Results on a board are from the [benchmark](benchmarks/air-tailscale.md), the
   interruption with `flash: an_interrupted_installation_can_be_repeated`. None from end to end.
 - **Emulator:** none.
 - **Board:** none.
-- **Open:** boards with secure boot or flash encryption are refused and were never tried.
+- **Open:** boards with secure boot or flash encryption are refused and were never tried. A
+  [profile](architecture/hardened-profile.md) that uses them runs in the emulator only.
 - **By hand:** write an example of ESP-IDF first, then run `sprout`.
 
 ### 4. Backup and restoration

@@ -123,6 +123,7 @@ jobs:
           idf.py -C firmware/air/test/storage -B /tmp/air-storage --preview set-target linux build
           /tmp/air-storage/storage_test.elf
           python3 firmware/air/test/update/run.py
+          python3 firmware/air/test/update/run.py --hardened
           rustup toolchain install
           tools/release/build.sh /tmp/air
           tools/release/release.py make --dev /tmp/release /tmp/air/tailscale /tmp/air/wireguard

@@ -254,8 +254,9 @@ board says so itself. `sprout` does not conclude it from the service.
 | Not connected | The board does not answer |
 
 **Accepts** is the rule of the program on the board. It is there also if the session is not
-known, and does not prove one. The list asks every 30 seconds and forgets the last answer when
-a board stops answering.
+known, and does not prove one. The list asks every 30 seconds. It forgets the last answer when a
+board stops answering, and at the latest after a minute, also if the computer slept or no page
+was open in between.
 
 This covers the key exchange only. In both services the peers prove their identity with
 X25519, and the connection from the board to a device on its LAN is not a part of the tunnel.

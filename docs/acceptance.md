@@ -66,7 +66,7 @@ Files with tests:
 | `wgtest` | `tools/wgtest/*_test.go` |
 | `storage`, `update` | `firmware/air/test/storage`, `firmware/air/test/update` |
 | `listen` | `firmware/air/test/test_listen.c` |
-| `router`, `filter`, `peer_slots` | `test/host/test_NAME.c`, which [the patch](../firmware/air/patches/microlink.patch) adds to MicroLink |
+| `router`, `filter`, `peer_slots`, `wg_hybrid` | `test/host/test_NAME.c`, which [the patch](../firmware/air/patches/microlink.patch) adds to MicroLink |
 
 Results on a board are from the [benchmark](benchmarks/air-tailscale.md), the
 [test of sprout](../tools/sprout/README.md#test) and the
@@ -173,8 +173,9 @@ Results on a board are from the [benchmark](benchmarks/air-tailscale.md), the
 - **Automated:** the messages with `simulated: a_blank_board_gets_online` and
   `simulated: a_board_changes_to_wireguard`. The key exchange with
   `remote: a_board_says_how_its_tunnel_is_protected` and
-  `fleet: the_tunnel_is_described_only_while_the_board_answers`. The WireGuard protocol with
-  `wgtest: TestHostExchange` and `wg-node: a_restarted_node_connects_again`. Tailscale against
+  `fleet: the_tunnel_is_described_only_while_the_board_answers`. That it ends with the session
+  with `fleet: an_old_answer_does_not_count`, `peer_slots` and `wg_hybrid`. The WireGuard
+  protocol with `wgtest: TestHostExchange` and `wg-node: a_restarted_node_connects_again`. Tailscale against
   a control server: none.
 - **Emulator:** WireGuard with `wgtest: TestBoardExchange`. Tailscale: none.
 - **Board:** Tailscale registered with an interactive login and kept its identity after an update.

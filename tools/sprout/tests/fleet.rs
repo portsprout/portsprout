@@ -642,6 +642,37 @@ fn the_tunnel_is_described_only_while_the_board_answers() {
     assert_eq!(said(&f), (Some("Key exchange not known"), None));
 }
 
+/// After the computer has slept, or without an open page for a while
+#[test]
+fn an_old_answer_does_not_count() {
+    let mut f = Fleet::new(vec![device("Home", HOME)], Vec::new(), false).0;
+    let now = store::now();
+    f.news(News::Answer(HOME.into(), Ok(info("0.2.0", OLD))));
+    let tunnel = |f: &Fleet| f.cards().next().unwrap().tunnel;
+    let asks = |f: &mut Fleet| {
+        let effects = f.tick(Duration::ZERO);
+        let count = effects.iter().filter(|e| matches!(e, Effect::Ask(_)));
+        count.count()
+    };
+    f.expire(now + 30);
+    assert_eq!((tunnel(&f), asks(&mut f)), (HYBRID.session().into(), 0));
+    f.expire(now + 70);
+    assert_eq!(tunnel(&f), None);
+    assert!(f.cards().next().unwrap().info.is_none());
+    assert!(!screen(&f, (80, 24)).contains("ML-KEM"));
+    // It is asked at once, and only once.
+    assert_eq!((asks(&mut f), asks(&mut f)), (1, 0));
+    f.news(News::Answer(HOME.into(), Ok(info("0.2.0", OLD))));
+    assert_eq!(tunnel(&f), Some(HYBRID.session()));
+    // The clock of the computer was set back.
+    f.expire(now - 3600);
+    assert_eq!(tunnel(&f), None);
+    // A board that is silent stays so.
+    f.news(News::Answer(HOME.into(), Err(Trouble::Silent)));
+    f.expire(now + 3600);
+    assert_eq!(tunnel(&f), Some("Not connected"));
+}
+
 /// The longest texts fit into the smallest window.
 #[test]
 fn screens() {

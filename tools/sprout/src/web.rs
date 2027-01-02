@@ -201,6 +201,8 @@ fn answer(state: &Mutex<State>, request: Request) -> Response {
         (Some("state"), None) => {
             let mut state = state.lock().unwrap();
             state.visited = Instant::now();
+            // The page may be the first one in hours.
+            state.fleet.expire(store::now());
             json(200, state.json())
         }
         (Some(action), Some(body)) => {

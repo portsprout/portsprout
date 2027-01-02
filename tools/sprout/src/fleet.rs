@@ -13,6 +13,8 @@ use crate::version::{Agreed, Build, Change, Relation};
 
 /// Between two questions to a board
 const EVERY: Duration = Duration::from_secs(30);
+/// In seconds. An answer that is older does not show how a board is now.
+const CURRENT: u64 = 60;
 /// Between two looks at the published versions. `github` asks less often than that.
 const LOOK: Duration = Duration::from_secs(60);
 
@@ -72,7 +74,10 @@ enum State {
 struct Row {
     device: Device,
     state: State,
-    asked: Duration,
+    /// `None`: it is to be asked at once.
+    asked: Option<Duration>,
+    /// The time of day of the last answer
+    heard: u64,
 }
 
 impl Row {
@@ -80,7 +85,8 @@ impl Row {
         Self {
             device,
             state: State::Asking,
-            asked: Duration::ZERO,
+            asked: Some(Duration::ZERO),
+            heard: 0,
         }
     }
 
@@ -237,7 +243,7 @@ impl Fleet {
             self.rows.push(match known {
                 Some(row) => Row { device, ..row },
                 None => Row {
-                    asked: self.now,
+                    asked: Some(self.now),
                     ..Row::new(device)
                 },
             });
@@ -256,8 +262,9 @@ impl Fleet {
         self.now = now;
         let mut effects = Vec::new();
         for r in &mut self.rows {
-            if !r.updating() && now.saturating_sub(r.asked) >= EVERY {
-                r.asked = now;
+            let due = r.asked.is_none_or(|a| now.saturating_sub(a) >= EVERY);
+            if !r.updating() && due {
+                r.asked = Some(now);
                 effects.push(Effect::Ask(r.device.address.clone()));
             }
         }
@@ -274,8 +281,19 @@ impl Fleet {
         let Some(r) = self.row(address).filter(|r| !r.updating()) else {
             return Vec::new();
         };
-        (r.state, r.asked) = (State::Asking, now);
+        (r.state, r.asked) = (State::Asking, Some(now));
         vec![Effect::Ask(address.into())]
+    }
+
+    /// Forgets answers that are too old to show, and asks these boards at the next tick. `tick`
+    /// cannot notice it: it is not called while no page is open, and its clock stands still
+    /// while the computer sleeps. `time`: of day, in seconds.
+    pub fn expire(&mut self, time: u64) {
+        for r in &mut self.rows {
+            if matches!(r.state, State::Known(_)) && time.abs_diff(r.heard) > CURRENT {
+                (r.state, r.asked) = (State::Asking, None);
+            }
+        }
     }
 
     /// Looks for published versions. `now`: a person asks.
@@ -640,7 +658,7 @@ impl Fleet {
         match news {
             News::Answer(address, answer) => {
                 if let Some(r) = self.row(&address).filter(|r| !r.updating()) {
-                    r.asked = now;
+                    r.asked = Some(now);
                     r.state = match answer {
                         Ok((project, info)) => {
                             let runs = Build::on_board(&project, &info);
@@ -648,6 +666,7 @@ impl Fleet {
                             r.device.version = runs.version;
                             r.device.build = runs.id;
                             r.device.seen = store::now();
+                            r.heard = r.device.seen;
                             State::Known(info)
                         }
                         // The reason of a failed update stays until the board answers.
@@ -682,7 +701,7 @@ impl Fleet {
             News::Updated(address, result) => {
                 let failed = result.is_err();
                 if let Some(r) = self.row(&address) {
-                    r.asked = now;
+                    r.asked = Some(now);
                     r.state = if failed { State::Failed } else { State::Asking };
                 }
                 if let Err(why) = result {

@@ -1,23 +1,30 @@
 # Hardened profile of Portsprout Air
 
-A design for a board that protects its stored keys and its program against somebody who has
-it in hand.
+Portsprout Air has two profiles. **Standard** is easy to install, to develop for and to
+recover. **Hardened** also protects the stored keys and the program against somebody who has
+the board in hand. It is a choice for boards that run unattended, or for owners who accept
+the consequences:
 
-**Status:** a proposal. No image of this project has these protections, and an ordinary build
-[stops with an error](../../firmware/air/main/bridge.c) if one of them is turned on. A
-[test program](#evidence) runs the whole chain in Espressif's QEMU. No chip has been changed.
+| | Standard | Hardened |
+| --- | --- | --- |
+| Chosen | By default | Only on request, in a procedure of its own |
+| Writes eFuses, which cannot be undone | Never | Once, from a computer, when the board is set up |
+| Program | Any | Only signed images |
+| Recovery over USB | Always: every program can be replaced | Reset of the settings only. A board whose program does not start is lost |
+| Way back to the other profile | | None |
 
-Every setting below writes eFuses at the first start. An eFuse cannot be reset: the chip
-keeps the profile, and the key it trusts, for the rest of its life. Therefore the profile is
-a build of its own, and neither `sprout` nor the web installer may offer it among the
-ordinary choices.
+**Status:** experimental, until an independent review. Only the standard profile exists for
+boards. An ordinary build [stops with an error](../../firmware/air/main/bridge.c) if one of
+the protections below is turned on. The hardened profile runs in Espressif's QEMU, as far as
+the [evidence](#evidence) goes. No chip has been changed.
 
 ## What it changes
 
-| Attacker | Ordinary board | Hardened board |
+| Attacker | Standard | Hardened |
 | --- | --- | --- |
 | Reads the flash over USB or from the chip | Gets [everything that is stored](../guides/end-of-use.md#what-the-board-reveals) | Gets encrypted data |
-| Writes another program over USB | The board runs it | The board does not start it |
+| Writes another program over USB | The board runs it | The port for this is closed |
+| Controls a computer that the board is plugged into | Can do both of the above | Can switch the board off, and sees its [state](#usb-port) |
 | Controls a manager, but not the signing key | Installs any firmware | Installs only signed images, and none below the version in the eFuses |
 | Finds a defect in the running firmware | Full control | Reads what the firmware can read. Cannot make a changed program start |
 | Has laboratory equipment | Full control | See [limits](#limits) |
@@ -42,92 +49,158 @@ change existing ones.
 
 ## Settings
 
-For ESP-IDF 6.1.1 and ESP32-C3 from revision 0.3, the first with Secure Boot v2. The exact
-options are in [`sdkconfig.hardened`](../../firmware/air/test/update/sdkconfig.hardened).
+For ESP-IDF 6.1.1 and ESP32-C3 from revision 0.3, the first with Secure Boot v2. The options
+are in [`sdkconfig.defaults`](../../firmware/air/hardened/sdkconfig.defaults), the eFuses in
+[`provision.py`](../../firmware/air/hardened/provision.py).
 
-| Protection | Choice | Written at the first start |
+| Protection | Choice | eFuses |
 | --- | --- | --- |
-| Secure Boot v2 | RSA-3072, the only scheme of this chip | Digests of the keys that signed the bootloader. Free key slots are revoked. JTAG is turned off |
-| Download mode | Secure: no reading of flash or memory | One eFuse |
-| Flash encryption | Release mode, key created by the chip | The key, unreadable for software, and the encryption counter |
-| NVS encryption | Keys in a partition `nvs_keys`, which flash encryption protects | No eFuse. The firmware creates the keys |
-| Anti-rollback | Security version of the image, 16 steps | Raised when an update is confirmed |
+| Secure Boot v2 | RSA-3072, the only scheme of this chip | Digests of the signing keys. Free key slots are revoked. JTAG is turned off |
+| Flash encryption | Release mode, with a key of its own for each chip | The key, unreadable for software, and the encryption counter |
+| NVS encryption | Keys in a partition `nvs_keys`, which flash encryption protects | None. The board creates the keys, and a reset replaces them |
+| Anti-rollback | Security version of the image, 16 steps | Raised when an update is confirmed. Nothing else on the board writes eFuses |
+| Download mode | Turned off | The last one |
 
-- The other scheme for NVS encryption derives its keys from an HMAC key in an eFuse. Secure
-  Boot takes away the right to protect further eFuses from reading, so that key would have to
-  be written earlier.
-- `nvs_keys` needs 4 KiB at 0x12000, which is free in the
-  [partition table](../../firmware/air/partitions.csv). The application slots do not move.
-- The signed bootloader only fits before the partition table at 0x8000 without its log
-  messages: 28,672 bytes and a signature sector of 4,096 bytes (build of the test program).
-  It therefore says nothing if it refuses to start an image.
-- The bootloader cannot be replaced by an update.
+- The other scheme for NVS encryption derives its keys from an HMAC key in an eFuse. A reset
+  could not replace that one.
+- The bootloader of ESP-IDF turns on missing protections by itself. A
+  [check in front of it](../../firmware/air/hardened/guard/guard.c) stops instead, so a hardened
+  image that is written to an ordinary board by mistake changes nothing there.
+- With the flash key deleted, the download mode could no longer repair a board. It would only
+  allow a connected computer to erase the flash, and so to destroy the board. Espressif
+  recommends to turn it off if it is not needed.
 - A crash must restart the board without a report. The WireGuard image does this already. The
-  Tailscale image prints registers and the stack over USB.
+  Tailscale image of the standard profile prints registers and the stack over USB.
+
+### Room for the bootloader
+
+The bootloader cannot be replaced by an update, and with Secure Boot it is more than twice as
+large as the ordinary one. In front of the usual partition table at 0x8000 it only fits
+without log messages, and then fills the space to the last sector. The hardened profile
+therefore has a table of its own. A hardened board starts with an erased flash, so nothing has
+to move.
+
+| Address | Size | Contents |
+| --- | --- | --- |
+| 0x0 | 64 KiB | Bootloader: 45,056 bytes with its error messages and a sector of signatures. 20,480 bytes are free (test program, ESP-IDF 6.1.1) |
+| 0x10000 | 4 KiB | Partition table |
+| 0x11000 | 4 KiB | `nvs_keys` |
+| 0x12000 | 8 KiB | `otadata` |
+| 0x14000 | 24 KiB | `nvs` |
+| 0x1a000 | 24 KiB | Free |
+| 0x20000, 0x200000 | 1,920 KiB each | Applications, as in the standard profile |
+
+The test fails if less than 16 KiB of the first 64 KiB are free. This is the reserve for
+later versions of ESP-IDF and for more options.
 
 ## Keys and versions
 
-- At least two signing keys, **owner** and **spare**, sign the first bootloader. Up to three
-  are possible, and none can be added later. Updates are signed with the owner key only.
-- Both are created and used offline, on different media or hardware tokens, as with
-  [signed updates](../guides/signed-updates.md#1-create-a-key). Neither comes near this
-  repository, its workflow or a manager.
+A board trusts up to three signing keys. Whoever sets it up chooses them, and the choice is
+final for this board:
+
+| Choice | Installs |
+| --- | --- |
+| Keys of the project | Official releases |
+| Keys of the owner | What the owner has built and signed |
+| Both | Either of them |
+
+- The project holds the keys of official releases offline. It never needs a key of an owner,
+  and the tools must offer all three choices: an owner can always build, sign and install
+  firmware without the project, if the board was set up for it.
+- Each side has at least two keys, **owner** and **spare**, created and used offline and kept
+  on different media or hardware tokens, as with
+  [signed updates](../guides/signed-updates.md#1-create-a-key). A board that trusts both sides
+  has no room for a second spare key. None of the keys comes near this repository, its workflow
+  or a manager. The project has none yet.
+- All trusted keys sign the bootloader. Updates are signed with the owner key only.
 - **Owner key stolen:** sign an update with the spare key. When it runs, it revokes the stolen
   key with `esp_ota_revoke_secure_boot_public_key()`. A bootloader that both keys have signed
   still starts.
 - **Both keys lost:** the board runs on without updates. **Both stolen:** replace the board.
 - The automatic revocation of a key after a failed check stays off. It can disable a board.
-- The keys of flash and NVS are different on each chip and exist only there. Nobody can back
-  them up, and no tool may set the same one on several boards.
 - The security version of ESP-IDF is the same number as `AIR_SECURITY_VERSION`, for both
   services. It rises only to lock out a version with a known defect. After 16 steps there are
   no more.
 
 ## Provisioning
 
-1. Check the revision and that no protection is active. Erase the whole flash: existing
-   settings are not converted.
-2. Write the bootloader, signed with both keys, the partition table and the signed image.
-3. Start the board once on a reliable power supply, and wait for the result.
-4. The firmware compares the eFuses with the profile. Until they match it accepts no settings.
-5. Only now send Wi-Fi credentials and VPN settings.
+A computer writes the eFuses, with Espressif's tools, over USB. The installation of the
+standard profile, `sprout` and the web installer never do this. Espressif
+[recommends this way](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/security/security-features-enablement-workflows.html)
+because a loss of power while a chip protects itself can leave one that never starts again.
 
-Espressif
-[warns](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/security/security-features-enablement-workflows.html)
-that a loss of power while the protections are turned on can leave a chip that never starts
-again. It recommends to write the eFuses from a computer instead. That needs a tool that
-handles the flash key, so it is an [open decision](#open-decisions).
+1. Check the revision, and that no protection is active. Show what will be irreversible, and
+   ask for a confirmation that names the board.
+2. Create a random flash key for this board. Encrypt the signed bootloader, the partition
+   table and the signed image with it, and write them to an erased flash.
+3. Write the eFuses in the order of `provision.py`. After a loss of power between two steps,
+   the computer repeats them with the same files.
+4. Start the board. The firmware compares the eFuses with the profile and reports the result.
+   Until everything matches, it accepts no settings. With the flash key, the computer can
+   still correct the flash.
+5. Turn off the download mode, and delete the flash key from the computer. Nobody can back up
+   this key later, and no tool may use the same one for several boards.
+6. Only now send Wi-Fi credentials and VPN settings.
 
-## Updates and recovery
+Whoever keeps the flash key and gets hold of the board can read all its secrets. The computer
+therefore holds the key in memory only, or on a medium that is erased.
+
+## USB port
+
+On a standard board whoever holds it can replace its program, so the commands over USB need no
+protection. On a hardened board they would be a way around it. These rules take their place:
+
+- **An empty board can be set up.** It has no secrets yet.
+- **A board with settings accepts one command over USB: the reset.** It neither shows nor
+  changes its settings. All changes come through the VPN from a manager.
+- **The reset needs a finger on the BOOT button** while the command arrives. The computer that
+  feeds the board cannot erase it alone.
+
+| Command or message | Empty | During the setup | With settings |
+| --- | --- | --- | --- |
+| Managers, service, Wi-Fi network | Accepted | Refused | Refused |
+| Read or replace the route | Accepted | Refused | Refused |
+| Reset | With the button | With the button | With the button |
+| State of the connection | Shown | Shown | Shown |
+| Tunnel address, signal, memory, public key | Shown | Shown | Not shown |
+| Login link of Tailscale | | Shown | Not shown |
+| Log and crash report | None | None | None |
+
+The setup ends with the next start. A login link on a board with settings would let its holder
+move the board, and its access to the LAN, to another tailnet. If the key of the node expires,
+extend it at Tailscale or reset the board.
+
+## Recovery
 
 | Event | Result |
 | --- | --- |
+| Loss of power during the setup | Until the download mode is off: repeat the step |
 | Loss of power during an update | The board starts its current version |
 | The new version is not confirmed within ten minutes | The previous one returns. The eFuses have not changed yet |
 | The new version is confirmed | The version in the eFuses rises, and older images no longer start |
 | A confirmed version turns out to be defective | Install a newer one over the network |
-| Neither slot starts | The board is lost. USB can no longer write a program that it accepts |
+| The Wi-Fi network or all managers are gone | Reset, and set the board up again. It gets new keys |
+| Loss of power during a reset | The reset first erases `nvs_keys`. Without them the rest is unreadable, and the next start erases it |
+| The settings or their keys are damaged | The program starts without them and accepts the reset only |
+| Neither slot starts | The board is lost. Nothing can write a program to it |
 
-A security version should therefore rise only in a release that has run for some time with the
-same number as before.
-
-A lost board keeps its keys as far as the [limits](#limits) allow. Still
-[remove its access and change the passphrases](../guides/end-of-use.md#a-lost-or-stolen-board):
-the running board remains a member of the VPN. Before a board changes hands, the firmware has
-to erase its settings and NVS keys itself, because no tool can do it over USB.
+- A security version should rise only in a release that has run for some time with the same
+  number as before.
+- A lost board keeps its keys as far as the [limits](#limits) allow. Still
+  [remove its access and change the passphrases](../guides/end-of-use.md#a-lost-or-stolen-board):
+  the running board remains a member of the VPN.
+- Before a board changes hands, reset it. Its signing keys stay, so the next owner depends on
+  whoever holds them.
 
 ## Changes in the product
 
 The firmware and the tools need these before an image with this profile is useful:
 
 - A project name of its own, so that ordinary boards refuse the image and vice versa.
-- The check of step 4, and the revocation of a key.
-- A complete reset in the firmware. `sprout reset` erases the flash from the outside and
-  refuses protected boards.
-- New rules for the USB port. Today whoever has the board can replace its program, so these
-  commands need no protection: read and replace the route, erase all settings, and name a
-  manager for the current run. On a hardened board they would be a way around it.
-- No crash report in the Tailscale image.
+- The comparison of step 4, and the revocation of a key.
+- The rules for the USB port, the reset and the treatment of damaged settings.
+- A tool for the provisioning, and a `sprout` that knows hardened boards. Now it refuses a
+  board with protections, and cannot recognise one whose download mode is off.
 
 ## Limits
 
@@ -136,7 +209,8 @@ The firmware and the tools need these before an image with this profile is usefu
   and Secure Boot on this chip. No revision corrects it. Different keys on each board keep the
   damage to one board.
 - A running board holds its keys in memory. A defect in the firmware can reveal them.
-- Encrypted flash can still be erased. NVS shows how many entries it has, and their sizes.
+- The flash can still be erased or exchanged with a soldering iron. NVS shows how many entries
+  it has, and their sizes.
 - RSA-3072 is not post-quantum. The ROM of the chip knows no other scheme, so a post-quantum
   signature could only be an additional check in the application.
 - Nothing here changes the protection of the traffic, or replaces an encrypted protocol
@@ -145,31 +219,39 @@ The firmware and the tools need these before an image with this profile is usefu
 ## Evidence
 
 `firmware/air/test/update/run.py --hardened` builds a
-[test program](../../firmware/air/test/update) with the update code of the firmware and all
-settings above, and starts it on an emulated chip of revision 0.3 whose eFuses are a file. The
-signing keys exist only during the run. It checks:
+[test program](../../firmware/air/test/update) with the update code of the firmware and the
+settings above, and runs it on an emulated chip of revision 0.3 whose eFuses are a file. The
+signing keys and the flash key exist only during the run. It checks:
 
-- After the first start all protections are active, two keys are valid and the third slot is
-  revoked.
+- The signed bootloader leaves the reserve free.
+- On a chip without protections the bootloader stops and writes no eFuse.
+- `provision.py` protects the chip with `espefuse`. The power fails after each step, and the
+  next run completes the work. Before the download mode is turned off, `esptool` corrects a
+  damaged flash. Afterwards `espefuse` gets no access.
+- ESP-IDF confirms the release mode of Secure Boot and flash encryption. Two keys are valid and
+  the third slot is revoked.
+- The power fails during the first start, when the key of the settings or the first setting has
+  been written. The next start is complete.
 - The board refuses an image that is cut off, unsigned, signed with another key, changed by
   one bit, of another project, with a lower version of the project, or with a lower version
   than the eFuses. It accepts a newer one that is signed with the spare key.
 - After a loss of power during an update, and after an update that is not confirmed, the
   previous version runs and accepts the same update again.
-- The eFuses rise with the confirmation, not before.
+- The board writes no eFuse until an update is confirmed, and then only its version.
 - A stored value survives all this. Neither it nor the bootloader nor the program is readable
   in the flash.
 
 Without the option, the same cases run against the ordinary [signed
 build](../guides/signed-updates.md).
 
-Not tested: a real chip, the product images with this profile, memory and time that
-encryption costs, the revocation of a key, a loss of power at the first start, and resistance
-to physical attacks. QEMU does not show how a chip behaves electrically.
+Not tested: a real chip, a loss of power while an eFuse block is being written, the product
+images with this profile, memory and time that encryption costs, the revocation of a key, and
+resistance to physical attacks. The [USB rules](#usb-port) and the reset are a design. QEMU does
+not show how a chip behaves electrically.
 
-## Open decisions
+## Before the first board
 
-- Whether the profile is worth a separate image, and for which use.
-- Who holds the keys: each owner, as with signed updates, or the project for its releases.
-- Whether the chip writes its eFuses itself or a computer does.
-- Which board is used for the first test. It cannot return to the ordinary firmware.
+- An independent review of this design and of the handshake of the Tailscale image.
+- The permission for a board that is given up for the test. It cannot return to the standard
+  profile.
+- Keys of the project, if the board is to run official releases.

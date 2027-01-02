@@ -45,7 +45,7 @@ The method, the variation and the limitations are in
 - Architecture: [Tailscale client](docs/architecture/tailscale-client.md),
   [WireGuard client](docs/architecture/wireguard-client.md),
   [runtime selection](docs/architecture/runtime-selection.md),
-  [hardened profile](docs/architecture/hardened-profile.md) (proposal)
+  [hardened profile](docs/architecture/hardened-profile.md) (experimental, emulator only)
 - Benchmarks: [Tailscale on the ESP32-C3](docs/benchmarks/air-tailscale.md),
   [WireGuard in the emulator](docs/benchmarks/air-wireguard-emulated.md)
 - [Security properties and limitations](SECURITY.md)

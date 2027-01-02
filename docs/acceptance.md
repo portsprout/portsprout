@@ -41,8 +41,8 @@ done
 ```
 
 `firmware/air/test/update/run.py` needs the emulator too and is part of the workflow. Its
-option `--hardened` tests a [proposal](architecture/hardened-profile.md), not an image of a
-release. The tests of [wgtest](../tools/wgtest/README.md) that start with `TestBoard` run in
+option `--hardened` tests the [hardened profile](architecture/hardened-profile.md), which no
+release has. The tests of [wgtest](../tools/wgtest/README.md) that start with `TestBoard` run in
 the emulator, in spite of their name. Neither they nor the commands above are part of the
 workflow.
 
@@ -112,7 +112,7 @@ Results on a board are from the [benchmark](benchmarks/air-tailscale.md), the
 - **Emulator:** none.
 - **Board:** none.
 - **Open:** boards with secure boot or flash encryption are refused and were never tried. A
-  [profile](architecture/hardened-profile.md) that uses them is a proposal.
+  [profile](architecture/hardened-profile.md) that uses them runs in the emulator only.
 - **By hand:** write an example of ESP-IDF first, then run `sprout`.
 
 ### 4. Backup and restoration

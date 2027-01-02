@@ -268,8 +268,9 @@ idf.py -B build-wireguard -p "$PORT" flash
 
 Write a configuration in the format of `wg-quick`, without a private key. The preshared
 key is mandatory: the tools and the board refuse a configuration without a valid one. Create
-a separate key for each board with `umask 077; wg genpsk > board.psk` on the peer. Transfer it
-offline or over a channel with its own post-quantum protection.
+a separate key for each board on the peer, with `(umask 077; set -C; wg genpsk > board.psk)`,
+which does not replace an existing file. Transfer it offline or over a channel with its own
+post-quantum protection.
 
 ```ini
 [Interface]

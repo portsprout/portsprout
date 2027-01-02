@@ -123,7 +123,13 @@ Endpoint = gateway.example.org:51820
 AllowedIPs = 192.0.2.20/32
 ```
 
-On a Linux client using wg-quick, create the file with `sudo install -m 600 /dev/null /etc/wireguard/wg-ps.conf` before you edit it, so that only root can read it. Use `sudo wg-quick up wg-ps` and `sudo wg-quick down wg-ps` to connect and disconnect. Other clients can use the app's switch.
+A Linux client using wg-quick has the file `/etc/wireguard/wg-ps.conf` already if its keys were created as in step 1. Otherwise create it before you edit it, so that only root can read it:
+
+```sh
+sudo sh -uc 'umask 077; set -C; : > /etc/wireguard/wg-ps.conf'
+```
+
+`set -C` never replaces a file: if there is one, the command ends with an error, and the keys in it stay. Edit it with `sudoedit /etc/wireguard/wg-ps.conf`. Use `sudo wg-quick up wg-ps` and `sudo wg-quick down wg-ps` to connect and disconnect. Other clients can use the app's switch.
 
 When both configurations have the preshared key, delete the copies: `sudo rm /etc/wireguard/wg-ps.psk` on the gateway, and the file that you used for the transfer. Backups of the configurations contain the key as well.
 
@@ -132,7 +138,7 @@ When both configurations have the preshared key, delete the copies: `sudo rm /et
 Replace the preshared key if anyone else may have seen it. Create a new one on the gateway and transfer it as before:
 
 ```sh
-sudo sh -euc 'umask 077; test ! -e /etc/wireguard/wg-ps.psk; wg genpsk > /etc/wireguard/wg-ps.psk'
+sudo sh -uc 'umask 077; set -C; wg genpsk > /etc/wireguard/wg-ps.psk'
 ```
 
 Put it in both configurations, run `sudo systemctl restart wg-quick@wg-ps` on the gateway and reconnect the laptop. There is no connection while the two differ, so keep another way to reach the gateway. The new key does not protect traffic that was recorded before.

@@ -14,9 +14,10 @@ the consequences:
 | Way back to the other profile | | None |
 
 **Status:** experimental, until an independent review. Only the standard profile exists for
-boards. An ordinary build [stops with an error](../../firmware/air/main/bridge.c) if one of
-the protections below is turned on. The hardened profile runs in Espressif's QEMU, as far as
-the [evidence](#evidence) goes. No chip has been changed.
+boards. The firmware builds with the hardened profile for Espressif's QEMU only: with
+`AIR_HARDENED`, [CMake](../../firmware/air/CMakeLists.txt) requires `AIR_EMULATED`, and the
+[source](../../firmware/air/main/bridge.c) does not compile for a board if one of the
+protections below is turned on. No chip has been changed.
 
 ## What it changes
 
@@ -137,9 +138,10 @@ because a loss of power while a chip protects itself can leave one that never st
    table and the signed image with it, and write them to an erased flash.
 3. Write the eFuses in the order of `provision.py`. After a loss of power between two steps,
    the computer repeats them with the same files.
-4. Start the board. The firmware compares the eFuses with the profile and reports the result.
-   Until everything matches, it accepts no settings. With the flash key, the computer can
-   still correct the flash.
+4. Start the board. The firmware [compares the eFuses](../../firmware/air/main/hardened.c) with
+   the profile and reports the result as its state: 252 if only the download mode is left, 253
+   if anything else is missing. It accepts no settings then. With the flash key, the computer
+   can still correct the flash.
 5. Turn off the download mode, and delete the flash key from the computer. Nobody can back up
    this key later, and no tool may use the same one for several boards.
 6. Only now send Wi-Fi credentials and VPN settings.
@@ -161,14 +163,19 @@ protection. On a hardened board they would be a way around it. These rules take 
 | Command or message | Empty | During the setup | With settings |
 | --- | --- | --- | --- |
 | Managers, service, Wi-Fi network | Accepted | Refused | Refused |
-| Read or replace the route | Accepted | Refused | Refused |
+| Read or replace the route | Refused | Refused | Refused |
 | Reset | With the button | With the button | With the button |
 | State of the connection | Shown | Shown | Shown |
 | Tunnel address, signal, memory, public key | Shown | Shown | Not shown |
 | Login link of Tailscale | | Shown | Not shown |
 | Log and crash report | None | None | None |
 
-The setup ends with the next start. A login link on a board with settings would let its holder
+The Wi-Fi network comes last and completes the settings. The setup ends with the next start. If
+the board then finds settings without a network, it erases them, and is empty: whoever sets it
+up next must not get its identity. The [rules](../../firmware/air/src/usb.rs) apply to an image
+with this profile only.
+
+A login link on a board with settings would let its holder
 move the board, and its access to the LAN, to another tailnet. If the key of the node expires,
 extend it at Tailscale or reset the board.
 
@@ -183,7 +190,8 @@ extend it at Tailscale or reset the board.
 | A confirmed version turns out to be defective | Install a newer one over the network |
 | The Wi-Fi network or all managers are gone | Reset, and set the board up again. It gets new keys |
 | Loss of power during a reset | The reset first erases `nvs_keys`, as a mark. If the next start finds it empty, it erases the settings before it does anything else |
-| The settings or their keys are damaged | The program starts without them and accepts the reset only |
+| The key of the settings is damaged | The program starts without them, reports state 251 and accepts the reset only |
+| The stored Wi-Fi network is damaged | The board erases all settings at its next start, and is empty |
 | Neither slot starts | The board is lost. Nothing can write a program to it |
 
 - A security version should rise only in a release that has run for some time with the same
@@ -196,13 +204,13 @@ extend it at Tailscale or reset the board.
 
 ## Changes in the product
 
-The firmware and the tools need these before an image with this profile is useful:
+The firmware has the comparison of step 4, the rules for the USB port and the reset. An image
+with this profile has a project name of its own, so that other boards refuse it and the other
+way round. Still missing:
 
-- A project name of its own, so that ordinary boards refuse the image and vice versa.
-- The comparison of step 4, and the revocation of a key.
-- The rules for the USB port, the reset and the treatment of damaged settings.
-- A tool for the provisioning, and a `sprout` that knows hardened boards. Now it refuses a
-  board with protections, and cannot recognise one whose download mode is off.
+- The revocation of a key.
+- A tool for the provisioning, and a `sprout` that knows hardened boards and their states. Now
+  it refuses a board with protections, and cannot recognise one whose download mode is off.
 
 ## Limits
 
@@ -211,8 +219,9 @@ The firmware and the tools need these before an image with this profile is usefu
   and Secure Boot on this chip. No revision corrects it. Different keys on each board keep the
   damage to one board.
 - A running board holds its keys in memory. A defect in the firmware can reveal them.
-- The flash can still be erased or exchanged with a soldering iron. NVS shows how many entries
-  it has, and their sizes.
+- The flash can still be erased or exchanged with a soldering iron. Its encryption does not
+  recognise old contents: whoever has copied the flash of a board can write the copy back to the
+  same board, also after a reset. NVS shows how many entries it has, and their sizes.
 - RSA-3072 is not post-quantum. The ROM of the chip knows no other scheme, so a post-quantum
   signature could only be an additional check in the application.
 - Nothing here changes the protection of the traffic, or replaces an encrypted protocol
@@ -246,10 +255,38 @@ signing keys and the flash key exist only during the run. It checks:
 Without the option, the same cases run against the ordinary [signed
 build](../guides/signed-updates.md).
 
-Not tested: a real chip, a loss of power while an eFuse block is being written, the product
-images with this profile, memory and time that encryption costs, the revocation of a key, and
-resistance to physical attacks. The [USB rules](#usb-port) and the reset are a design. QEMU does
-not show how a chip behaves electrically.
+`firmware/air/test/hardened.py` does the same with the firmware itself, once for each service.
+Ethernet of QEMU takes the place of Wi-Fi, a strapping pin that of the button, and the board
+reaches no network. The test sets the board up over its serial port, decrypts the flash with the
+key of the run, and checks:
+
+- The secrets of the [table](#stored-secrets) are in `nvs`: after the setup the Wi-Fi network,
+  and the key and the configuration of WireGuard or the three private keys of Tailscale. With the
+  option `--vpn`, [wgtest](../../tools/wgtest/README.md) connects to the WireGuard image and adds
+  a second network and the auth key for a change to Tailscale.
+- None of the values, nor a name or an area, is readable in the flash. In the decrypted flash,
+  no stored value of 16 bytes or more is outside `nvs`.
+- No secret is in the output of the board, from the first start to the last reset.
+- The board refuses and stores nothing while the download mode is open, or if a protection is
+  missing.
+- With settings, the board shows its state and nothing else. It answers no command, and the
+  secrets and the managers stay the same.
+- The reset works with the button only. Afterwards nothing of the old contents of `nvs` is left.
+- A reset and a first start that lost power after erasing or writing the key are completed by the
+  next start. These states were written into the flash, not caused by a loss of power.
+- With a damaged key the board accepts the reset only. With a damaged network it is empty and has
+  a new identity.
+
+The test fails if NVS encryption is left out, the button is ignored, a reset leaves the
+settings, an address is shown, settings without a network stay, or a missing protection is
+ignored.
+
+The workflow runs all of this except `--vpn`.
+
+Not tested: a real chip, a loss of power while an eFuse block is being written, a tailnet and
+what its control server makes the board store, memory and time that encryption costs on a chip,
+the revocation of a key, and resistance to physical attacks. QEMU does not show how a chip
+behaves electrically.
 
 ## Before the first board
 

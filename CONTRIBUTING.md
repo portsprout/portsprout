@@ -54,6 +54,8 @@ idf.py -C firmware/air/test/storage -B /tmp/air-storage --preview set-target lin
 /tmp/air-storage/storage_test.elf
 python3 firmware/air/test/update/run.py # needs qemu-system-riscv32
 python3 firmware/air/test/update/run.py --hardened
+python3 firmware/air/test/hardened.py wireguard --vpn # the option needs Go
+python3 firmware/air/test/hardened.py tailscale # needs MICROLINK_DIR
 
 osv-scanner scan source --recursive .
 ```

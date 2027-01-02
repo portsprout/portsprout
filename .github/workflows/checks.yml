@@ -126,6 +126,8 @@ jobs:
           python3 firmware/air/test/update/run.py --hardened
           rustup toolchain install
           tools/release/build.sh /tmp/air
+          python3 firmware/air/test/hardened.py wireguard
+          MICROLINK_DIR=/tmp/air/microlink python3 firmware/air/test/hardened.py tailscale
           tools/release/release.py make --dev /tmp/release /tmp/air/tailscale /tmp/air/wireguard
           # Neither the other service nor the emulator may be in the image.
           symbols=$(riscv32-esp-elf-nm /tmp/air/wireguard/portsprout_air_wireguard.elf)

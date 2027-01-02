@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use rustix::io::{FdFlags, fcntl_setfd};
+use rustix::io::{Errno, FdFlags, fcntl_setfd};
 use serialport::{SerialPort, TTYPort};
 
 static STARTING: Mutex<()> = Mutex::new(());
@@ -63,8 +63,36 @@ fn read(port: &mut TTYPort, mut done: impl FnMut(&[u8]) -> bool) -> Vec<u8> {
     all
 }
 
+/// Reads what a program that has ended left in the terminal, for two seconds at most. Not
+/// through the port: on Linux it reports that the other side is closed although there is
+/// still something to read.
+fn unread(port: &TTYPort) -> Vec<u8> {
+    // The port stays open in this function while the descriptor is used.
+    let fd = unsafe { BorrowedFd::borrow_raw(port.as_raw_fd()) };
+    rustix::io::ioctl_fionbio(fd, true).unwrap();
+    let (mut all, mut buf) = (Vec::new(), [0; 4096]);
+    let end = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < end {
+        match rustix::io::read(fd, &mut buf) {
+            Ok(0) | Err(Errno::IO) => break, // closed and empty, on macOS and on Linux
+            Ok(n) => all.extend(&buf[..n]),
+            Err(_) => sleep(Duration::from_millis(10)),
+        }
+    }
+    all
+}
+
 fn holds(all: &[u8], text: &[u8]) -> bool {
     all.windows(text.len()).any(|w| w == text)
+}
+
+// macOS drops what nobody has read when the program ends.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_last_output_can_be_read_after_the_end() {
+    let (mut child, port) = start(&["--version"]);
+    assert!(child.wait().unwrap().success());
+    assert!(holds(&unread(&port), b"sprout "));
 }
 
 #[test]
@@ -82,10 +110,11 @@ fn it_fits_the_background_and_a_signal_restores_the_terminal() {
     let pid = child.id().to_string();
     assert!(Command::new("kill").arg(pid).status().unwrap().success());
     let mut status = None;
-    let rest = read(&mut port, |_| {
+    let mut rest = read(&mut port, |_| {
         status = child.try_wait().unwrap();
         status.is_some()
     });
+    rest.extend(unread(&port));
     let _ = child.kill();
     assert!(status.is_some_and(|s| s.success()), "{status:?}");
     // Paste mode off, normal screen, visible cursor

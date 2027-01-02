@@ -57,12 +57,14 @@ are in [`sdkconfig.defaults`](../../firmware/air/hardened/sdkconfig.defaults), t
 | --- | --- | --- |
 | Secure Boot v2 | RSA-3072, the only scheme of this chip | Digests of the signing keys. Free key slots are revoked. JTAG is turned off |
 | Flash encryption | Release mode, with a key of its own for each chip | The key, unreadable for software, and the encryption counter |
-| NVS encryption | Keys in a partition `nvs_keys`, which flash encryption protects | None. The board creates the keys, and a reset replaces them |
+| NVS encryption | Keys in a partition `nvs_keys`, which flash encryption protects | None. ESP-IDF derives these keys from the flash key |
 | Anti-rollback | Security version of the image, 16 steps | Raised when an update is confirmed. Nothing else on the board writes eFuses |
 | Download mode | Turned off | The last one |
 
-- The other scheme for NVS encryption derives its keys from an HMAC key in an eFuse. A reset
-  could not replace that one.
+- ESP-IDF writes a constant into `nvs_keys` and reads it back through the decryption of the
+  flash. The result is secret and different on each chip, but always the same on one chip. A
+  reset therefore protects by erasing the settings, not by a new key. The other scheme needs an
+  additional HMAC key in the eFuses, which would stay the same as well.
 - The bootloader of ESP-IDF turns on missing protections by itself. A
   [check in front of it](../../firmware/air/hardened/guard/guard.c) stops instead, so a hardened
   image that is written to an ordinary board by mistake changes nothing there.
@@ -180,7 +182,7 @@ extend it at Tailscale or reset the board.
 | The new version is confirmed | The version in the eFuses rises, and older images no longer start |
 | A confirmed version turns out to be defective | Install a newer one over the network |
 | The Wi-Fi network or all managers are gone | Reset, and set the board up again. It gets new keys |
-| Loss of power during a reset | The reset first erases `nvs_keys`. Without them the rest is unreadable, and the next start erases it |
+| Loss of power during a reset | The reset first erases `nvs_keys`, as a mark. If the next start finds it empty, it erases the settings before it does anything else |
 | The settings or their keys are damaged | The program starts without them and accepts the reset only |
 | Neither slot starts | The board is lost. Nothing can write a program to it |
 

@@ -8,7 +8,7 @@ CONFIG_SECURE_FLASH_ENCRYPTION_MODE_RELEASE=y
 # the last step. With the other choices the program would do this itself.
 CONFIG_SECURE_INSECURE_ALLOW_DL_MODE=y
 CONFIG_NVS_ENCRYPTION=y
-# The board creates this key itself, and a reset replaces it. One in an eFuse would stay.
+# The other scheme needs one more key in the eFuses.
 CONFIG_NVS_SEC_KEY_PROTECT_USING_FLASH_ENC=y
 CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK=y
 # The bootloader cannot be replaced later, and it is twice as large as the ordinary one.

@@ -32,7 +32,7 @@ void hardened(bool is_update) {
     char found[sizeof SECRET] = "";
     size_t len = sizeof found;
     uint8_t failed = 0;
-    ESP_ERROR_CHECK(nvs_flash_init()); // creates the key of the settings at the first start
+    ESP_ERROR_CHECK(nvs_flash_init()); // prepares the key of the settings at the first start
     ESP_ERROR_CHECK(nvs_open("test", NVS_READWRITE, &nvs));
     if (nvs_get_blob(nvs, "secret", found, &len) == ESP_ERR_NVS_NOT_FOUND) {
         ESP_ERROR_CHECK(nvs_set_blob(nvs, "secret", SECRET, sizeof SECRET));

@@ -279,7 +279,7 @@ def main():
     first = ["running ota_0", "protected, eFuse version 2"]
     provisioned, ready = efuse.read_bytes(), (build / "flash.bin").read_bytes()
     empty = b"\xff" * 32
-    # The power fails during the first start, when the board has created the key of its
+    # The power fails during the first start, when the board has prepared the key of its
     # settings, and when it has written the first of them.
     for at in 0x11000, 0x14000:
         emulate(build, "", *chip, until=lambda read: read(at, 32) != empty)

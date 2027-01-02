@@ -230,7 +230,7 @@ name, which the admin console of the tailnet shows.
 
 | Command | Effect |
 | --- | --- |
-| `status` | Shows state, signal, version and free memory. Any peer that reaches the board can ask |
+| `status` | Shows state, signal, version, free memory and the [protection of the tunnel](#protection-of-the-tunnel). Any peer that reaches the board can ask |
 | `versions` | Shows the published versions, and with a board what each of them is to the version on it |
 | `update` | Installs [an update](#what-counts-as-an-update) if there is one. The number of a version after the board stands for that release, `local` for the image that was built last on this computer, and a path for that file. An older version needs `--downgrade`, and one that takes away an option of the board, or may do so, `--remove-options`. It waits until the board has restarted. If the new version cannot be reached, the board returns to the previous one after ten minutes |
 | `add-wifi` | Adds a network, or changes the passphrase of a known one. The board uses it from its next start on. `sprout add-wifi < file` reads the name and the passphrase from two lines |
@@ -240,6 +240,30 @@ name, which the admin console of the tailnet shows.
 
 `add-wifi` and `managers` need firmware that knows them. An older version closes the
 connection, and takes a list of several managers over USB for none.
+
+### Protection of the tunnel
+
+`status`, the list of boards and the page of a board show how the tunnel gets its keys. The
+board says so itself. `sprout` does not conclude it from the service.
+
+| Tunnel | Meaning |
+| --- | --- |
+| Hybrid (X25519 and ML-KEM-768) | The session of the board with this computer, in Tailscale |
+| X25519 with a preshared key | Standard WireGuard, the session of the board with its server. This computer has a tunnel of its own to the server |
+| Key exchange not known | The version on the board does not say it, or the board has no session with the address of this computer |
+| Not connected | The board does not answer |
+
+**Accepts** is the rule of the program on the board. It is there also if the session is not
+known, and does not prove one. The list asks every 30 seconds. It forgets the last answer when a
+board stops answering, and at the latest after a minute, also if the computer slept or no page
+was open in between.
+
+This covers the key exchange only. In both services the peers prove their identity with
+X25519, and the connection from the board to a device on its LAN is not a part of the tunnel.
+
+To compare with the other end, `tailscale status --json` on this computer has `Protocol`
+with the value `wg-v1-ts-pqh-v1` for a hybrid session, from Tailscale 1.106.4 on. Its output
+contains the names and addresses of the tailnet, so keep it private.
 
 ### Take a board to another place
 

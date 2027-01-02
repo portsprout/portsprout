@@ -14,7 +14,7 @@ use sprout::flash::Release;
 use sprout::fleet::{Effect, FILE, Fleet, LOCAL, News, Source};
 use sprout::link::Report;
 use sprout::releases::{Catalog, Published};
-use sprout::remote::{Info, Trouble, explain};
+use sprout::remote::{Info, KeyExchange, Trouble, Tunnel, explain};
 use sprout::service;
 use sprout::store::{self, Device, Store};
 use sprout::ui::{self, Palette, Theme};
@@ -38,6 +38,11 @@ fn device(name: &str, address: &str) -> Device {
     }
 }
 
+const HYBRID: Tunnel = Tunnel {
+    session: Some(KeyExchange::Hybrid),
+    policy: Some(KeyExchange::Hybrid),
+};
+
 /// An answer without a version if it is empty
 fn info(version: &str, build: &str) -> (String, Info) {
     let known = !version.is_empty();
@@ -54,6 +59,7 @@ fn info(version: &str, build: &str) -> (String, Info) {
         version: version.into(),
         security: known.then_some(1),
         options: known.then_some(0),
+        tunnel: if known { HYBRID } else { Tunnel::default() },
     };
     (AIR.into(), info)
 }
@@ -596,6 +602,77 @@ fn a_long_list_moves_with_the_selection() {
     assert!(!text.contains("Board 7."));
 }
 
+/// What was true for the last session must not stand for the next one.
+#[test]
+fn the_tunnel_is_described_only_while_the_board_answers() {
+    let mut f = Fleet::new(vec![device("Home", HOME)], Vec::new(), false).0;
+    let answer = |f: &mut Fleet, answer| f.news(News::Answer(HOME.into(), answer));
+    let said = |f: &Fleet| {
+        let card = f.cards().next().unwrap();
+        let policy = card.info.and_then(|i| i.tunnel.policy());
+        let text = screen(f, (80, 24));
+        for shown in card.tunnel.iter().chain(&policy) {
+            assert!(text.contains(shown), "{shown}: {text}");
+        }
+        (card.tunnel, policy)
+    };
+    let hybrid = Some("Hybrid (X25519 and ML-KEM-768)");
+    let only_hybrid = Some("Only hybrid key exchange");
+    assert_eq!(said(&f), (None, None));
+    answer(&mut f, Ok(info("0.2.0", OLD)));
+    assert_eq!(said(&f), (hybrid, only_hybrid));
+    answer(&mut f, Err(Trouble::Silent));
+    assert_eq!(said(&f), (Some("Not connected"), None));
+    answer(&mut f, Ok(info("0.2.0", OLD)));
+    assert_eq!(said(&f), (hybrid, only_hybrid));
+    f.ask_anew(HOME);
+    assert_eq!(said(&f), (None, None));
+
+    // After a change of the service
+    let (_, mut other) = info("0.2.0", OLD);
+    other.tunnel = Tunnel {
+        session: Some(KeyExchange::PresharedKey),
+        policy: Some(KeyExchange::PresharedKey),
+    };
+    answer(&mut f, Ok(("portsprout_air_wireguard".into(), other)));
+    let preshared = Some("X25519 with a preshared key");
+    assert_eq!(said(&f), (preshared, Some("Only with the preshared key")));
+    // The early version that it has returned to
+    answer(&mut f, Ok(info("", OLD)));
+    assert_eq!(said(&f), (Some("Key exchange not known"), None));
+}
+
+/// After the computer has slept, or without an open page for a while
+#[test]
+fn an_old_answer_does_not_count() {
+    let mut f = Fleet::new(vec![device("Home", HOME)], Vec::new(), false).0;
+    let now = store::now();
+    f.news(News::Answer(HOME.into(), Ok(info("0.2.0", OLD))));
+    let tunnel = |f: &Fleet| f.cards().next().unwrap().tunnel;
+    let asks = |f: &mut Fleet| {
+        let effects = f.tick(Duration::ZERO);
+        let count = effects.iter().filter(|e| matches!(e, Effect::Ask(_)));
+        count.count()
+    };
+    f.expire(now + 30);
+    assert_eq!((tunnel(&f), asks(&mut f)), (HYBRID.session().into(), 0));
+    f.expire(now + 70);
+    assert_eq!(tunnel(&f), None);
+    assert!(f.cards().next().unwrap().info.is_none());
+    assert!(!screen(&f, (80, 24)).contains("ML-KEM"));
+    // It is asked at once, and only once.
+    assert_eq!((asks(&mut f), asks(&mut f)), (1, 0));
+    f.news(News::Answer(HOME.into(), Ok(info("0.2.0", OLD))));
+    assert_eq!(tunnel(&f), Some(HYBRID.session()));
+    // The clock of the computer was set back.
+    f.expire(now - 3600);
+    assert_eq!(tunnel(&f), None);
+    // A board that is silent stays so.
+    f.news(News::Answer(HOME.into(), Err(Trouble::Silent)));
+    f.expire(now + 3600);
+    assert_eq!(tunnel(&f), Some("Not connected"));
+}
+
 /// The longest texts fit into the smallest window.
 #[test]
 fn screens() {
@@ -614,9 +691,9 @@ fn screens() {
     Software     Version 0.1.0
     Update       Version 0.2.0 (2027-01-15)
     Running for  2 h 2 min, signal −52 dBm
+    Tunnel       Hybrid (X25519 and ML-KEM-768)
+    Accepts      Only hybrid key exchange
     Memory       146 KB free, 78 KB at the lowest
-
-
 
 
 

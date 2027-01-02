@@ -7,6 +7,7 @@
 #include "freertos/semphr.h"
 #include "lwip/netif.h"
 #include "microlink.h"
+#include "microlink_internal.h"
 #include "ml_filter.h"
 #include "ml_router.h"
 #include "listen.h"
@@ -56,6 +57,8 @@ bool air_ts_start(uint32_t priority_peer, const char *auth_key, uint32_t host_ro
 }
 int air_ts_state(void) { return ml ? microlink_get_state(ml) : 0; }
 uint32_t air_ts_ip(void) { return ml ? microlink_get_vpn_ip(ml) : 0; }
+// Whether data can be sent to this peer now. MicroLink forgets it when the session ends.
+bool air_ts_session(uint32_t peer) { return ml_wg_mgr_peer_is_up(ml, peer); }
 size_t air_ts_url(char *buf, size_t len) {
     return microlink_get_auth_url(ml, buf, len) == ESP_OK ? strnlen(buf, len) : 0;
 }

@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use network::Board;
 use sprout::link::Report;
-use sprout::remote::{Remote, Trouble, addresses, in_tailnet};
+use sprout::remote::{KeyExchange, Remote, Trouble, Tunnel, addresses, in_tailnet};
 use sprout::secret::Secret;
 
 fn play(board: Board) -> (Remote, Arc<Mutex<Board>>) {
@@ -50,6 +50,31 @@ fn a_board_reports_its_state() {
         (&i.version[..], i.security, i.options),
         ("0.2.0", Some(3), Some(1 << 31))
     );
+}
+
+#[test]
+fn a_board_says_how_its_tunnel_is_protected() {
+    let tunnel = |answer| {
+        let (r, _) = play(Board {
+            version: Some(("0.2.0".into(), 1, 0)),
+            tunnel: answer,
+            ..Board::new()
+        });
+        r.look().unwrap().1.tunnel
+    };
+    let (hybrid, preshared) = (Some(KeyExchange::Hybrid), Some(KeyExchange::PresharedKey));
+    for (answer, session, policy) in [
+        (Some([1, 1]), hybrid, hybrid),
+        (Some([2, 2]), preshared, preshared),
+        // No session with this computer: the policy does not stand for it.
+        (Some([0, 1]), None, hybrid),
+        // From a later version
+        (Some([7, 8]), None, None),
+        // An earlier version. Its service does not tell what it accepts.
+        (None, None, None),
+    ] {
+        assert_eq!(tunnel(answer), Tunnel { session, policy }, "{answer:?}");
+    }
 }
 
 #[test]
@@ -174,6 +199,11 @@ fn commands_note_the_board() {
         run(&["status", "cabin"])
             .1
             .contains("build 01010101, without a version")
+    );
+    assert!(
+        run(&["status", "cabin"])
+            .1
+            .contains("\nTunnel: Key exchange not known\nFree")
     );
     let line = format!("Cabin\t{address}\tTailscale\t01010101\tanswers\t\t\n");
     assert_eq!(run(&["devices"]), (true, line));
@@ -325,10 +355,13 @@ fn the_commands_know_the_published_versions() {
         lines(&text)[3],
         ["Version 0.1.0", "2027-01-15", "On the board"]
     );
+    board.lock().unwrap().tunnel = Some([1, 1]);
+    let (_, text) = run(&["status", &address]);
+    assert!(text.contains("Version 0.2.0 is ready to install"));
     assert!(
-        run(&["status", &address])
-            .1
-            .contains("Version 0.2.0 is ready to install")
+        text.contains(
+            "\nTunnel: Hybrid (X25519 and ML-KEM-768)\nAccepts: Only hybrid key exchange\n"
+        )
     );
     let line = format!("\t{address}\tTailscale\t01010101\tanswers\t0.1.0\t0.2.0\n");
     assert!(run(&["devices"]).1.ends_with(&line));

@@ -79,6 +79,8 @@ function software(board, busy) {
   const facts = [
     ['Tunnel address', board.address, true],
     ['Connection', board.service],
+    ['Tunnel', board.tunnel],
+    ['Accepts', board.accepts],
     ['Build', board.build, true],
     ['Signal', board.signal],
     ['Running for', uptime],

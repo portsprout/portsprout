@@ -13,6 +13,8 @@ use crate::version::{Agreed, Build, Change, Relation};
 
 /// Between two questions to a board
 const EVERY: Duration = Duration::from_secs(30);
+/// In seconds. An answer that is older does not show how a board is now.
+const CURRENT: u64 = 60;
 /// Between two looks at the published versions. `github` asks less often than that.
 const LOOK: Duration = Duration::from_secs(60);
 
@@ -72,7 +74,10 @@ enum State {
 struct Row {
     device: Device,
     state: State,
-    asked: Duration,
+    /// `None`: it is to be asked at once.
+    asked: Option<Duration>,
+    /// The time of day of the last answer
+    heard: u64,
 }
 
 impl Row {
@@ -80,7 +85,8 @@ impl Row {
         Self {
             device,
             state: State::Asking,
-            asked: Duration::ZERO,
+            asked: Some(Duration::ZERO),
+            heard: 0,
         }
     }
 
@@ -128,6 +134,8 @@ pub struct Card<'a> {
     pub line: Line,
     /// What the board answered last, unless it is silent or gets an update
     pub info: Option<&'a Info>,
+    /// How the tunnel to the board gets its keys, unless that is being asked
+    pub tunnel: Option<&'static str>,
     /// What the board runs, as a person tells it apart
     pub version: String,
     /// The newer release, if there is one
@@ -235,7 +243,7 @@ impl Fleet {
             self.rows.push(match known {
                 Some(row) => Row { device, ..row },
                 None => Row {
-                    asked: self.now,
+                    asked: Some(self.now),
                     ..Row::new(device)
                 },
             });
@@ -254,8 +262,9 @@ impl Fleet {
         self.now = now;
         let mut effects = Vec::new();
         for r in &mut self.rows {
-            if !r.updating() && now.saturating_sub(r.asked) >= EVERY {
-                r.asked = now;
+            let due = r.asked.is_none_or(|a| now.saturating_sub(a) >= EVERY);
+            if !r.updating() && due {
+                r.asked = Some(now);
                 effects.push(Effect::Ask(r.device.address.clone()));
             }
         }
@@ -272,8 +281,19 @@ impl Fleet {
         let Some(r) = self.row(address).filter(|r| !r.updating()) else {
             return Vec::new();
         };
-        (r.state, r.asked) = (State::Asking, now);
+        (r.state, r.asked) = (State::Asking, Some(now));
         vec![Effect::Ask(address.into())]
+    }
+
+    /// Forgets answers that are too old to show, and asks these boards at the next tick. `tick`
+    /// cannot notice it: it is not called while no page is open, and its clock stands still
+    /// while the computer sleeps. `time`: of day, in seconds.
+    pub fn expire(&mut self, time: u64) {
+        for r in &mut self.rows {
+            if matches!(r.state, State::Known(_)) && time.abs_diff(r.heard) > CURRENT {
+                (r.state, r.asked) = (State::Asking, None);
+            }
+        }
     }
 
     /// Looks for published versions. `now`: a person asks.
@@ -638,7 +658,7 @@ impl Fleet {
         match news {
             News::Answer(address, answer) => {
                 if let Some(r) = self.row(&address).filter(|r| !r.updating()) {
-                    r.asked = now;
+                    r.asked = Some(now);
                     r.state = match answer {
                         Ok((project, info)) => {
                             let runs = Build::on_board(&project, &info);
@@ -646,6 +666,7 @@ impl Fleet {
                             r.device.version = runs.version;
                             r.device.build = runs.id;
                             r.device.seen = store::now();
+                            r.heard = r.device.seen;
                             State::Known(info)
                         }
                         // The reason of a failed update stays until the board answers.
@@ -680,7 +701,7 @@ impl Fleet {
             News::Updated(address, result) => {
                 let failed = result.is_err();
                 if let Some(r) = self.row(&address) {
-                    r.asked = now;
+                    r.asked = Some(now);
                     r.state = if failed { State::Failed } else { State::Asking };
                 }
                 if let Err(why) = result {
@@ -710,6 +731,11 @@ impl Fleet {
             line: self.line(i),
             info: match &r.state {
                 State::Known(info) => Some(info),
+                _ => None,
+            },
+            tunnel: match &r.state {
+                State::Known(info) => Some(info.tunnel.session()),
+                State::Silent => Some(DISCONNECTED),
                 _ => None,
             },
             version: match &r.device.build[..] {
@@ -972,22 +998,31 @@ impl Fleet {
                 let (_, signal) = signal(i.signal);
                 let text = format!("{}, signal {signal}", span(i.uptime));
                 body.push(Block::Fact("Running for", text));
+                body.push(Block::Fact("Tunnel", i.tunnel.session().into()));
+                if let Some(policy) = i.tunnel.policy() {
+                    body.push(Block::Fact("Accepts", policy.into()));
+                }
                 let (free, lowest) = (i.free / 1024, i.lowest / 1024);
                 body.push(Block::Fact(
                     "Memory",
                     format!("{free} KB free, {lowest} KB at the lowest"),
                 ));
             }
-            State::Silent if r.device.seen > 0 => {
-                let ago = store::now().saturating_sub(r.device.seen);
-                let ago = span(Duration::from_secs(ago));
-                body.push(Block::Fact("Last answer", format!("{ago} ago")));
+            State::Silent => {
+                if r.device.seen > 0 {
+                    let ago = store::now().saturating_sub(r.device.seen);
+                    let ago = span(Duration::from_secs(ago));
+                    body.push(Block::Fact("Last answer", format!("{ago} ago")));
+                }
+                body.push(Block::Fact("Tunnel", DISCONNECTED.into()));
             }
             _ => {}
         }
         body
     }
 }
+
+const DISCONNECTED: &str = "Not connected";
 
 const RETURNS: &str = "Networks, computers and the identity of a board stay. It is offline for \
                        about half a minute. If its new version cannot be reached, it returns to \

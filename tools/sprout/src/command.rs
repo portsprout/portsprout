@@ -241,12 +241,16 @@ fn describe(service: &str, project: &str, i: &Info) -> String {
         "" => format!("build {}, without a version", i.build),
         version => format!("version {version}, build {}", i.build),
     };
+    let accepts = i.tunnel.policy();
+    let accepts = accepts.map_or(String::new(), |p| format!("\nAccepts: {p}"));
     format!(
         "{state}, {} dBm, running for {}\n\
          {service}, {software}\n\
+         Tunnel: {}{accepts}\n\
          Free memory {} KB, {} KB at the lowest",
         i.signal,
         span(i.uptime),
+        i.tunnel.session(),
         i.free / 1024,
         i.lowest / 1024
     )

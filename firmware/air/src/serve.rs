@@ -2,6 +2,19 @@
 use super::managers::{self, Managers};
 use super::{Request, change, networks, route, wipe};
 
+/// How a tunnel gets its keys. The numbers are a part of the answer to `T`.
+#[allow(dead_code)] // the other service is not in the image
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub enum Protocol {
+    /// There is no session with the address of the client.
+    None = 0,
+    /// Tailscale with X25519 and ML-KEM-768, `wg-v1-ts-pqh-v1`
+    Hybrid = 1,
+    /// Standard WireGuard with X25519 and a preshared key
+    PresharedKey = 2,
+}
+
 /// A connected client and the board it talks to.
 pub trait Client {
     /// Zero or less when the connection is over.
@@ -24,6 +37,8 @@ pub trait Client {
     /// How many bytes follow, then the version as text, padded with zeros to 32 bytes, the
     /// security version and the options of the build.
     fn version(&self) -> [u8; 41];
+    /// The protocol of the session with the client, and the only one that the board accepts.
+    fn tunnel(&self) -> [Protocol; 2];
     /// Keeps a new application, and completes a change of the service.
     fn confirm(&mut self);
     /// Stores the settings of another service and returns the public key of the
@@ -107,6 +122,12 @@ pub fn serve(client: &mut impl Client, buf: &mut [u8]) {
             }
             Some(Request::Version) => {
                 if client.send(&client.version()) != 41 {
+                    return;
+                }
+            }
+            Some(Request::Tunnel) => {
+                let [session, required] = client.tunnel();
+                if client.send(&[2, session as u8, required as u8]) != 3 {
                     return;
                 }
             }

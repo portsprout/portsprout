@@ -170,6 +170,18 @@ class Web(unittest.TestCase):
         page.wait("Home is ready to move.")
         self.assertNotIn("service", page.text)
 
+    def test_the_protection_of_the_tunnel_is_described(self):
+        page = self.start("blank")
+        self.open_board(page, "Home")
+        page.press("Technical details")
+        page.wait_text("Hybrid (X25519 and ML-KEM-768)")
+        page.wait_text("Only hybrid key exchange")
+        self.home(page)
+        self.open_board(page, "Garage")
+        page.press("Technical details")
+        page.wait_text("Key exchange not known")
+        self.assertNotIn("Only hybrid", page.text)
+
     def test_a_service_is_shared_after_a_question(self):
         page = self.start("blank")
         # A board that cannot share anything does not offer it.

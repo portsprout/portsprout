@@ -1,6 +1,6 @@
 use super::managers::{self, Managers};
 use super::networks::{self, Networks};
-use super::serve::{Client, serve};
+use super::serve::{Client, Protocol, serve};
 use super::{change, kind, parse_wifi, route, service, slip, usb_buffers, wipe};
 use core::ffi::{CStr, c_char, c_int, c_void};
 
@@ -359,6 +359,9 @@ impl Client for Socket {
         let mut out = [0; 41];
         unsafe { air_version(&mut out) };
         out
+    }
+    fn tunnel(&self) -> [Protocol; 2] {
+        service::tunnel(self.address())
     }
     fn confirm(&mut self) {
         // Nothing is erased unless the previous image is sure not to return.

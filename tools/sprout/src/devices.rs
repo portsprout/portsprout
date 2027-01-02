@@ -68,6 +68,7 @@ pub fn run(
     while !quit && !ended.load(Ordering::Relaxed) {
         let mut effects = fleet.tick(clock.elapsed());
         effects.extend(receive(&news, &mut fleet, store)?);
+        fleet.expire(store::now());
         terminal.draw(|f| ui::draw_fleet(f, &fleet.view(), theme))?;
         if let Some(event) = crate::input::next(Duration::from_millis(50))?
             && let Some(key) = crate::key(event)
